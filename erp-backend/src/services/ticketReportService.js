@@ -2,6 +2,7 @@ const ExcelJS = require('exceljs');
 const prisma = require('../prismaClient');
 const { buildTicketWhereClause } = require('./ticketQueryService');
 const { sendEmail, getActiveEmailAccount, buildEmailLayout } = require('./emailSender');
+const { htmlToText } = require('../utils/htmlToText');
 
 // Colonnes du rapport — identiques à GET /tickets/export (même perimetre, même rendu).
 const REPORT_SELECT = {
@@ -350,9 +351,145 @@ function maxTechnicianCount(tickets) {
   return Math.max(max, 1);
 }
 
+// ── Colonnes supplémentaires demandées dans le modal d'export ────────────────
+// Elles s'AJOUTENT aux colonnes de base (voir GET /tickets/export) : le jeu de
+// colonnes standard ne change pas selon la sélection, seules ces colonnes sont
+// ajoutées à la fin. La description du ticket est stockée dans `content`.
+function ticketDescriptionText(content) {
+  const text = htmlToText(String(content || ''));
+  // Une cellule = une ligne : les sauts de ligne du corps HTML sont compactés
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+// Extrait lisible pour les tableaux : coupe à la fin du dernier mot complet avant
+// la limite, plutôt qu'au milieu d'un mot, et signale la troncature par « … ».
+const SHORT_DESCRIPTION_MAX_CHARS = 140;
+
+function shortDescriptionText(content, max = SHORT_DESCRIPTION_MAX_CHARS) {
+  const text = ticketDescriptionText(content);
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const base = lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut;
+  return `${base.replace(/[\s,;:.\-]+$/, '')}…`;
+}
+
+// ── Colonnes « mails » : 4 derniers messages du ticket ──────────────────────
+// Alimentées depuis TicketMessage (fil email entrant/sortant du ticket), du plus
+// récent au plus ancien : dernier_mail = dernier message échangé, deuxieme_mail =
+// celui d'avant, etc. Les messages sont chargés en une seule requête pour tout le
+// lot exporté (voir attachRecentMessages), pas une requête par ticket.
+const MAIL_COLUMN_COUNT = 4;
+const MAIL_COLUMN_KEYS = ['dernier_mail', 'deuxieme_mail', 'troisieme_mail', 'quatrieme_mail'];
+
+const MAIL_DIRECTION_LABELS = { INBOUND: 'Entrant', OUTBOUND: 'Sortant' };
+
+function formatFrenchDateTime(value) {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Une cellule = une ligne lisible : date · sens · expéditeur · objet · extrait du corps.
+function formatMailCell(msg) {
+  if (!msg) return '';
+  const dateLabel = formatFrenchDateTime(msg.timestamp);
+  const direction = MAIL_DIRECTION_LABELS[msg.direction] || msg.direction || '';
+  const sender = String(msg.sender || '').trim();
+  const subject = String(msg.subject || '').replace(/\s+/g, ' ').trim();
+  const excerpt = htmlToText(String(msg.body || '')).replace(/\s+/g, ' ').trim().slice(0, 240);
+  return [dateLabel, direction, sender, subject ? `Objet : ${subject}` : '', excerpt]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const EXTRA_COLUMN_DEFS = {
+  description: {
+    key: 'description',
+    header: 'Description',
+    csvHeader: 'description',
+    width: 60,
+    value: (t) => ticketDescriptionText(t.content),
+  },
+  description_courte: {
+    key: 'description_courte',
+    header: 'Description courte',
+    csvHeader: 'description_courte',
+    width: 50,
+    value: (t) => shortDescriptionText(t.content),
+  },
+  ...Object.fromEntries(
+    MAIL_COLUMN_KEYS.map((key, index) => [
+      key,
+      {
+        key,
+        header: index === 0 ? 'Dernier mail' : index === 1 ? '2ème mail' : index === 2 ? '3ème mail' : '4ème mail',
+        csvHeader: key,
+        width: 70,
+        value: (t) => formatMailCell((Array.isArray(t.recentMessages) ? t.recentMessages : [])[index]),
+      },
+    ])
+  ),
+};
+
+// Ordre d'affichage fixe des colonnes supplémentaires, quel que soit l'ordre de
+// sélection dans le modal (Description puis les mails du plus récent au plus ancien).
+const EXTRA_COLUMN_ORDER = Object.keys(EXTRA_COLUMN_DEFS);
+
+// Dédoublonne, ignore les clés inconnues et respecte l'ordre canonique.
+function resolveExtraColumns(extraColumns) {
+  const keys = new Set(Array.isArray(extraColumns) ? extraColumns : []);
+  return EXTRA_COLUMN_ORDER.filter((key) => keys.has(key)).map((key) => EXTRA_COLUMN_DEFS[key]);
+}
+
+function needsRecentMessages(extraColumns) {
+  const keys = Array.isArray(extraColumns) ? extraColumns : [];
+  return keys.some((k) => MAIL_COLUMN_KEYS.includes(k));
+}
+
+// Attache à chaque ticket ses 4 derniers messages email (les plus récents d'abord).
+// Une seule requête pour tout le lot : ROW_NUMBER() borne à 4 messages par ticket
+// côté base, donc pas de N+1 et pas de rapatriement des fils complets.
+async function attachRecentMessages(tickets, limit = MAIL_COLUMN_COUNT) {
+  if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
+  const ids = tickets.map((t) => t.id).filter((id) => Number.isFinite(Number(id)));
+  if (ids.length === 0) return tickets;
+
+  let rows = [];
+  try {
+    rows = await prisma.$queryRaw`
+      SELECT sub.id, sub."ticketId", sub.direction, sub.sender, sub.subject, sub.body, sub.timestamp
+      FROM (
+        SELECT id, "ticketId", direction, sender, subject, body, timestamp,
+               ROW_NUMBER() OVER (PARTITION BY "ticketId" ORDER BY timestamp DESC, id DESC) AS rn
+        FROM "TicketMessage"
+        WHERE "ticketId" = ANY(${ids.map(Number)}::int[])
+      ) sub
+      WHERE sub.rn <= ${Number(limit)}
+      ORDER BY sub."ticketId" ASC, sub.rn ASC
+    `;
+  } catch (err) {
+    // Ne jamais faire échouer un export à cause de ces colonnes optionnelles :
+    // elles sortent vides et l'erreur reste dans les logs.
+    console.error('[ticketReport] Chargement des messages du ticket impossible:', err.message);
+    rows = [];
+  }
+
+  const byTicket = new Map();
+  for (const row of rows) {
+    const list = byTicket.get(row.ticketId) || [];
+    if (list.length < limit) list.push(row);
+    byTicket.set(row.ticketId, list);
+  }
+  for (const t of tickets) t.recentMessages = byTicket.get(t.id) || [];
+  return tickets;
+}
+
 // ── Génération XLSX (mêmes colonnes que l'export serveur) ────────────────────
-async function buildTicketsXlsxBuffer(tickets) {
+async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
+  const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Tickets');
@@ -382,6 +519,7 @@ async function buildTicketsXlsxBuffer(tickets) {
     { header: 'Première réponse', key: 'firstResponseAt', width: 18 },
     { header: 'IA', key: 'aiProcessed', width: 6 },
     { header: 'Approbation', key: 'approvalStatus', width: 14 },
+    ...extras.map(({ key, header, width }) => ({ header, key, width })),
   ];
   for (const col of ['createdAt', 'solvedAt', 'closedAt', 'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt']) {
     sheet.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
@@ -419,6 +557,9 @@ async function buildTicketsXlsxBuffer(tickets) {
     for (let i = 0; i < techCount; i++) {
       row[`technician${i + 1}`] = formatTechnician(techs[i]);
     }
+    for (const extra of extras) {
+      row[extra.key] = extra.value(t);
+    }
     sheet.addRow(row);
   }
   const buffer = await workbook.xlsx.writeBuffer();
@@ -426,8 +567,9 @@ async function buildTicketsXlsxBuffer(tickets) {
 }
 
 // ── Génération CSV (séparateur « ; », UTF-8 BOM, mêmes colonnes que le XLSX) ─
-async function buildTicketsCsv(tickets) {
+async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
+  const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const techHeaders = Array.from(
     { length: techCount },
@@ -437,6 +579,7 @@ async function buildTicketsCsv(tickets) {
     'id', 'titre', 'statut', 'priorite', 'categorie', 'sous_categorie', 'type', 'source',
     'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'resolu_le', 'ferme_le',
     'sla_reponse_due', 'sla_resolution_due', 'sla_depasse_le', 'premiere_reponse', 'ia', 'approbation',
+    ...extras.map((extra) => extra.csvHeader),
   ];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = tickets.map((t) => {
@@ -453,6 +596,7 @@ async function buildTicketsCsv(tickets) {
       t.closedAt?.toISOString() || '', t.slaResponseDueAt?.toISOString() || '', t.slaResolutionDueAt?.toISOString() || '',
       t.slaBreachedAt?.toISOString() || '', t.firstResponseAt?.toISOString() || '', t.aiProcessed ? 'oui' : 'non',
       frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
+      ...extras.map((extra) => cell(extra.value(t))),
     ];
   });
   return [header.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
@@ -559,6 +703,10 @@ module.exports = {
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
   decorateCategoryPaths,
+  attachRecentMessages,
+  needsRecentMessages,
+  MAIL_COLUMN_KEYS,
+  MAIL_COLUMN_COUNT,
   sendTicketsExport,
   TICKET_EXPORT_SELECT: REPORT_SELECT,
   previewReport,

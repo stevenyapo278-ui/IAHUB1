@@ -13,8 +13,9 @@ import CustomFieldsTab from './CustomFieldsTab';
 import EmailNotificationsTab from './EmailNotificationsTab';
 import NavigationTab from './NavigationTab';
 import PageShell from '../../components/PageShell';
-import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette } from 'lucide-react';
+import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette, KeyRound } from 'lucide-react';
 import AppearanceTab from './AppearanceTab';
+import ApiTab from './ApiTab';
 
 const BASE_TABS = [
   { id: 'ai', label: 'Intelligence Artificielle', desc: 'Fournisseurs, modèles et clés API Gemini', icon: Cpu, permission: 'settings.ai' },
@@ -34,7 +35,7 @@ export default function Settings() {
   const visibleBaseTabs = BASE_TABS.filter((tab) => hasPermission(user, tab.permission, ['ADMIN']));
   const TABS =
     user?.role === 'SUPERADMIN'
-      ? [...visibleBaseTabs, { id: 'appearance', label: 'Apparence', desc: 'Thème de la page de connexion', icon: Palette }, { id: 'navigation', label: 'Navigation', desc: 'Visibilité de la barre latérale par rôle', icon: LayoutGrid }, { id: 'advanced', label: 'Avancé', desc: 'Configuration système & fréquences', icon: Sliders }]
+      ? [...visibleBaseTabs,   { id: 'appearance', label: 'Apparence', desc: 'Thème de la page de connexion & favicon', icon: Palette }, { id: 'navigation', label: 'Navigation', desc: 'Visibilité de la barre latérale par rôle', icon: LayoutGrid },             { id: 'api', label: 'API & exports', desc: 'Comptes API : liste JSON et exports de tickets', icon: KeyRound }, { id: 'advanced', label: 'Avancé', desc: 'Configuration système & fréquences', icon: Sliders }]
       : visibleBaseTabs;
   const TAB_IDS = TABS.map((t) => t.id);
 
@@ -136,8 +137,9 @@ export default function Settings() {
                 {activeTab === 'notifications' && "Personnalisez le contenu de chaque email (accusé, signature, gabarits), puis gérez les toggles par type, le récapitulatif, le navigateur et les sons."}
                 {activeTab === 'templates' && "Modèles de tickets réutilisables par l'équipe, et configuration des sections/champs des demandes de reporting."}
                 {activeTab === 'custom-fields' && "Définissez des champs personnalisés rendus à la création d'un ticket selon la catégorie."}
-                {activeTab === 'appearance' && "Gérez l'apparence de la page de connexion : rotation quotidienne, thème fixe ou aléatoire (réservé SUPERADMIN)."}
+                {activeTab === 'appearance' && "Gérez l'apparence de la page de connexion (rotation quotidienne, thème fixe ou aléatoire) et la favicon de l'onglet (réservé SUPERADMIN)."}
                 {activeTab === 'navigation' && "Configurez quels éléments de navigation chaque rôle peut voir dans la barre latérale."}
+                {activeTab === 'api' && "Créez des comptes API (clés machine-à-machine) pour qu'une autre application web puisse lire la liste des tickets en JSON et lancer des exports sans compte utilisateur."}
                 {activeTab === 'advanced' && "Réglages système avancés réservés au super-administrateur (intervalles de sync, durées de rétention)."}
               </p>
             </div>
@@ -154,6 +156,7 @@ export default function Settings() {
             {activeTab === 'custom-fields' && <CustomFieldsTab />}
             {activeTab === 'appearance' && user?.role === 'SUPERADMIN' && <AppearanceTab />}
             {activeTab === 'navigation' && user?.role === 'SUPERADMIN' && <NavigationTab />}
+            {activeTab === 'api' && user?.role === 'SUPERADMIN' && <ApiTab />}
             {activeTab === 'advanced' && user?.role === 'SUPERADMIN' && <AdvancedTab />}
           </div>
         </motion.div>

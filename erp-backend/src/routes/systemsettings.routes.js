@@ -99,6 +99,83 @@ router.post(
   }
 );
 
+// ── Favicon de l'onglet navigateur (Paramètres > Apparence, SUPERADMIN) ──────
+// Le fichier est stocké sur disque (volume Docker persistant) et son URL absolue est
+// enregistrée dans SystemSettings.faviconUrl : elle est ainsi servie à tous les
+// utilisateurs (GET /api/system-settings) et à la page de connexion (GET /api/auth/login-theme).
+const FAVICON_UPLOAD_DIR = path.join('uploads', 'favicon');
+fs.mkdirSync(FAVICON_UPLOAD_DIR, { recursive: true });
+
+const faviconUpload = multer({
+  storage: multer.diskStorage({
+    destination: FAVICON_UPLOAD_DIR,
+    filename: (req, file, cb) => cb(null, `favicon-${Date.now()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 1024 * 1024 }, // 1 Mo max — une favicon reste une petite image
+  fileFilter: (req, file, cb) => {
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/svg+xml', 'image/webp'].includes(file.mimetype)) {
+      return cb(new Error('Format d\'image non supporté'));
+    }
+    return cb(null, true);
+  },
+});
+
+// Supprime du disque l'ancienne favicon si elle a été uploadée par l'application
+// (on ne touche jamais à une URL externe).
+function deletePreviousFavicon(faviconUrl) {
+  const previous = String(faviconUrl || '');
+  if (!previous.includes('/uploads/favicon/')) return;
+  const filename = path.basename(previous.split('?')[0]);
+  if (!filename) return;
+  // unlink asynchrone : le remplacement de la favicon ne doit pas échouer sur un fichier déjà absent
+  fs.unlink(path.join(FAVICON_UPLOAD_DIR, filename), () => {});
+}
+
+router.post('/favicon', requireSuperAdmin, faviconUpload.single('favicon'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
+
+  const validation = validateUpload(req.file.originalname, req.file.mimetype, 'logo');
+  if (!validation.valid) {
+    fs.unlink(req.file.path, () => {});
+    return res.status(400).json({ error: validation.error });
+  }
+
+  const settings = await getOrCreateSettings();
+  const backendUrl = resolveBackendUrl(settings);
+  const faviconUrl = `${backendUrl}/uploads/favicon/${req.file.filename}`;
+
+  const updated = await prisma.systemSettings.update({ where: { id: 1 }, data: { faviconUrl } });
+  deletePreviousFavicon(settings.faviconUrl);
+  cacheStore.clear('GET /api/system-settings');
+
+  auditLog('FAVICON_UPDATED', {
+    actor: req.user,
+    targetType: 'SystemSettings',
+    targetId: 1,
+    targetLabel: 'Favicon',
+    metadata: { faviconUrl },
+  }).catch(() => {});
+
+  return res.json(updated);
+});
+
+// Retour à la favicon par défaut (/vite.svg)
+router.delete('/favicon', requireSuperAdmin, async (req, res) => {
+  const settings = await getOrCreateSettings();
+  const updated = await prisma.systemSettings.update({ where: { id: 1 }, data: { faviconUrl: null } });
+  deletePreviousFavicon(settings.faviconUrl);
+  cacheStore.clear('GET /api/system-settings');
+
+  auditLog('FAVICON_RESET', {
+    actor: req.user,
+    targetType: 'SystemSettings',
+    targetId: 1,
+    targetLabel: 'Favicon',
+  }).catch(() => {});
+
+  return res.json(updated);
+});
+
 // Recharge la liste complète des images de signature (PATCH / avec signatureLogos = [...]).
 // Validation stricte : tableau de { url: string, height: int 16-200 }, max 10 entrées — jamais
 // de confiance aveugle en un payload admin (le endpoint est réservé ADMIN, mais on reste propre).

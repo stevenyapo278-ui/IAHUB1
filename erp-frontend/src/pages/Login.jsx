@@ -1,4 +1,5 @@
 import { lazy, useEffect, useState, Suspense } from 'react';
+import applyFavicon from '../utils/favicon';
 
 const VARIANTS = [
   { id: 'hero', loader: () => import('./login/LoginHeroGradient') },
@@ -51,6 +52,9 @@ export default function Login() {
         return r.json();
       })
       .then((data) => {
+        // Favicon configurée par le SUPERADMIN (Paramètres > Apparence) : visible
+        // dès l'écran de connexion, donc avant même l'authentification.
+        applyFavicon(data?.faviconUrl);
         const id = data?.resolvedVariant;
         setResolvedId(id && VARIANTS.some((v) => v.id === id) ? id : resolveFallbackVariant());
       })

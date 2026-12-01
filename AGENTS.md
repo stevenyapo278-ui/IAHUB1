@@ -95,6 +95,12 @@ Every sync is wrapped in `withHealthTracking` — 3 consecutive failures trigger
 - No JWT in query strings: `GET /knowledge/documents/:id/file` and the voice WebSocket accept only `Authorization: Bearer`. Browser WebSocket auth uses a single-use 60 s ticket (`POST /api/voice-live/ticket` → `VoiceTicket` table) consumed atomically at handshake.
 - Default login: `superadmin@prosuma.ci` / `12345678` when `SEED_ADMIN_PASSWORD` is unset (the seeded account is then flagged `mustChangePassword`). Set `SEED_ADMIN_PASSWORD` (12+ chars) on a fresh production database.
 
+### API accounts (machine-to-machine)
+- `ApiCredential` stores only the SHA-256 hash of an `iah_…` key (`keyPrefix` for display); the secret is returned once by `POST /api/api-keys` (SUPERADMIN only).
+- Credentials are checked per request by `middleware/apiAuth.js` (`X-API-Key` or `Authorization: Bearer iah_…`), scoped via `config/apiScopes.js` + `requireApiScope()`.
+- API keys are whitelisted to read-only ticket access: `API_KEY_ALLOWED_PATHS` in `ticket.routes.js` (currently `GET /` and `GET /export`), gated by the `tickets.read` / `tickets.export` scopes; any other ticket route answers 403.
+- Rate limit counts per key (`apikey:<hash prefix>`), and `x-api-key` is redacted in the HTTP logs. See `docs/API_EXPORTS.md`.
+
 ### Real-time
 - Socket.IO initialized in `server.js`, used for instant notifications
 - Voice WebSocket on port 4001 (`setupVoiceLive`): authenticated with a single-use ticket (`?ticket=`, 60 s) obtained from `POST /api/voice-live/ticket`, or a `Bearer` header for non-browser clients

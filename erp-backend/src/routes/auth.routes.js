@@ -863,6 +863,8 @@ router.get('/login-theme', async (req, res) => {
     enabledVariants: pool,
     resolvedVariant,
     previewNext7Days,
+    // Favicon personnalisée (Paramètres > Apparence) — null = favicon par défaut du frontend.
+    faviconUrl: settings.faviconUrl || null,
   });
 });
 

@@ -926,6 +926,11 @@ model SystemSettings {
   loginThemeFixedVariant    String   @default("classic")
   loginThemeEnabledVariants String[] @default(["classic", "split", "hero", "minimal"])
 
+  // ── Favicon de l'onglet navigateur (Paramètres > Apparence) ───────────────
+  // URL absolue du fichier uploadé (voir POST /api/system-settings/favicon).
+  // null = favicon par défaut servie par le frontend (index.html : /vite.svg).
+  faviconUrl String? @db.Text
+
   // ── Thème saisonnier ──────────────────────────────────────────────────────
   // xmasForceEnabled = true → le thème de Noël (animations + neige) est activé
   // pour TOUS les utilisateurs, indépendamment de leurs préférences personnelles.
@@ -1365,6 +1370,30 @@ model AuthSession {
   @@index([userId])
   @@index([expiresAt])
   @@index([previousTokenHash])
+}
+
+// Compte API : jeton machine-à-machine (clé d'API) pour appeler les exports depuis une
+// autre application web, sans session navigateur ni refresh token. Seul le hash SHA-256
+// de la clé est stocké : le secret en clair n'est affiché qu'une seule fois, à la création.
+// `scopes` limite ce que la clé peut faire (cf. config/apiScopes.js) — une clé n'a d'accès
+// qu'aux routes marquées requireApiScope, jamais aux routes de session.
+model ApiCredential {
+  id             Int       @id @default(autoincrement())
+  name           String // libellé lisible (ex. "Export portail RH")
+  keyPrefix      String // début de la clé, affichable (iah_xxxxxxxx)
+  keyHash        String    @unique // SHA-256 de la clé complète
+  scopes         String[]  @default([])
+  isActive       Boolean   @default(true)
+  createdById    Int? // auteur (pas de relation : la clé survit à la suppression du compte)
+  createdByEmail String?
+  lastUsedAt     DateTime?
+  lastUsedIp     String?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([isActive])
+  @@index([createdAt])
 }
 
 // Ticket à usage unique et courte durée pour authentifier la connexion WebSocket vocale.

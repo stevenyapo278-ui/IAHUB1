@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '../../api/client';
+import useSystemSettings, { clearSystemSettingsCache } from '../../hooks/useSystemSettings';
+import applyFavicon from '../../utils/favicon';
 import { itemVariants } from './SettingsComponents';
 import {
   Atom,
@@ -15,6 +17,10 @@ import {
   Layers,
   Minus,
   TreePine,
+  Image as ImageIcon,
+  Upload,
+  Trash2,
+  Loader2,
 } from 'lucide-react';
 
 const VALID_VARIANTS = ['hero', 'minimal', 'particles', 'noel'];
@@ -98,6 +104,12 @@ export default function AppearanceTab() {
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
   const [liveResolved, setLiveResolved] = useState(null);
+  const [faviconBusy, setFaviconBusy] = useState(false);
+  const faviconInputRef = useRef(null);
+
+  // La favicon vient de /system-settings (cache partagé) : on rafraîchit ce cache
+  // après un upload pour que toute l'application applique la nouvelle icône.
+  const { refresh: refreshSystemSettings } = useSystemSettings();
 
   function load() {
     api
@@ -216,6 +228,53 @@ export default function AppearanceTab() {
 
   function openPreview(id) {
     window.open(`/login?design=${id}`, '_blank', 'noopener');
+  }
+
+  // ── Favicon de l'onglet ────────────────────────────────────────────────
+  function onFaviconChanged(faviconUrl) {
+    setSettings((prev) => ({ ...(prev || {}), faviconUrl }));
+    applyFavicon(faviconUrl);
+    clearSystemSettingsCache();
+    refreshSystemSettings();
+    window.dispatchEvent(new CustomEvent('system-settings:updated'));
+  }
+
+  async function handleFaviconUpload(file) {
+    if (!file) return;
+    setFaviconBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const formData = new FormData();
+      formData.append('favicon', file);
+      const { data } = await api.post('/system-settings/favicon', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      onFaviconChanged(data.faviconUrl);
+      setSuccess('Favicon mise à jour — visible dans l\'onglet du navigateur.');
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Erreur lors de la mise à jour de la favicon');
+    } finally {
+      setFaviconBusy(false);
+      if (faviconInputRef.current) faviconInputRef.current.value = '';
+    }
+  }
+
+  async function handleFaviconReset() {
+    setFaviconBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await api.delete('/system-settings/favicon');
+      onFaviconChanged(data.faviconUrl || null);
+      setSuccess('Favicon par défaut restaurée.');
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Erreur lors de la réinitialisation de la favicon');
+    } finally {
+      setFaviconBusy(false);
+    }
   }
 
   if (!settings || !draft) {
@@ -527,6 +586,75 @@ export default function AppearanceTab() {
           )}
         </div>
       )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* FAVICON — icône de l'onglet navigateur */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <div className="space-y-md">
+        <div className="flex items-center gap-2 border-b border-outline-variant/40 pb-sm">
+          <ImageIcon className="w-5 h-5 text-primary" />
+          <h4 className="font-bold text-on-surface">Favicon de l'onglet</h4>
+          <span className="ml-2 text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400">
+            SUPERADMIN
+          </span>
+        </div>
+        <p className="text-xs text-on-surface-variant leading-relaxed max-w-3xl">
+          Icône affichée dans l'onglet du navigateur et dans les favoris. PNG, JPG, GIF, WebP ou SVG — 1 Mo maximum,
+          format carré recommandé (32×32 ou 64×64). Appliquée immédiatement pour tous les utilisateurs.
+        </p>
+
+        <motion.div
+          variants={itemVariants}
+          className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4 flex flex-col sm:flex-row sm:items-center gap-4"
+        >
+          <div className="w-16 h-16 shrink-0 rounded-xl border border-outline-variant/40 bg-surface-container-high flex items-center justify-center overflow-hidden">
+            {settings.faviconUrl ? (
+              <img src={settings.faviconUrl} alt="Favicon actuelle" className="w-10 h-10 object-contain" />
+            ) : (
+              <ImageIcon className="w-6 h-6 text-on-surface-variant/60" />
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-bold text-on-surface">
+              {settings.faviconUrl ? 'Favicon personnalisée' : 'Favicon par défaut'}
+            </div>
+            <p className="text-[11px] text-on-surface-variant break-all mt-0.5">
+              {settings.faviconUrl || 'Icône livrée avec l\'application (aucune personnalisation enregistrée).'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={faviconInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+              className="hidden"
+              onChange={(e) => handleFaviconUpload(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => faviconInputRef.current?.click()}
+              disabled={faviconBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 disabled:opacity-40 transition-all"
+            >
+              {faviconBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              Choisir une image
+            </button>
+            {settings.faviconUrl && (
+              <button
+                type="button"
+                onClick={handleFaviconReset}
+                disabled={faviconBusy}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-outline-variant/40 bg-surface text-on-surface-variant text-xs font-semibold hover:bg-surface-container-high disabled:opacity-40 transition-all"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Réinitialiser
+              </button>
+            )}
+          </div>
+        </motion.div>
+      </div>
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {/* ACTIONS */}

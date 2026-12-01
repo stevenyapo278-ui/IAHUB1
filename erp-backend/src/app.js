@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { ipKeyGenerator } = rateLimit;
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
@@ -133,6 +134,17 @@ function getAuthSub(req) {
   }
 }
 
+// Clé d'API : quota « authentifié » mais compteur distinct par clé (empreinte courte),
+// pour qu'une application externe ne consomme pas le quota anonyme de son IP ni celui
+// d'un compte utilisateur humain. Le hachage évite de garder la clé en clair en mémoire
+// dans les compteurs du limiteur.
+function getApiKeyBucket(req) {
+  const header = req.headers['x-api-key'];
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (!raw || !String(raw).trim()) return null;
+  return `apikey:${crypto.createHash('sha256').update(String(raw).trim()).digest('hex').slice(0, 16)}`;
+}
+
 const GLOBAL_AUTH_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX, 10) || 10000;
 const GLOBAL_ANON_MAX = Number.parseInt(process.env.RATE_LIMIT_ANON_MAX, 10) || 1500;
 
@@ -143,13 +155,16 @@ const globalLimiter = rateLimit({
   // d'où un plafond volontairement large : un onglet /explorer consomme déjà
   // ~60 req/15 min rien qu'en veille (refresh 45 s × 3 requêtes).
   // Anonyme / IP : 1500 req/15 min inchangé (protection anti-bots).
-  max: (req) => (getAuthSub(req) ? GLOBAL_AUTH_MAX : GLOBAL_ANON_MAX),
+  max: (req) => (getAuthSub(req) || getApiKeyBucket(req) ? GLOBAL_AUTH_MAX : GLOBAL_ANON_MAX),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Trop de requêtes. Réessayez dans quelques minutes.' },
   keyGenerator: (req) => {
     const sub = getAuthSub(req);
-    return sub ? `user:${sub}` : `ip:${ipKeyGenerator(req.ip || req.socket.remoteAddress || '127.0.0.1')}`;
+    if (sub) return `user:${sub}`;
+    const apiBucket = getApiKeyBucket(req);
+    if (apiBucket) return apiBucket;
+    return `ip:${ipKeyGenerator(req.ip || req.socket.remoteAddress || '127.0.0.1')}`;
   },
   // Les routes d'authentification publiques et de santé ne consomment pas le quota global
   skip: (req) => ['/auth/login', '/auth/login-theme', '/health'].includes(req.path),
@@ -317,6 +332,10 @@ app.use('/api/email-templates', emailTemplateRoutes);
 app.use('/api/notes', noteRoutes);
 app.use('/api/skills', apiCache(30), skillRoutes);
 app.use('/api/reassignments', reassignmentRoutes);
+// Comptes API (clés machine-à-machine pour les applications externes) : gestion
+// réservée au SUPERADMIN. L'authentification par clé se fait route par route
+// (voir middleware/apiAuth.js) — il n'y a pas de session API globale.
+app.use('/api/api-keys', require('./routes/apikeys.routes'));
 
 // Routes GLPI stubs — compatibilité avec l'ancien frontend qui les appelle encore
 app.get('/api/glpi/users', (req, res) => res.json([]));

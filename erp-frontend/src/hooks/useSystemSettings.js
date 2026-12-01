@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import applyFavicon from '../utils/favicon';
 
 // Cache navigateur (localStorage) : les réglages système (notamment navigationConfig
 // qui pilote la visibilité des pages par rôle) sont disponibles de façon SYNCHRONE au
@@ -96,6 +97,11 @@ export default function useSystemSettings() {
     return () => window.removeEventListener('system-settings:updated', onSettingsUpdated);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Favicon configurée dans Paramètres > Apparence (appliquée dès le cache, puis après le GET).
+  useEffect(() => {
+    applyFavicon(settings?.faviconUrl);
+  }, [settings?.faviconUrl]);
 
   return { settings, autonomousMode: settings?.autonomousMode === true, loading, error, refresh };
 }

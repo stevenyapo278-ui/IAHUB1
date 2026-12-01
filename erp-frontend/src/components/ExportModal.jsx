@@ -29,6 +29,12 @@ const ALL_COLUMNS = [
   { key: 'updatedAt', label: 'Dernière MAJ' },
   { key: 'solvedAt', label: 'Date résolution' },
   { key: 'closedAt', label: 'Date fermeture' },
+  { key: 'description', label: 'Description' },
+  { key: 'description_courte', label: 'Description courte' },
+  { key: 'dernier_mail', label: 'Dernier mail' },
+  { key: 'deuxieme_mail', label: '2ème mail' },
+  { key: 'troisieme_mail', label: '3ème mail' },
+  { key: 'quatrieme_mail', label: '4ème mail' },
 ];
 
 const FILTER_LABELS = {
@@ -51,7 +57,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
   const [format, setFormat] = useState('xlsx');
   const [scope, setScope] = useState('filtered'); // 'filtered' | 'all'
   const [selectedCols, setSelectedCols] = useState(() => new Set(
-    ALL_COLUMNS.filter((c) => ['numero', 'title', 'status', 'priority', 'assignedTo', 'requester', 'createdAt', 'updatedAt'].includes(c.key)).map((c) => c.key)
+    ALL_COLUMNS.filter((c) => ['numero', 'title', 'status', 'priority', 'assignedTo', 'requester', 'createdAt', 'updatedAt', 'description', 'description_courte'].includes(c.key)).map((c) => c.key)
   ));
   const [showColumns, setShowColumns] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -258,6 +264,13 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
                   </span>
                   <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform ${showColumns ? 'rotate-180' : ''}`} />
                 </button>
+
+                <p className="text-[10px] text-muted-foreground/80 mb-2.5 leading-relaxed">
+                  Les colonnes standard du rapport (titre, statut, priorité, dates, SLA…) sont toujours exportées.
+                  Cochez une colonne supplémentaire — <strong>Description</strong>, <strong>Description courte</strong>
+                  (extrait de 140 caractères), ou les <strong>4 derniers mails</strong> du ticket (du plus récent au plus
+                  ancien) — pour l'ajouter en fin de fichier.
+                </p>
 
                 <AnimatePresence>
                   {showColumns && (

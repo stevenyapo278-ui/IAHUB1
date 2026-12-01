@@ -4,11 +4,19 @@ const path = require('path');
 const fs = require('fs');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
+const { authenticateApiKey, requireApiScope, isApiKeyRequest } = require('../middleware/apiAuth');
 const { requirePermission, hasPermission } = require('../middleware/permissions');
 const { notifyMajorIncidentResolved, sendTicketStatusNotification, sendResolvedNotificationEmail, sendTicketCreationNotification, sendAcknowledgement, sendAssignmentNotificationEmail, sendEmail } = require('../services/emailSender');
 const { approveTicket } = require('../services/ticketApproval');
 const { isRequesterOnly, buildTicketWhereClause } = require('../services/ticketQueryService');
-const { buildTicketsXlsxBuffer, buildTicketsCsv, decorateCategoryPaths } = require('../services/ticketReportService');
+const {
+  buildTicketsXlsxBuffer,
+  buildTicketsCsv,
+  decorateCategoryPaths,
+  attachRecentMessages,
+  needsRecentMessages,
+  MAIL_COLUMN_KEYS,
+} = require('../services/ticketReportService');
 const { autoAssignTechnician } = require('../services/ticketAutoAssign');
 const { logEvent } = require('../services/ticketEvent');
 const { auditLog } = require('../services/auditLogService');
@@ -47,7 +55,27 @@ const ATTACHMENT_LIST_SELECT = {
 };
 const upload = multer({ limits: { fileSize: MAX_ATTACHMENT_SIZE } });
 const router = express.Router();
-router.use(authenticate);
+
+// Routes accessibles à un compte API (clé machine-à-machine). Volontairement limité à la
+// lecture : liste JSON et exports — aucune écriture, aucune pièce jointe, aucune réponse
+// email. Une clé présentée sur une autre route est refusée explicitement (403) plutôt que
+// traitée comme un JWT invalide, pour que l'application externe comprenne l'erreur.
+const API_KEY_ALLOWED_PATHS = ['/', '/export'];
+
+function isAllowedApiKeyPath(req) {
+  return req.method === 'GET' && API_KEY_ALLOWED_PATHS.includes(req.path.replace(/\/+$/, '') || '/');
+}
+
+// Authentification : JWT de session pour le navigateur, clé d'API pour les applications
+// externes. Le corps de chaque route reste identique dans les deux cas (mêmes filtres,
+// mêmes colonnes), seule la preuve d'identité change.
+router.use((req, res, next) => {
+  if (!isApiKeyRequest(req)) return authenticate(req, res, next);
+  if (!isAllowedApiKeyPath(req)) {
+    return res.status(403).json({ error: 'Cette clé d’API n’autorise que la lecture (liste JSON et exports) des tickets' });
+  }
+  return authenticateApiKey(req, res, next);
+});
 
 // ── Matrice de transitions de statut autorisées ─────────────────────────
 // Seules ces transitions sont permises côté API. Les changements système
@@ -326,7 +354,9 @@ router.get('/search-suggestions', async (req, res) => {
 });
 
 // List tickets (with optional filters + pagination + sorting)
-router.get('/', async (req, res) => {
+// Également le point d'entrée lecture seule des comptes API (scope tickets.read) : la
+// réponse est la même que pour le navigateur (items, total, pages, stats), sans écriture.
+router.get('/', requireApiScope('tickets.read'), async (req, res) => {
   const { limit, page, sortBy, sortOrder } = req.query;
 
   const pageNum = Math.max(1, parseInt(page) || 1);
@@ -422,8 +452,10 @@ router.get('/', async (req, res) => {
   });
 });
 
-// Export serveur : mêmes filtres que la liste, dataset complet (pas de pagination UI)
-router.get('/export', async (req, res) => {
+// Export serveur : mêmes filtres que la liste, dataset complet (pas de pagination UI).
+// Accessible aussi aux comptes API (scope tickets.export) : c'est le point d'entrée des
+// exports depuis une autre application web.
+router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
   const { sortBy, sortOrder, format, columns } = req.query;
 
   const where = buildTicketWhereClause(req.user, req.query);
@@ -463,25 +495,23 @@ router.get('/export', async (req, res) => {
     observers: { select: { id: true, fullName: true, avatarUrl: true } },
   };
 
-  // Mapping des colonnes supplémentaires que l'utilisateur peut demander
-  const extraColumns = {
-    description: true,               // alias de title ; on garde la clé pour le frontend
-    dernier_mail: true,
-    deuxieme_mail: true,
-    troisieme_mail: true,
-    quatrieme_mail: true,
-  };
+  // Colonnes supplémentaires que l'utilisateur peut demander dans le modal d'export.
+  // Elles s'AJOUTENT aux colonnes de base ci-dessus (jamais à leur place). La clé
+  // `description` est un alias : le texte du ticket est stocké dans le champ `content`
+  // (il n'existe aucune colonne `description` en base — la sélectionner plantait Prisma).
+  const EXTRA_EXPORT_COLUMNS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS];
+  const columnsList = String(columns || '')
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const extraColumns = [...new Set(columnsList)].filter((c) => EXTRA_EXPORT_COLUMNS.includes(c));
 
-  // Filtrer la liste des colonnes demandées par l'utilisateur
-  const columnsList = (String(columns || '')).split(',').map(c => c.trim()).filter(Boolean);
   const select = Object.assign({}, baseSelect);
-
-  for (const col of columnsList) {
-    if (extraColumns[col] !== undefined) {
-      // colonne supplémentaire : on ajoute true pour éviter une erreur Prisma
-      // le champ sera renseigné par des décorations ultérieures si besoin
-      select[col] = true;
-    }
+  // `content` (texte du ticket) est un champ lourd : lu uniquement si la description
+  // complète ou la description courte est exportée. Les colonnes « mails » viennent de
+  // TicketMessage et sont chargées après coup (attachRecentMessages), pas via la relation.
+  if (extraColumns.includes('description') || extraColumns.includes('description_courte')) {
+    select.content = true;
   }
 
   const tickets = await prisma.ticket.findMany({
@@ -494,15 +524,21 @@ router.get('/export', async (req, res) => {
   // Catégorie racine + sous-catégorie pour le CSV et le JSON (le XLSX se décore lui-même)
   await decorateCategoryPaths(tickets);
 
+  // Colonnes « mails » (dernier mail, 2ème, 3ème, 4ème) : 4 derniers messages du
+  // fil email du ticket, chargés en une seule requête pour tout le lot.
+  if (needsRecentMessages(extraColumns)) {
+    await attachRecentMessages(tickets);
+  }
+
   if (format === 'xlsx') {
-    const buffer = await buildTicketsXlsxBuffer(tickets);
+    const buffer = await buildTicketsXlsxBuffer(tickets, { extraColumns });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="tickets_export_${new Date().toISOString().slice(0, 10)}.xlsx"`);
     return res.send(buffer);
   }
 
   if (format === 'csv') {
-    const csv = await buildTicketsCsv(tickets);
+    const csv = await buildTicketsCsv(tickets, { extraColumns });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="tickets_export_${new Date().toISOString().slice(0, 10)}.csv"`);
     return res.send('\uFEFF' + csv);

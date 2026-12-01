@@ -23,7 +23,14 @@ function sanitizeHeaders(headers) {
   const out = {};
   for (const [key, value] of Object.entries(headers)) {
     const lower = key.toLowerCase();
-    if (lower.includes('authorization') || lower.includes('cookie') || lower.includes('set-cookie')) {
+    // x-api-key : secret de compte API — aussi sensible qu'un jeton de session, il ne
+    // doit jamais apparaître en clair dans les journaux (accès logs != accès API).
+    if (
+      lower.includes('authorization') ||
+      lower.includes('cookie') ||
+      lower.includes('set-cookie') ||
+      lower === 'x-api-key'
+    ) {
       out[key] = '[FILTERED]';
     } else if (typeof value === 'string' && value.length > 500) {
       out[key] = value.slice(0, 500) + '…';
