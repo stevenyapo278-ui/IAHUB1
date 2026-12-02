@@ -1408,7 +1408,7 @@ export default function Tickets() {
       : 'Aucune suggestion de nouvelle demande ignorée';
 
   const [sortBy, setSortBy] = useState(() => searchParams.get('sortBy') || 'createdAt');
-  const [sortOrder, setSortOrder] = useState(() => searchParams.get('sortOrder') || 'desc');
+  const [sortOrder, setSortOrder] = useState(() => searchParams.get('sortOrder') || 'asc');
 
   const savedViewsKey = user ? `tickets_saved_views_${user.id}` : null;
   const [savedViews, setSavedViews] = useState(() => {
@@ -1446,7 +1446,7 @@ export default function Tickets() {
     setSearchQuery(view.search || '');
     setDebouncedSearch(view.search || '');
     setSortBy(view.sortBy || 'createdAt');
-    setSortOrder(view.sortOrder || 'desc');
+    setSortOrder(view.sortOrder || 'asc');
     setPage(1);
     toast.success(`Vue « ${view.name} » appliquée`);
   }
@@ -1532,7 +1532,7 @@ export default function Tickets() {
     if (debouncedSearch) params.set('search', debouncedSearch);
     if (searchField) params.set('field', searchField);
     if (sortBy && sortBy !== 'createdAt') params.set('sortBy', sortBy);
-    if (sortOrder && sortOrder !== 'desc') params.set('sortOrder', sortOrder);
+    if (sortOrder && sortOrder !== 'asc') params.set('sortOrder', sortOrder);
     if (page && page !== 1) params.set('page', String(page));
     Object.entries(filters).forEach(([k, v]) => {
       const serialized = serializeFilterValue(v);
@@ -1572,7 +1572,7 @@ export default function Tickets() {
     const nextSearch = searchParams.get('search') || '';
     const nextField = searchParams.get('field') || '';
     const nextSortBy = searchParams.get('sortBy') || 'createdAt';
-    const nextSortOrder = searchParams.get('sortOrder') || 'desc';
+    const nextSortOrder = searchParams.get('sortOrder') || 'asc';
     const nextPage = parseInt(searchParams.get('page'), 10) || 1;
 
     // Application DIFFÉRÉE : react-hooks/set-state-in-effect refuse tout setState appelé
@@ -1883,6 +1883,18 @@ export default function Tickets() {
       if (debounceTimer) clearTimeout(debounceTimer);
     };
   }, [refreshTicketsSilently, showTrash]);
+
+  // ── Mémorisation du ticket ouvert : revenir à la fiche après un « retour » ──
+  // Quand on revient sur la liste (bouton navigateur ou recharge depuis une fiche),
+  // on redirige vers le dernier ticket consulté pour garder la progression intacte.
+  const returnedTicketRef = useRef(false);
+  useEffect(() => {
+    const lastTicket = sessionStorage.getItem('iahub_last_opened_ticket');
+    if (!lastTicket || returnedTicketRef.current) return;
+
+    returnedTicketRef.current = true;
+    navigate(`/tickets/${lastTicket}${buildFilterQueryString()}`, { replace: true });
+  }, []); // exécution unique au montage
 
   // ── Compteurs des chips de filtre (« P1 (12) ») ─────────────────────────────
   const [facetsData, setFacetsData] = useState(null);

@@ -221,6 +221,12 @@ export default function TicketDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  // Mémorise le dernier ticket ouvert pour retrouver sa fiche après un « retour »
+  // navigateur ou un rechargement depuis la liste des tickets.
+  useEffect(() => {
+    if (!id) return;
+    sessionStorage.setItem('iahub_last_opened_ticket', id);
+  }, [id]);
   const { autonomousMode, settings: systemSettings } = useSystemSettings();
   const [ticket, setTicket] = useState(null);
   // Brouillon du suivi en cours de rédaction — `{ key, html, mentions, priv }`.
