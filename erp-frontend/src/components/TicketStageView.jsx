@@ -333,9 +333,104 @@ function MessageBubble({ msg, isLast, open, onToggle, isDark }) {
   );
 }
 
+// ── Une bulle de suivi (interne) du fil ──────────────────────────────────────
+function FollowupBubble({ f, isLast, open, onToggle, isDark }) {
+  const sender = f.author?.fullName || f.author?.name || 'Utilisateur inconnu';
+  const isPrivate = f.isPrivate;
+  const created = f.createdAt || f.timestamp || '';
+  const bodyHtml = f.bodyHtml || f.html;
+  const rawBody = f.content || f.body || '';
+
+  return (
+    <div
+      className={`overflow-hidden rounded-2xl border transition-colors ${
+        isPrivate
+          ? 'border-slate-200 bg-slate-50/60 shadow-sm dark:border-white/[0.08] dark:bg-white/[0.03]'
+          : 'border-amber-200 bg-amber-50/60 shadow-sm dark:border-amber-300/20 dark:bg-amber-300/[0.05] dark:shadow-none'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/50 dark:focus-visible:ring-amber-300/50"
+      >
+        <span
+          className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[10px] font-black ring-1 ${
+            isPrivate
+              ? 'bg-slate-100 text-slate-700 ring-slate-200 dark:bg-slate-700/15 dark:text-slate-300 dark:ring-slate-300/30'
+              : 'bg-amber-100 text-amber-700 ring-amber-200 dark:bg-amber-300/15 dark:text-amber-200 dark:ring-amber-300/30'
+          }`}
+        >
+          {initialsOf(sender, 'SU')}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">{sender}</span>
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider ${
+                isPrivate
+                  ? 'bg-slate-100 text-slate-700 dark:bg-slate-700/10 dark:text-slate-300'
+                  : 'bg-amber-100 text-amber-700 dark:bg-amber-300/10 dark:text-amber-300'
+              }`}
+            >
+              {isPrivate ? 'Interne' : 'Suivi'}
+            </span>
+            {isLast && (
+              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                dernier
+              </span>
+            )}
+            <span className="ml-auto shrink-0 text-[10px] tabular-nums text-slate-400 dark:text-slate-500">{formatTime(created)}</span>
+          </span>
+          <span className={`mt-0.5 block truncate text-[11px] ${open ? 'text-slate-500 dark:text-slate-400' : 'text-slate-500/80 dark:text-slate-400/80'}`}>
+            {f.subject || '(sans sujet)'}
+          </span>
+        </span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="border-t border-slate-200 px-3 pb-3 pt-2 dark:border-white/[0.08]">
+              <div className="max-h-[300px] overflow-y-auto pr-1 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">
+                {bodyHtml ? (
+                  <div className="prose prose-sm max-w-none prose-p:my-1.5 prose-a:text-amber-600 prose-img:rounded-lg dark:prose-invert dark:prose-a:text-amber-300" dangerouslySetInnerHTML={{ __html: bodyHtml }} />
+                ) : (
+                  <p className="whitespace-pre-wrap break-words">{rawBody || '(suivi vide)'}</p>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 // ── Panneau « Conversation » ─────────────────────────────────────────────────
-function EmailThread({ messages, attachmentsCount, loading, error, openMsgs, onToggle, threadRef, isDark, headerless = false }) {
-  const lastId = messages[messages.length - 1]?.id;
+function EmailThread({ messages, attachmentsCount, loading, error, openMsgs, onToggle, threadRef, isDark, headerless = false, followups = [] }) {
+  const merged = useMemo(() => {
+    const items = [
+      ...messages.map((m) => ({ ...m, kind: 'email', date: m.timestamp })),
+      ...followups.map((f) => ({ ...f, kind: 'followup', date: f.createdAt || f.timestamp })),
+    ];
+    items.sort((a, b) => {
+      const da = new Date(a.date || 0).getTime();
+      const db = new Date(b.date || 0).getTime();
+      return da - db;
+    });
+    return items;
+  }, [messages, followups]);
+
+  const lastId = merged[merged.length - 1]?.id;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {!headerless && (
@@ -343,7 +438,7 @@ function EmailThread({ messages, attachmentsCount, loading, error, openMsgs, onT
           <Mail className="h-4 w-4 text-amber-600 dark:text-amber-300/80" />
           <p className="text-sm font-bold text-slate-900 dark:text-slate-100">Conversation</p>
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold tabular-nums text-slate-600 dark:bg-white/[0.08] dark:text-slate-300">
-            {messages.length}
+            {merged.length}
           </span>
           {attachmentsCount > 0 && (
             <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/10 dark:text-slate-300">
@@ -368,24 +463,38 @@ function EmailThread({ messages, attachmentsCount, loading, error, openMsgs, onT
           </div>
         )}
 
-        {!loading && !error && messages.length === 0 && (
+        {!loading && !error && merged.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             <Mail className="h-8 w-8 text-slate-300 dark:text-slate-600" />
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Aucun email sur ce ticket</p>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500">Les échanges apparaîtront ici dès le premier message.</p>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Aucun échange sur ce ticket</p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">Les emails et suivis apparaîtront ici dès le premier message.</p>
           </div>
         )}
 
-        {!loading && !error && messages.map((msg) => (
-          <MessageBubble
-            key={msg.id}
-            msg={msg}
-            isLast={msg.id === lastId}
-            open={openMsgs.has(msg.id)}
-            onToggle={() => onToggle(msg.id)}
-            isDark={isDark}
-          />
-        ))}
+        {!loading && !error && merged.map((item) => {
+          if (item.kind === 'followup') {
+            return (
+              <FollowupBubble
+                key={item.id}
+                f={item}
+                isLast={item.id === lastId}
+                open={openMsgs.has(item.id)}
+                onToggle={() => onToggle(item.id)}
+                isDark={isDark}
+              />
+            );
+          }
+          return (
+            <MessageBubble
+              key={item.id}
+              msg={item}
+              isLast={item.id === lastId}
+              open={openMsgs.has(item.id)}
+              onToggle={() => onToggle(item.id)}
+              isDark={isDark}
+            />
+          );
+        })}
       </div>
     </div>
   );
@@ -1151,6 +1260,7 @@ export default function TicketStageView({ tickets = [], filterQs = '', onOpen, o
               {asideTab === 'conversation' ? (
                 <EmailThread
                   messages={messages}
+                  followups={detail?.followups || []}
                   attachmentsCount={detail?.attachments?.length || 0}
                   loading={detailLoading}
                   error={detailError}
@@ -1212,6 +1322,7 @@ export default function TicketStageView({ tickets = [], filterQs = '', onOpen, o
                 {asideTab === 'conversation' ? (
                   <EmailThread
                     messages={messages}
+                    followups={detail?.followups || []}
                     attachmentsCount={detail?.attachments?.length || 0}
                     loading={detailLoading}
                     error={detailError}
