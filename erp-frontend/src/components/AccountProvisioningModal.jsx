@@ -184,11 +184,8 @@ export default function AccountProvisioningModal({
         }
 
         // Pas encore de déclaration : on demande le pré-remplissage IA (non bloquant).
-        // `force=1` : vraie analyse, même si le ticket ne parle pas de comptes.
         try {
-          const { data } = await api.get(`/account-provisioning/ticket/${ticketId}/prefill`, {
-            params: { force: 1 },
-          });
+          const { data } = await api.get(`/account-provisioning/ticket/${ticketId}/prefill`);
           if (cancelled) return;
           applyPrefill(data);
         } catch {

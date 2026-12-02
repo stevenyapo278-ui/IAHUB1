@@ -237,22 +237,17 @@ router.get('/ticket/:ticketId', async (req, res) => {
 router.get('/ticket/:ticketId/prefill', async (req, res) => {
   try {
     if (!canDeclare(req.user)) return res.status(403).json({ error: 'Accès refusé.' });
-    // `force=1` : utilisé par le pré-vol de résolution pour obtenir une vraie
-    // analyse (l'IA est sollicitée même si le pré-filtre déterministe ne voit
-    // aucun mot-clé « compte »).
-    const force = req.query.force === '1' || req.query.force === 'true';
-    const suggestion = await suggestProvisioning({ ticketId: req.params.ticketId, user: req.user, force });
+    const suggestion = await suggestProvisioning({ ticketId: req.params.ticketId, user: req.user });
 
     // File de validation : les noms hors catalogue sont conservés pour que le
-    // SUPERADMIN puisse enrichir le référentiel. Jamais bloquant.
-    try {
-      if (Array.isArray(suggestion.ignoredApplications) && suggestion.ignoredApplications.length > 0) {
-        await recordApplicationCandidates(suggestion.ignoredApplications, {
-          ticketId: Number(req.params.ticketId) || null,
-        });
-      }
-    } catch (err) {
-      console.error('[account-provisioning] enregistrement des candidats:', err.message);
+    // SUPERADMIN puisse enrichir le référentiel. Jamais bloquant, et surtout pas
+    // sur le chemin de la réponse (l'écriture ne doit pas ajouter de latence).
+    if (Array.isArray(suggestion.ignoredApplications) && suggestion.ignoredApplications.length > 0) {
+      recordApplicationCandidates(suggestion.ignoredApplications, {
+        ticketId: Number(req.params.ticketId) || null,
+      }).catch((err) => {
+        console.error('[account-provisioning] enregistrement des candidats:', err.message);
+      });
     }
 
     return res.json(suggestion);

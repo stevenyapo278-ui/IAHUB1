@@ -16,6 +16,10 @@ const { logger } = require('../utils/logger');
 
 const MAX_TEXT_LENGTH = 6000;
 const MAX_FOLLOWUPS = 8;
+// Budget de temps de l'analyse de classification : elle se déclenche sur le
+// chemin d'une action utilisateur (« Résoudre »). Au-delà, on retombe sur le
+// pré-filtre déterministe plutôt que de faire attendre le technicien.
+const ANALYSIS_TIMEOUT_MS = Number(process.env.ACCOUNT_PROVISIONING_AI_TIMEOUT_MS) || 3500;
 
 const ACCOUNT_KEYWORD_RE = /\b(compte|comptes|acc[eè]s|identifiant|identifiants|login|logins|utilisateur|utilisateurs|habilitation|habilitations|mot de passe|profil)\b/i;
 const CREATION_KEYWORD_RE = /\b(cr[ée][ée]e?|cr[ée]ation|cr[ée]er|ouvert|ouverte|ajout[ée]e?|param[ée]tr[ée]e?|activ[ée]e?|mise en place|mis en place)(?![a-z0-9])/i;
@@ -409,13 +413,8 @@ Réponds UNIQUEMENT avec ce JSON, sans commentaire :
 /**
  * Analyse un ticket pour pré-remplir le formulaire. Ne lève jamais : renvoie
  * toujours une proposition (éventuellement vide) et un drapeau aiUsed.
- *
- * `force` : quand le technicien s'apprête à résoudre le ticket, on veut une
- * vraie analyse et non le seul pré-filtre déterministe. On demande alors l'IA
- * même si le ticket ne contient aucun mot-clé « compte » — c'est justement ce
- * qui permet de ne pas afficher la modale sur les tickets hors sujet.
  */
-async function suggestProvisioning({ ticketId, user, force = false } = {}) {
+async function suggestProvisioning({ ticketId, user } = {}) {
   const ticket = await prisma.ticket.findUnique({
     where: { id: Number(ticketId) },
     select: { id: true, title: true, content: true, status: true, deletedAt: true },
@@ -446,10 +445,11 @@ async function suggestProvisioning({ ticketId, user, force = false } = {}) {
     catalog.length > 0;
 
   // Pré-filtre : aucun mot-clé « compte/accès » et aucune application citée → inutile
-  // de dépenser un appel IA sur un ticket qui n'a rien à voir (sauf en mode `force`,
-  // où l'on veut explicitement l'analyse avant une résolution).
+  // de dépenser un appel IA sur un ticket qui n'a rien à voir. C'est le cas le
+  // plus fréquent (tickets réseau, matériel, incidents…) : le verdict déterministe
+  // « hors sujet » est utilisé tel quel, sans latence d'analyse.
   const text = buildTicketText(ticket, followups);
-  if (!aiAllowed || (!force && !ACCOUNT_KEYWORD_RE.test(text) && fallback.applications.length === 0)) {
+  if (!aiAllowed || (!ACCOUNT_KEYWORD_RE.test(text) && fallback.applications.length === 0)) {
     return {
       ...fallback,
       ticketId: ticket.id,
@@ -462,7 +462,14 @@ async function suggestProvisioning({ ticketId, user, force = false } = {}) {
   }
 
   try {
-    const raw = await callAI(buildPrompt({ ticket, followups, catalog }), 900, { jsonSchema: AI_RESPONSE_SCHEMA });
+    // Budget court + raisonnement coupé : cette classification se déclenche sur
+    // une action utilisateur. `thinkingBudget: 0` évite plusieurs secondes de
+    // « réflexion » Gemini pour une réponse binaire + extraction courte.
+    const raw = await callAI(buildPrompt({ ticket, followups, catalog }), 900, {
+      jsonSchema: AI_RESPONSE_SCHEMA,
+      timeoutMs: ANALYSIS_TIMEOUT_MS,
+      thinkingBudget: 0,
+    });
     const parsed = parseAiSuggestion(raw, catalog);
     if (!parsed.ok) {
       logger.warn(`[accountProvisioning][ai] Réponse invalide ticket ${ticket.id}: ${parsed.reason}`);

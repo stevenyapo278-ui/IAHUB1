@@ -662,10 +662,16 @@ async function saveProvisioningRecord({ ticketId, accounts, noAccountCreated = f
     }
   }
 
-  // La synchronisation est tentée immédiatement pour que l'UI affiche un statut
-  // fiable, mais ses erreurs ne remontent jamais : la déclaration locale est acquise.
-  const synced = await syncRecordToBudibase(record.id);
-  return { record: serializeRecord(synced), replayed: false, warnings };
+  // Budibase est un miroir asynchrone : on ne fait JAMAIS attendre l'utilisateur
+  // derrière cet appel réseau (jusqu'à 10 s de timeout, circuit breaker inclus).
+  // L'enregistrement local est la source de vérité ; le scheduler rejoue les
+  // statuts PENDING. L'UI affichera donc « en attente » puis « synchronisé ».
+  setImmediate(() => {
+    syncRecordToBudibase(record.id).catch((err) => {
+      logger.warn(`[accountProvisioning] Synchronisation Budibase différée échouée: ${err.message}`);
+    });
+  });
+  return { record: serializeRecord(record), replayed: false, warnings };
 }
 
 // L'API publique v4 expose les lignes sous /api/public/v1 (l'ancien /api/v1 renvoie 404).

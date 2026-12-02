@@ -196,8 +196,15 @@ async function callAI(prompt, maxTokens = 2048, options = {}) {
   const activeProviders = providers.filter((p) => p.keys.length > 0);
   if (activeProviders.length === 0) throw new Error('Aucun provider IA actif configuré');
 
+  // Budget de temps global optionnel (ex. classification courte sur le chemin
+  // d'une action utilisateur). Il couvre TOUS les providers et modèles de secours,
+  // pour ne jamais enchaîner plusieurs timeouts de 60 s.
+  const hasBudget = Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0;
+  const deadline = hasBudget ? Date.now() + Number(options.timeoutMs) : null;
+
   let lastError = null;
   for (const provider of activeProviders) {
+    if (deadline && Date.now() >= deadline) break;
     const model = provider.models[0]?.name;
     const baseUrl = provider.baseUrl || (
       provider.name === 'openai' ? 'https://api.openai.com/v1' :
@@ -210,8 +217,12 @@ async function callAI(prompt, maxTokens = 2048, options = {}) {
     if (!baseUrl) continue;
 
     for (const key of provider.keys) {
+      if (deadline && Date.now() >= deadline) break;
       try {
-        return await makeAIRequest(provider.name, baseUrl, key.apiKey, model, prompt, maxTokens, options);
+        const providerOptions = hasBudget
+          ? { ...options, timeoutMs: Math.max(300, deadline - Date.now()) }
+          : options;
+        return await makeAIRequest(provider.name, baseUrl, key.apiKey, model, prompt, maxTokens, providerOptions);
       } catch (err) {
         lastError = err.message;
         continue;
@@ -226,11 +237,23 @@ async function makeAIRequest(providerName, baseUrl, apiKey, model, prompt, maxTo
   // Sortie structurée : quand un schéma est fourni, on demande au provider de
   // contraindre sa réponse (plus aucun JSON libre à parser de façon tolérante).
   const jsonSchema = options?.jsonSchema || null;
+  // Budget de temps explicite (défaut : 60 s). Sur les modèles de secours Gemini,
+  // c'est un budget TOTAL : on ne relance pas 4 × 60 s quand l'utilisateur attend.
+  const timeoutMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0
+    ? Number(options.timeoutMs)
+    : 60000;
+  const deadline = Date.now() + timeoutMs;
+  const remainingMs = () => Math.max(300, deadline - Date.now());
+  // `thinkingBudget: 0` coupe le raisonnement des modèles Gemini « flash » : sur
+  // une tâche de classification, il coûte plusieurs secondes pour rien.
+  const thinkingBudget = Number.isFinite(Number(options?.thinkingBudget))
+    ? Number(options.thinkingBudget)
+    : null;
   if (providerName === 'anthropic') {
     const start = Date.now();
     const res = await fetch(`${baseUrl}/v1/messages`, {
       method: 'POST',
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(remainingMs()),
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
@@ -262,17 +285,20 @@ async function makeAIRequest(providerName, baseUrl, apiKey, model, prompt, maxTo
 
     let lastErr = null;
     for (const m of fallbackModels) {
+      // Budget épuisé : inutile de tenter un modèle de secours de plus.
+      if (deadline - Date.now() < 250) break;
       try {
         const start = Date.now();
         const res = await fetch(`${baseUrl}/models/${m}:generateContent`, {
           method: 'POST',
-          signal: AbortSignal.timeout(60000),
+          signal: AbortSignal.timeout(remainingMs()),
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
               temperature: 0.1,
               maxOutputTokens: maxTokens,
+              ...(thinkingBudget !== null ? { thinkingConfig: { thinkingBudget } } : {}),
               ...(jsonSchema ? { responseMimeType: 'application/json', responseSchema: jsonSchema } : {}),
             },
           }),
@@ -297,7 +323,7 @@ async function makeAIRequest(providerName, baseUrl, apiKey, model, prompt, maxTo
   const start = Date.now();
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(remainingMs()),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
