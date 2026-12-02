@@ -5,6 +5,7 @@ const { requirePermission, hasPermission } = require('../middleware/permissions'
 const { generateReport } = require('../services/pdfReportService');
 const { getInboxCounts, buildEmailScope } = require('../services/inboxThreading');
 const { isRequesterOnly } = require('../services/ticketQueryService');
+const { getFields, getFilterOptions, runCustomQuery } = require('../services/dashboardCustomQuery');
 
 const router = express.Router();
 router.use(authenticate);
@@ -101,6 +102,22 @@ router.get('/stats', async (req, res) => {
       .map((t) => ({ teamId: t.teamId, teamName: teamLabel(t.teamId), priority: t.priority, count: t._count }))
       .sort((a, b) => b.count - a.count),
   });
+});
+
+// ── Tableau personnalisé : colonnes, filtres et graphiques au choix ─────────
+// Métadonnées des colonnes disponibles (une seule source de vérité, côté serveur)
+router.get('/custom-table/fields', async (req, res) => {
+  return res.json(getFields());
+});
+
+// Valeurs présentes en base pour alimenter les listes de filtres (équipes, catégories…)
+router.get('/custom-table/options', async (req, res) => {
+  return res.json(await getFilterOptions());
+});
+
+// Exécution : lignes du tableau + agrégats du graphique sur le MÊME périmètre
+router.post('/custom-table', async (req, res) => {
+  return res.json(await runCustomQuery(req.body || {}, req.user));
 });
 
 // Pouls système : TOUS les compteurs des widgets « Pouls système » (flottant SystemPulse.jsx

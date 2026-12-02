@@ -4,7 +4,7 @@ import {
   X, Search, Check, Plus, GripVertical,
   BarChart3, TrendingUp, Activity, Sparkles, Users, Clock,
   PieChart, Layers, Gauge, Radar, ListChecks, Grid3X3, Zap,
-  ShieldCheck, Ticket, AlertTriangle, CheckCircle2,
+  ShieldCheck, Ticket, AlertTriangle, CheckCircle2, Table2,
 } from 'lucide-react';
 import { WIDGET_CATALOG } from './widgetCatalog';
 
@@ -26,6 +26,7 @@ const ICON_MAP = {
   Ticket,
   AlertTriangle,
   CheckCircle2,
+  Table2,
 };
 
 const CATEGORY_ORDER = ['KPIs', 'Graphiques', 'Tableaux', 'Données'];
@@ -52,7 +53,8 @@ export default function WidgetPicker({ open, onClose, onSelect, isDragging = fal
     return groups;
   }, [search]);
 
-  const isAdded = (type) => existingWidgets.includes(type);
+  // Le tableau personnalisé peut être ajouté plusieurs fois (une vue par équipe/sujet)
+  const isAdded = (type) => type !== 'custom_table' && existingWidgets.includes(type);
 
   return (
     <AnimatePresence>

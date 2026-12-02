@@ -11,6 +11,7 @@ import GaugeWidget from './widgets/GaugeWidget';
 import HeatmapWidget from './widgets/HeatmapWidget';
 import TeamWorkloadWidget from './widgets/TeamWorkloadWidget';
 import TechTableWidget from './widgets/TechTableWidget';
+import CustomTableWidget from './widgets/CustomTableWidget';
 import RecentTicketsWidget from './widgets/RecentTicketsWidget';
 import SlaStatusWidget from './widgets/SlaStatusWidget';
 import TeamBreakdownWidget from './widgets/TeamBreakdownWidget';
@@ -69,6 +70,8 @@ function subtitleFor(widgetType, periodLabel, scope) {
       return `Performance des techniciens · ${p}`;
     case 'recent_tickets':
       return 'Derniers tickets mis à jour';
+    case 'custom_table':
+      return 'Colonnes, filtres et graphique personnalisés';
     case 'sla_status':
       return `Pilotage SLA · ${p}`;
     case 'ai_pipeline':
@@ -171,6 +174,9 @@ function resolveWidget(widget, allData) {
 
     case 'tech_performance':
       return <TechTableWidget techPerformance={techPerformance} config={widget.config} />;
+
+    case 'custom_table':
+      return <CustomTableWidget widget={widget} allData={allData} />;
 
     case 'recent_tickets':
       return <RecentTicketsWidget activity={activity} config={widget.config} />;

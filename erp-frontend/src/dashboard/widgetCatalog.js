@@ -26,6 +26,7 @@ export const WIDGET_CATALOG = [
   { type: 'chart_workload_teams', name: 'Charge par équipe',     category: 'Graphiques', defaultW: 5, defaultH: 4, icon: 'PieChart',      description: 'Tickets actifs par équipe' },
 
   // ── Tableaux / Listes ──
+  { type: 'custom_table',         name: 'Tableau personnalisé',  category: 'Tableaux',  defaultW: 12, defaultH: 6, icon: 'Table2',        description: 'Colonnes, filtres et graphiques de votre choix' },
   { type: 'team_workload',        name: 'Équipe',                category: 'Tableaux',  defaultW: 6, defaultH: 4, icon: 'Users',         description: 'Charge par membre' },
   { type: 'tech_performance',     name: 'Performance techniciens', category: 'Tableaux', defaultW: 6, defaultH: 4, icon: 'Users',         description: 'Classement techniciens' },
   { type: 'recent_tickets',       name: 'Derniers tickets',       category: 'Tableaux', defaultW: 6, defaultH: 4, icon: 'Activity',      description: 'Activité récente' },
@@ -60,6 +61,7 @@ export const WIDGET_MAP = {
   chart_gauge:         './widgets/GaugeWidget',
   chart_heatmap:       './widgets/HeatmapWidget',
   chart_workload_teams: './widgets/WorkloadTeamsWidget',
+  custom_table:        './widgets/CustomTableWidget',
   team_workload:       './widgets/TeamWorkloadWidget',
   tech_performance:    './widgets/TechTableWidget',
   recent_tickets:      './widgets/RecentTicketsWidget',

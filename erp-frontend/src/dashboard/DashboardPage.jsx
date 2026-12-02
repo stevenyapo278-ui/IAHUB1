@@ -303,6 +303,20 @@ export default function DashboardPage() {
     [activeDashboardId, mutateDashboards],
   );
 
+  // Configuration libre d'un widget (tableau personnalisé : colonnes, filtres, graphique)
+  const handleWidgetConfigChange = useCallback(
+    async (widget, config) => {
+      if (!activeDashboardId) return;
+      try {
+        await api.patch(`/dashboards/${activeDashboardId}/widgets/${widget.id}`, { config });
+        await mutateDashboards();
+      } catch {
+        // silently fail
+      }
+    },
+    [activeDashboardId, mutateDashboards],
+  );
+
   // Remove widget
   const handleRemoveWidget = useCallback(
     async (widgetId) => {
@@ -623,6 +637,7 @@ export default function DashboardPage() {
                 period: activePeriod,
                 periodLabel,
                 onScopeChange: handleScopeChange,
+                onConfigChange: handleWidgetConfigChange,
               }}
             />
           )}
