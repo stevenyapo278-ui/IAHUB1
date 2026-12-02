@@ -1885,16 +1885,24 @@ export default function Tickets() {
   }, [refreshTicketsSilently, showTrash]);
 
   // ── Mémorisation du ticket ouvert : revenir à la fiche après un « retour » ──
-  // Quand on revient sur la liste (bouton navigateur ou recharge depuis une fiche),
-  // on redirige vers le dernier ticket consulté pour garder la progression intacte.
-  const returnedTicketRef = useRef(false);
+  // Seul le bouton « retour » du navigateur (popstate) déclenche la redirection :
+  // un clic délibéré sur le menu « Tickets » (sidebar) ou un rechargement ne doit
+  // PAS renvoyer vers l'ancien ticket.
   useEffect(() => {
-    const lastTicket = sessionStorage.getItem('iahub_last_opened_ticket');
-    if (!lastTicket || returnedTicketRef.current) return;
+    const onPopState = () => {
+      const pathname = window.location.pathname;
+      // Ne rien faire si on est déjà sur une fiche ticket
+      if (/^\/tickets\/\d+/.test(pathname)) return;
 
-    returnedTicketRef.current = true;
-    navigate(`/tickets/${lastTicket}${buildFilterQueryString()}`, { replace: true });
-  }, []); // exécution unique au montage
+      const lastTicket = sessionStorage.getItem('iahub_last_opened_ticket');
+      if (!lastTicket) return;
+
+      navigate(`/tickets/${lastTicket}${buildFilterQueryString()}`, { replace: true });
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [navigate, buildFilterQueryString]);
 
   // ── Compteurs des chips de filtre (« P1 (12) ») ─────────────────────────────
   const [facetsData, setFacetsData] = useState(null);
