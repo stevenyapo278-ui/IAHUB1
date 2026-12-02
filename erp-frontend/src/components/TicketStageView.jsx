@@ -871,7 +871,7 @@ export default function TicketStageView({ tickets = [], filterQs = '', onOpen, o
           </div>
           <div className="min-w-0">
             <p className="truncate text-[9px] font-bold uppercase tracking-[0.22em] text-amber-600 dark:text-amber-300/90">
-              SEVEN-T<span className="hidden sm:inline"> · Revue d'équipe</span>
+              Tickets<span className="hidden sm:inline"> · Présentation</span>
             </p>
             <p className="truncate text-[13px] font-semibold text-slate-700 dark:text-slate-200">
               {total
