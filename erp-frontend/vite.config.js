@@ -53,6 +53,7 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     build: {
+      outDir: 'dist-local',
       minify: 'terser',
       rollupOptions: {
         output: {

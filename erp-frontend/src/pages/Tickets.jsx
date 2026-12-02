@@ -47,6 +47,7 @@ import {
   Copy,
   SlidersHorizontal,
   FolderOpen,
+  Presentation,
 } from 'lucide-react';
 import api from '../api/client';
 import ExportModal from '../components/ExportModal';
@@ -67,6 +68,7 @@ import KanbanBoard from '../components/KanbanBoard';
 import TeamFolderView from '../components/TeamFolderView';
 import SearchableSelect from '../components/SearchableSelect';
 import TicketFilterModal from '../components/TicketFilterModal';
+import TicketStageView from '../components/TicketStageView';
 import TicketPreviewDrawer from '../components/TicketPreviewDrawer';
 import SearchableMultiSelect from '../components/SearchableMultiSelect';
 import RemoteUserSelect from '../components/RemoteUserSelect';
@@ -1157,7 +1159,7 @@ function serializeFilterValue(value) {
 
 // Params communs à la liste, au refresh silencieux et à la sélection groupée
 function buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOrder, page, pageSize, viewMode }) {
-  const loadAll = viewMode === 'kanban' || viewMode === 'folders';
+  const loadAll = viewMode === 'kanban' || viewMode === 'folders' || viewMode === 'stage';
   const params = { page: loadAll ? 1 : page, limit: loadAll ? 500 : pageSize, sortBy, sortOrder };
   const status = serializeFilterValue(filters.status);
   const priority = serializeFilterValue(filters.priority);
@@ -1515,6 +1517,9 @@ export default function Tickets() {
   const [columns, setColumns] = useState(loadColumnConfig);
 
   function changeViewMode(mode) {
+    // La vue scène masque l'en-tête : on ferme d'abord corbeille / rejetées,
+    // sinon leur contenu s'afficherait sans barre de navigation.
+    if (mode === 'stage') { setShowTrash(false); setShowRejected(false); }
     setViewMode(mode);
     localStorage.setItem('tickets_view_mode', mode);
   }
@@ -2612,7 +2617,7 @@ export default function Tickets() {
     <div className="flex flex-col h-full w-full min-w-0 gap-0">
 
       {/* ── COMPACT HEADER ──────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 px-4 sm:px-6 py-3 border-b border-border/20 bg-surface shrink-0">
+      <div className={`flex items-center gap-3 px-4 sm:px-6 py-3 border-b border-border/20 bg-surface shrink-0 ${viewMode === 'stage' ? 'hidden' : ''}`}>
         <div className="flex items-center gap-2.5 min-w-0">
           <Ticket className="w-4.5 h-4.5 text-primary shrink-0" />
           <h1 className="text-[15px] font-black tracking-tight text-foreground whitespace-nowrap">Tickets</h1>
@@ -2650,6 +2655,7 @@ export default function Tickets() {
             { mode: 'grid', Icon: LayoutGrid, label: 'Grille' },
             { mode: 'kanban', Icon: KanbanSquare, label: 'Kanban' },
             { mode: 'folders', Icon: FolderOpen, label: 'Équipes' },
+            { mode: 'stage', Icon: Presentation, label: 'Présentation' },
           ].map(({ mode, Icon, label }) => (
               <button key={mode} onClick={() => changeViewMode(mode)} title={label}
                 className={`p-1.5 rounded-md transition-all ${viewMode === mode ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
@@ -2711,7 +2717,7 @@ export default function Tickets() {
       </div>
 
       {/* ── STATS BAR ──────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-4 sm:px-6 py-3 shrink-0">
+      <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 px-4 sm:px-6 py-3 shrink-0 ${viewMode === 'stage' ? 'hidden' : ''}`}>
         {[
           { label: 'Total', value: globalStats.total, filterVal: '', color: 'text-on-surface', borderActive: 'border-on-surface/40' },
           { label: 'Ouverts', value: (globalStats.open || 0) + (globalStats.pending || 0), filterVal: 'OPEN_GROUP', color: 'text-amber-600 dark:text-amber-400', borderActive: 'border-amber-500/60' },
@@ -2739,6 +2745,7 @@ export default function Tickets() {
       </div>
 
       {/* ── FILTER BAR ─────────────────────────────────────────────────────── */}
+      <div className={viewMode === 'stage' ? 'hidden' : ''}>
       <TicketFilterBar
         filters={filters}
         onUpdate={updateFilter}
@@ -2757,6 +2764,7 @@ export default function Tickets() {
         facets={facets}
         onSelectTicket={(id) => navigate(`/tickets/${id}`)}
       />
+      </div>
 
       {/* ── MAIN CONTENT ────────────────────────────────────────────────────── */}
       <div ref={tableContainerRef} className="flex-1 min-h-0 relative flex flex-col">
@@ -2777,7 +2785,7 @@ export default function Tickets() {
         )}
 
         <AnimatePresence mode="wait" initial={false}>
-        {loading ? (
+        {loading && (viewMode !== 'stage' || tickets.length === 0) ? (
           <TableSkeleton key="skeleton" />
         ) : showTrash ? (
           /* ── CORBEILLE (soft delete + rollback) ── */
@@ -2984,6 +2992,16 @@ export default function Tickets() {
               </div>
             )}
           </motion.div>
+        ) : viewMode === 'stage' ? (
+          /* ── VUE SCÈNE — présentation plein écran, un ticket à la fois ── */
+          <motion.div key="stage" {...VIEW_TRANSITION} className="flex-1 min-h-0 overflow-hidden">
+            <TicketStageView
+              tickets={tickets}
+              filterQs={filterQs}
+              onOpen={(id) => navigate(`/tickets/${id}${filterQs}`)}
+              onExit={() => changeViewMode('table')}
+            />
+          </motion.div>
         ) : viewMode === 'kanban' ? (
           <motion.div key="kanban" {...VIEW_TRANSITION} className="flex-1 min-h-0 overflow-auto p-4 sm:p-6">
             <KanbanBoard
@@ -3118,7 +3136,7 @@ export default function Tickets() {
       )}
 
       {/* ── PAGINATION ───────────────────────────────────────────────────────── */}
-      {!['kanban', 'folders'].includes(viewMode) && (
+      {!['kanban', 'folders', 'stage'].includes(viewMode) && (
       <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-4 sm:px-6 py-3 border-t border-border/20 bg-surface shrink-0">
         <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
           <span className="font-medium tabular-nums">
