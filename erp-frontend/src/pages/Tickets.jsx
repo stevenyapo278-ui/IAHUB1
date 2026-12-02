@@ -66,7 +66,7 @@ import EmptyState from '../components/EmptyState';
 import KanbanBoard from '../components/KanbanBoard';
 import TeamFolderView from '../components/TeamFolderView';
 import SearchableSelect from '../components/SearchableSelect';
-import TicketFilterDrawer from '../components/TicketFilterDrawer';
+import TicketFilterModal from '../components/TicketFilterModal';
 import TicketPreviewDrawer from '../components/TicketPreviewDrawer';
 import SearchableMultiSelect from '../components/SearchableMultiSelect';
 import RemoteUserSelect from '../components/RemoteUserSelect';
@@ -1148,17 +1148,31 @@ function FlipCounter({ value }) {
 
 // ── Helpers liste ─────────────────────────────────────────────────────────────
 
+// Un filtre peut porter plusieurs valeurs (« NEW,OPEN »), sélectionnées dans la
+// modale de filtres avancés. On normalise ici pour l'API, l'URL et les exports.
+function serializeFilterValue(value) {
+  if (Array.isArray(value)) return value.filter(Boolean).join(',');
+  return value || '';
+}
+
 // Params communs à la liste, au refresh silencieux et à la sélection groupée
 function buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOrder, page, pageSize, viewMode }) {
   const loadAll = viewMode === 'kanban' || viewMode === 'folders';
   const params = { page: loadAll ? 1 : page, limit: loadAll ? 500 : pageSize, sortBy, sortOrder };
-  if (filters.status) params.status = filters.status;
-  if (filters.priority) params.priority = filters.priority;
-  if (filters.source) params.source = filters.source;
-  if (filters.origin) params.origin = filters.origin;
-  if (filters.category) params.category = filters.category;
-  if (filters.teamId) params.teamId = filters.teamId;
-  if (filters.assignedToId) params.assignedToId = filters.assignedToId;
+  const status = serializeFilterValue(filters.status);
+  const priority = serializeFilterValue(filters.priority);
+  const source = serializeFilterValue(filters.source);
+  const origin = serializeFilterValue(filters.origin);
+  const category = serializeFilterValue(filters.category);
+  const teamId = serializeFilterValue(filters.teamId);
+  const assignedToId = serializeFilterValue(filters.assignedToId);
+  if (status) params.status = status;
+  if (priority) params.priority = priority;
+  if (source) params.source = source;
+  if (origin) params.origin = origin;
+  if (category) params.category = category;
+  if (teamId) params.teamId = teamId;
+  if (assignedToId) params.assignedToId = assignedToId;
   if (filters.mine) params.mine = filters.mine;
   if (filters.aiProcessed) params.aiProcessed = filters.aiProcessed;
   if (filters.approvalStatus) params.approvalStatus = filters.approvalStatus;
@@ -1516,11 +1530,8 @@ export default function Tickets() {
     if (sortOrder && sortOrder !== 'desc') params.set('sortOrder', sortOrder);
     if (page && page !== 1) params.set('page', String(page));
     Object.entries(filters).forEach(([k, v]) => {
-      if (k === 'status') {
-        if (v) params.set(k, v);
-      } else if (v) {
-        params.set(k, v);
-      }
+      const serialized = serializeFilterValue(v);
+      if (serialized) params.set(k, serialized);
     });
     return params;
   }
@@ -1592,17 +1603,24 @@ export default function Tickets() {
     setPage(1);
   }
 
+  // Application du brouillon de la modale de filtres avancés : un seul rendu,
+  // un seul rechargement de liste (contrairement à un filtrage critère par critère).
+  function applyFilters(next) {
+    setFilters((prev) => ({ ...prev, ...next }));
+    setPage(1);
+  }
+
   // Construit la query string des filtres actifs — utilisée pour naviguer vers un ticket
   // afin que la navigation ‹ › dans la vue détail suive exactement le périmètre de cette liste.
   function buildFilterQueryString() {
     const p = new URLSearchParams();
-    if (filters.status) p.set('status', filters.status);
-    if (filters.priority) p.set('priority', filters.priority);
-    if (filters.source) p.set('source', filters.source);
-    if (filters.origin) p.set('origin', filters.origin);
-    if (filters.category) p.set('category', filters.category);
-    if (filters.teamId) p.set('teamId', filters.teamId);
-    if (filters.assignedToId) p.set('assignedToId', filters.assignedToId);
+    if (serializeFilterValue(filters.status)) p.set('status', serializeFilterValue(filters.status));
+    if (serializeFilterValue(filters.priority)) p.set('priority', serializeFilterValue(filters.priority));
+    if (serializeFilterValue(filters.source)) p.set('source', serializeFilterValue(filters.source));
+    if (serializeFilterValue(filters.origin)) p.set('origin', serializeFilterValue(filters.origin));
+    if (serializeFilterValue(filters.category)) p.set('category', serializeFilterValue(filters.category));
+    if (serializeFilterValue(filters.teamId)) p.set('teamId', serializeFilterValue(filters.teamId));
+    if (serializeFilterValue(filters.assignedToId)) p.set('assignedToId', serializeFilterValue(filters.assignedToId));
     if (filters.mine) p.set('mine', filters.mine);
     if (filters.aiProcessed) p.set('aiProcessed', filters.aiProcessed);
     if (filters.approvalStatus) p.set('approvalStatus', filters.approvalStatus);
@@ -1984,7 +2002,7 @@ export default function Tickets() {
     const params = {};
     if (scope === 'filtered') {
       for (const key of ['status', 'priority', 'category', 'teamId', 'assignedToId', 'mine', 'approvalStatus', 'source', 'origin', 'aiProcessed', 'closeSuggested', 'dateFrom', 'dateTo']) {
-        const v = filters[key];
+        const v = serializeFilterValue(filters[key]);
         if (v !== undefined && v !== '' && v !== null) params[key] = v;
       }
       if (debouncedSearch) params.search = debouncedSearch;
@@ -2277,8 +2295,8 @@ export default function Tickets() {
     filters.status, filters.priority, filters.source, filters.category,
     filters.teamId, filters.assignedToId, filters.mine, filters.aiProcessed,
     filters.approvalStatus, filters.closeSuggested, filters.dateFrom, filters.dateTo,
-    filters.slaBreached,
-  ].filter(Boolean).length;
+    filters.slaBreached, filters.origin,
+  ].map(serializeFilterValue).filter(Boolean).length;
 
   // ── AG Grid column definitions (Katalyst pinned style) ─────────────────────
   // Disposition enregistrée (ordre + largeurs) — relue quand « Réinitialiser la
@@ -3128,19 +3146,16 @@ export default function Tickets() {
       </div>
       )}
 
-      {/* ── DRAWER DE FILTRES ────────────────────────────────────────────────── */}
-      <TicketFilterDrawer
-        key="tickets-filter-drawer"
+      {/* ── MODALE DE FILTRES AVANCÉS ────────────────────────────────────────── */}
+      <TicketFilterModal
+        key="tickets-filter-modal"
         open={filterPanelOpen}
         onClose={() => setFilterPanelOpen(false)}
         activeFilterCount={activeFilterCount}
-        filters={filters} onUpdate={updateFilter} onClear={clearFilters}
+        filters={filters} onApply={applyFilters} onClear={clearFilters}
         teams={teams} users={users} flatCategories={flatCategories}
-        autonomousMode={autonomousMode}
         savedViews={savedViews} onSaveView={saveCurrentView}
         onRestoreView={restoreView} onDeleteSavedView={deleteSavedView}
-        searchQuery={searchQuery} setSearchQuery={setSearchQuery}
-        setDebouncedSearch={setDebouncedSearch} setPage={setPage}
       />
 
       {/* ── DRAWER D'APERÇU TICKET (double-clic) ────────────────────────────── */}

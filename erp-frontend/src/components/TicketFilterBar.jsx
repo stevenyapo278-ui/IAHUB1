@@ -19,6 +19,14 @@ const QUICK_TOGGLES = [
   { key: 'closeSuggested', val: 'true',label: 'Clôture sugg.',Icon: Flag },
 ];
 
+// Un filtre peut porter plusieurs valeurs (« NEW,OPEN ») choisies dans la modale
+// de filtres avancés : on affiche les libellés séparés par « · ».
+function formatListFilter(raw, resolve = (v) => v) {
+  const tokens = String(raw ?? '').split(',').map((t) => t.trim()).filter(Boolean);
+  if (tokens.length <= 1) return resolve(tokens[0] ?? '');
+  return tokens.map(resolve).join(' · ');
+}
+
 const STATUS_LABELS = {
   'NOT_CLOSED':      'Non clôturés',
   'OPEN_GROUP':      'Ouverts',
@@ -388,37 +396,39 @@ export default function TicketFilterBar({
 
           {filters.status && (
             <ActiveChip
-              label={STATUS_LABELS[filters.status] || filters.status}
+              label={formatListFilter(filters.status, (v) => STATUS_LABELS[v] || v)}
               onRemove={() => onUpdate('status', '')}
             />
           )}
           {filters.priority && (
-            <ActiveChip label={filters.priority} onRemove={() => onUpdate('priority', '')} />
+            <ActiveChip label={formatListFilter(filters.priority)} onRemove={() => onUpdate('priority', '')} />
           )}
           {filters.source && (
             <ActiveChip
-              label={filters.source === 'glpi' ? 'GLPI' : 'ERP'}
+              label={formatListFilter(filters.source, (v) => (v === 'glpi' ? 'GLPI' : 'ERP'))}
               onRemove={() => onUpdate('source', '')}
             />
           )}
           {filters.origin && (
             <ActiveChip
-              label={{ MANUAL: 'Manuel', PORTAIL: 'Portail', EMAIL: 'Email', CHATBOT: 'Chatbot' }[filters.origin] || filters.origin}
+              label={formatListFilter(filters.origin, (v) => ({ MANUAL: 'Manuel', PORTAIL: 'Portail', EMAIL: 'Email', CHATBOT: 'Chatbot' }[v] || v))}
               onRemove={() => onUpdate('origin', '')}
             />
           )}
           {filters.teamId && (
             <ActiveChip
-              label={teams?.find(t => String(t.id) === filters.teamId)?.name || `Équipe #${filters.teamId}`}
+              label={formatListFilter(filters.teamId, (v) => teams?.find(t => String(t.id) === v)?.name || `Équipe #${v}`)}
               onRemove={() => onUpdate('teamId', '')}
             />
           )}
           {filters.category && (
-            <ActiveChip label={filters.category} onRemove={() => onUpdate('category', '')} />
+            <ActiveChip label={formatListFilter(filters.category)} onRemove={() => onUpdate('category', '')} />
           )}
           {filters.assignedToId && (
             <ActiveChip
-              label={filters.assignedToId === 'none' ? 'Non assigné' : users?.find(u => String(u.id) === filters.assignedToId)?.fullName || `#${filters.assignedToId}`}
+              label={formatListFilter(filters.assignedToId, (v) => (v === 'none'
+                ? 'Non assigné'
+                : users?.find(u => String(u.id) === v)?.fullName || `#${v}`))}
               onRemove={() => onUpdate('assignedToId', '')}
             />
           )}

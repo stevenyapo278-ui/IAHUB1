@@ -93,17 +93,55 @@ function buildTicketSearchCondition(rawTerm, field) {
   return { OR: conditions };
 }
 
+// Groupes de statuts exposés par l'UI (Ouverts, En attente, Résolus, Fermés…).
+// Ils sont développés en liste concrète dès qu'une sélection multiple est reçue.
+const STATUS_GROUPS = {
+  OPEN_GROUP: ['NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER'],
+  PENDING_GROUP: ['PENDING', 'WAITING_FOR_USER'],
+  PENDING: ['PENDING', 'WAITING_FOR_USER'],
+  CLOSED_GROUP: ['SOLVED', 'CLOSED'],
+  SOLVED_GROUP: ['SOLVED'],
+};
+
+// Un filtre multi-valeurs arrive de l'UI sous la forme « a,b,c » (liste encodée
+// dans l'URL et la query string de l'API). Une valeur simple reste inchangée.
+function parseListFilter(value) {
+  if (value === undefined || value === null || value === '') return [];
+  const raw = Array.isArray(value) ? value : String(value).split(',');
+  return raw.map((item) => String(item).trim()).filter(Boolean);
+}
+
 // Statut → condition Prisma. Comprend les groupes utilisés par l'UI (Ouverts,
-// En attente, Résolus, Fermés, Non résolus) en plus d'un statut exact.
+// En attente, Résolus, Fermés, Non résolus) en plus d'un statut exact, et
+// l'union de plusieurs valeurs sélectionnées dans la modale de filtres.
 // Renvoie null si aucun filtre n'est demandé — réutilisé par les exports.
 function statusToCondition(status) {
   if (!status) return null;
-  if (status === 'OPEN_GROUP') return { status: { in: ['NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER'] } };
-  if (status === 'PENDING_GROUP' || status === 'PENDING') return { status: { in: ['PENDING', 'WAITING_FOR_USER'] } };
-  if (status === 'CLOSED_GROUP') return { status: { in: ['SOLVED', 'CLOSED'] } };
-  if (status === 'NOT_CLOSED') return { status: { notIn: ['SOLVED', 'CLOSED'] } };
-  if (status === 'SOLVED_GROUP') return { status: 'SOLVED' };
-  return { status };
+  const tokens = parseListFilter(status);
+  if (tokens.length === 0) return null;
+  if (tokens.length === 1) {
+    const single = tokens[0];
+    if (single === 'OPEN_GROUP') return { status: { in: STATUS_GROUPS.OPEN_GROUP } };
+    if (single === 'PENDING_GROUP' || single === 'PENDING') return { status: { in: STATUS_GROUPS.PENDING_GROUP } };
+    if (single === 'CLOSED_GROUP') return { status: { in: STATUS_GROUPS.CLOSED_GROUP } };
+    if (single === 'NOT_CLOSED') return { status: { notIn: STATUS_GROUPS.CLOSED_GROUP } };
+    if (single === 'SOLVED_GROUP') return { status: 'SOLVED' };
+    return { status: single };
+  }
+
+  // Sélection multiple : union des statuts concrets et des groupes.
+  const values = new Set();
+  const orConditions = [];
+  for (const token of tokens) {
+    if (token === 'NOT_CLOSED') {
+      orConditions.push({ status: { notIn: STATUS_GROUPS.CLOSED_GROUP } });
+      continue;
+    }
+    (STATUS_GROUPS[token] || [token]).forEach((value) => values.add(value));
+  }
+  if (values.size > 0) orConditions.push({ status: { in: [...values] } });
+  if (orConditions.length === 0) return null;
+  return orConditions.length === 1 ? orConditions[0] : { OR: orConditions };
 }
 
 function buildTicketWhereClause(user, queryParams = {}) {
@@ -138,24 +176,66 @@ function buildTicketWhereClause(user, queryParams = {}) {
   const statusCond = statusToCondition(status);
   if (statusCond) andConditions.push(statusCond);
 
-  if (priority) andConditions.push({ priority });
-  if (source) andConditions.push({ source });
-  if (origin) andConditions.push({ origin });
-  if (teamId) andConditions.push({ teamId: Number(teamId) });
+  const priorities = parseListFilter(priority);
+  if (priorities.length === 1) andConditions.push({ priority: priorities[0] });
+  else if (priorities.length > 1) andConditions.push({ priority: { in: priorities } });
 
-  if (assignedToId === 'none') {
-    andConditions.push({ assignedToId: null, assignees: { none: {} } });
-  } else if (assignedToId) {
-    const techId = Number(assignedToId);
-    andConditions.push({
-      OR: [
-        { assignedToId: techId },
-        { assignees: { some: { id: techId } } },
-      ],
-    });
+  const sources = parseListFilter(source);
+  if (sources.length === 1) andConditions.push({ source: sources[0] });
+  else if (sources.length > 1) andConditions.push({ source: { in: sources } });
+
+  const origins = parseListFilter(origin);
+  if (origins.length === 1) andConditions.push({ origin: origins[0] });
+  else if (origins.length > 1) andConditions.push({ origin: { in: origins } });
+
+  const teamIds = parseListFilter(teamId)
+    .map((value) => Number(value))
+    .filter((value) => Number.isInteger(value) && value > 0);
+  if (teamIds.length === 1) andConditions.push({ teamId: teamIds[0] });
+  else if (teamIds.length > 1) andConditions.push({ teamId: { in: teamIds } });
+
+  const assigneeTokens = parseListFilter(assignedToId);
+  if (assigneeTokens.length > 0) {
+    const wantsUnassigned = assigneeTokens.includes('none');
+    const techIds = [...new Set(
+      assigneeTokens
+        .filter((token) => token !== 'none')
+        .map((token) => Number(token))
+        .filter((value) => Number.isInteger(value) && value > 0)
+    )];
+
+    if (!wantsUnassigned && techIds.length === 1) {
+      andConditions.push({
+        OR: [
+          { assignedToId: techIds[0] },
+          { assignees: { some: { id: techIds[0] } } },
+        ],
+      });
+    } else {
+      // Plusieurs techniciens et/ou « non assigné » : union de périmètres.
+      const orConditions = [];
+      if (wantsUnassigned) orConditions.push({ assignedToId: null, assignees: { none: {} } });
+      for (const techId of techIds) {
+        orConditions.push({
+          OR: [
+            { assignedToId: techId },
+            { assignees: { some: { id: techId } } },
+          ],
+        });
+      }
+      if (orConditions.length === 1) andConditions.push(orConditions[0]);
+      else if (orConditions.length > 1) andConditions.push({ OR: orConditions });
+    }
   }
 
-  if (category) andConditions.push({ category: { contains: category, mode: 'insensitive' } });
+  const categories = parseListFilter(category);
+  if (categories.length === 1) {
+    andConditions.push({ category: { contains: categories[0], mode: 'insensitive' } });
+  } else if (categories.length > 1) {
+    andConditions.push({
+      OR: categories.map((value) => ({ category: { contains: value, mode: 'insensitive' } })),
+    });
+  }
   if (locationId) andConditions.push({ locationId: Number(locationId) });
   if (aiProcessed === 'true') andConditions.push({ aiProcessed: true });
 
@@ -183,7 +263,7 @@ function buildTicketWhereClause(user, queryParams = {}) {
 
   if (due === 'overdue') {
     andConditions.push({ dueDate: { not: null, lt: new Date() } });
-    if (!status) andConditions.push({ status: { notIn: ['SOLVED', 'CLOSED'] } });
+    if (!status) andConditions.push({ status: { notIn: STATUS_GROUPS.CLOSED_GROUP } });
   } else if (due === 'due') {
     andConditions.push({ dueDate: { not: null } });
   } else if (due === 'undue') {
