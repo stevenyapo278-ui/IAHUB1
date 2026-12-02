@@ -1881,6 +1881,8 @@ router.post(
             body: sourceEmail.bodyPreview || '',
             bodyHtml: sourceEmail.bodyHtml || null,
             outlookMessageId: sourceEmail.graphMessageId,
+            // Boîte qui a reçu ce message : les réponses doivent partir d'elle.
+            emailAccountId: sourceEmail.emailAccountId || null,
             internetMessageId: sourceEmail.internetMessageId,
             inReplyTo: sourceEmail.inReplyTo,
             conversationId: sourceEmail.conversationId,
@@ -3827,7 +3829,11 @@ router.post('/:id/forward-email', async (req, res) => {
   }
 
   // Répondre dans le fil de la conversation existante (thread)
-  const lastMsg = ticket.messages[ticket.messages.length - 1];
+  // IMPORTANT : on ancre sur le dernier message ENTRANT. L'id Outlook d'un message
+  // sortant est celui du brouillon Graph, invalide après /send → createReply en 404
+  // → réponse envoyée en message neuf, donc nouvelle conversation Outlook.
+  const lastInbound = [...ticket.messages].reverse().find((m) => m.direction === 'INBOUND' && m.outlookMessageId);
+  const lastMsg = lastInbound || ticket.messages[ticket.messages.length - 1];
   const conversationId = lastMsg?.conversationId || null;
   const inReplyToId = lastMsg?.outlookMessageId || null;
   const inReplyToHeader = lastMsg?.internetMessageId || null;

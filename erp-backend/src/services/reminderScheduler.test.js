@@ -1,5 +1,6 @@
 const mockFindFirst = jest.fn();
 const mockFindMany = jest.fn();
+const mockMessageFindFirst = jest.fn();
 const mockDraftFindFirst = jest.fn();
 const mockDraftCreate = jest.fn();
 const mockTicketUpdate = jest.fn();
@@ -13,9 +14,9 @@ jest.mock('../prismaClient', () => ({
     findFirst: (...args) => mockDraftFindFirst(...args),
     create: (...args) => mockDraftCreate(...args),
   },
+  ticketMessage: { findFirst: (...args) => mockMessageFindFirst(...args) },
 }));
 jest.mock('../utils/socket', () => ({ getIO: (...args) => mockGetIO(...args) }));
-jest.mock('./emailSender', () => ({ sendReminder: jest.fn() }));
 jest.mock('./approvalReminderScheduler', () => ({ processApprovalReminders: jest.fn().mockResolvedValue(undefined) }));
 
 const { runReminderScheduler } = require('./reminderScheduler');
@@ -68,13 +69,16 @@ describe('runReminderScheduler — respect du réglage isActive', () => {
 describe('runReminderScheduler — création des brouillons de relance (Centre de Validation)', () => {
   const activeConfig = { isActive: true, firstReminderDays: 2, secondReminderDays: 5 };
 
-  beforeEach(() => {
+    beforeEach(() => {
     mockFindFirst.mockReset();
     mockFindMany.mockReset();
+    mockMessageFindFirst.mockReset();
     mockDraftFindFirst.mockReset();
     mockDraftCreate.mockReset();
     mockTicketUpdate.mockReset();
+
     mockDraftFindFirst.mockResolvedValue(null); // aucun brouillon de relance en attente
+    mockMessageFindFirst.mockResolvedValue(null); // ticket sans message entrant
   });
 
   it('crée un brouillon REMINDER (1ère relance) pour un ticket sans réponse depuis J+2', async () => {
@@ -133,6 +137,7 @@ describe('runReminderScheduler — notification temps réel du Centre de Validat
   beforeEach(() => {
     mockFindFirst.mockReset();
     mockFindMany.mockReset();
+    mockMessageFindFirst.mockReset().mockResolvedValue(null);
     mockDraftFindFirst.mockReset().mockResolvedValue(null);
     mockDraftCreate.mockReset();
     mockTicketUpdate.mockReset();

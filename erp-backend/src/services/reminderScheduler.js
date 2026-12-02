@@ -25,6 +25,14 @@ async function createReminderDraftIfMissing(ticket) {
     orderBy: { createdAt: 'desc' },
   });
   if (hasPendingReminderDraft) return;
+  // Référence de fil : la relance doit partir DANS la conversation d'origine, sinon
+  // Outlook en ouvre une nouvelle chez le demandeur. Le repli de sendAiDraftEmail sur
+  // le dernier message entrant ne couvre pas les brouillons générés sans référence.
+  const lastInbound = await prisma.ticketMessage.findFirst({
+    where: { ticketId: ticket.id, direction: 'INBOUND', outlookMessageId: { not: null } },
+    orderBy: { timestamp: 'desc' },
+    select: { outlookMessageId: true, conversationId: true },
+  });
   const created = await prisma.aiEmailDraft.create({
     data: {
       ticketId: ticket.id,
@@ -36,6 +44,12 @@ async function createReminderDraftIfMissing(ticket) {
         subject: ticket.title,
       }),
       draftKind: 'REMINDER',
+      ...(lastInbound?.outlookMessageId
+        ? {
+          inReplyToGraphMessageId: lastInbound.outlookMessageId,
+          outlookConversationId: lastInbound.conversationId || null,
+        }
+        : {}),
     },
   });
 

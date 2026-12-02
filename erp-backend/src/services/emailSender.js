@@ -93,7 +93,7 @@ function describeSmtpError(err, account) {
   return `Échec d'envoi SMTP vers ${target} — ${msg}`;
 }
 
-async function sendEmailViaSmtp({ to, cc, subject, bodyHtml, account, logoAttachments = [], attachments: extraAttachments = [] }) {
+async function sendEmailViaSmtp({ to, cc, subject, bodyHtml, account, logoAttachments = [], attachments: extraAttachments = [], inReplyTo = null }) {
   // Garde-fou : sans hôte SMTP, nodemailer retombe silencieusement sur localhost:587 et
   // échoue avec un ECONNREFUSED illisible — surtout pour un compte OAuth (OUTLOOK) qui
   // n'a aucun identifiant SMTP et aurait dû partir via l'API Graph (sendEmail).
@@ -127,6 +127,10 @@ async function sendEmailViaSmtp({ to, cc, subject, bodyHtml, account, logoAttach
     subject,
     html: bodyHtml,
     attachments: attachments.length > 0 ? attachments : undefined,
+    // Fil de discussion : sans In-Reply-To/References, Outlook et Gmail ouvrent une
+    // NOUVELLE conversation pour chaque réponse (le chemin Graph les pose lui-même via
+    // createReply). On réutilise l'internetMessageId du message auquel on répond.
+    ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
   };
   try {
     return await transporter.sendMail(mailOptions);
@@ -162,8 +166,193 @@ async function getActiveEmailAccount() {
   return account;
 }
 
+// Message entrant portant la boîte réceptrice : d'abord celui auquel on répond
+// (si son id est connu), sinon le dernier entrant renseigné du ticket.
+async function findInboundAccount(ticketId, referenceMessageId) {
+  const where = { ticketId, direction: 'INBOUND', emailAccountId: { not: null } };
+  if (referenceMessageId) {
+    const exact = await prisma.ticketMessage.findFirst({
+      where: { ...where, outlookMessageId: referenceMessageId },
+      select: { emailAccountId: true },
+    });
+    if (exact?.emailAccountId) return exact;
+  }
+  return prisma.ticketMessage.findFirst({
+    where,
+    orderBy: { timestamp: 'desc' },
+    select: { emailAccountId: true },
+  });
+}
+
+// Boîte d'envoi : celle qui a REÇU le message auquel on répond. Graph est cloisonné
+// par boîte — /me/messages/{id} ne retrouve un message que dans la boîte qui le
+// détient ; répondre depuis une autre boîte renvoie 404 et la réponse repartait en
+// message neuf, donc dans une nouvelle conversation Outlook.
+// Repli sur le compte actif pour tout ce qui ne répond pas à un fil (relances,
+// notifications admin, exports…).
+async function resolveSendAccount({ ticketId = null, inReplyToGraphMessageId = null } = {}) {
+  const fallback = await getActiveEmailAccount();
+  if (!ticketId) return fallback;
+  try {
+    const inbound = await findInboundAccount(ticketId, inReplyToGraphMessageId);
+    if (!inbound?.emailAccountId) return fallback;
+    const account = await prisma.emailAccount.findUnique({ where: { id: inbound.emailAccountId } });
+    if (!account || account.isActive === false) return fallback;
+    // Un compte SMTP/IMAP ne peut pas porter d'id Graph : on garde le compte actif.
+    if (account.provider !== 'OUTLOOK' || !account.refreshToken) return fallback;
+    return account;
+  } catch (err) {
+    console.warn(`[emailSender] Résolution de la boîte réceptrice échouée (ticket ${ticketId}) : ${err.message}`);
+    return fallback;
+  }
+}
+
+// Autres boîtes Outlook actives : filet de sécurité pour les tickets antérieurs au
+// stockage de emailAccountId, dont la référence de fil appartient à une autre boîte.
+async function listOtherOutlookAccounts(accountId) {
+  try {
+    const accounts = await prisma.emailAccount.findMany({
+      where: { provider: 'OUTLOOK', isActive: true, refreshToken: { not: null } },
+    });
+    return (accounts || []).filter((a) => a.id !== accountId);
+  } catch {
+    return [];
+  }
+}
+
+// Auto-réparation du routage : quand la boucle de secours a trouvé la boîte qui
+// détient le message, on la mémorise sur ce message entrant — sinon chaque envoi
+// suivant du ticket repaierait un 404 + un essai par boîte.
+async function rememberInboundAccount(ticketId, messageId, accountId) {
+  if (!ticketId || !messageId || !accountId) return;
+  try {
+    await prisma.ticketMessage.updateMany({
+      where: {
+        ticketId,
+        direction: 'INBOUND',
+        outlookMessageId: messageId,
+        emailAccountId: null,
+      },
+      data: { emailAccountId: accountId },
+    });
+  } catch (err) {
+    console.warn(`[emailSender] Mémorisation de la boîte du message entrant échouée : ${err.message}`);
+  }
+}
+
+// Un 400/404 sur /createReply signifie que l'id source n'est pas exploitable
+// (message supprimé, purgé, ou appartenant à une autre boîte).
+function isUnusableSourceMessageError(err) {
+  return /Erreur Graph API \((400|404)\)/.test(err?.message || '');
+}
+
+// Référence de fil d'un ticket pour une notification destinée au demandeur : le
+// dernier message ENTRANT (id Graph, conversationId, Message-ID RFC). Graph ne
+// retrouve un message que dans la boîte qui le détient : on répond via createReply
+// sur cette référence pour rester dans la conversation Outlook du demandeur.
+// Retourne null si le ticket n'a aucun message entrant (créé à la main, portail,
+// chatbot) — il n'y a alors aucun fil à rejoindre.
+async function resolveThreadReference(ticketId) {
+  if (!ticketId) return null;
+  try {
+    const lastInbound = await prisma.ticketMessage.findFirst({
+      where: { ticketId, direction: 'INBOUND', outlookMessageId: { not: null } },
+      orderBy: { timestamp: 'desc' },
+      select: { outlookMessageId: true, conversationId: true, internetMessageId: true },
+    });
+    if (!lastInbound?.outlookMessageId) return null;
+    return {
+      inReplyToGraphMessageId: lastInbound.outlookMessageId,
+      conversationId: lastInbound.conversationId || null,
+      inReplyTo: lastInbound.internetMessageId || null,
+    };
+  } catch (err) {
+    console.warn(`[emailSender] Résolution du fil du ticket ${ticketId} échouée : ${err.message}`);
+    return null;
+  }
+}
+
+// Envoi d'une notification destinée au DEMANDEUR : dans le fil d'origine quand il
+// existe (createReply + « RE: » dans le sujet, message archivé dans le ticket),
+// sinon email neuf (ticket sans email d'origine : manuel, portail, chatbot).
+// Sans cela, chaque changement de statut / résolution ouvrait une NOUVELLE
+// conversation Outlook chez le demandeur, alors que les réponses IA y sont déjà.
+async function sendRequesterFacingEmail({ ticketId, to, subject, bodyHtml, saveAsMessage = true }) {
+  const thread = await resolveThreadReference(ticketId);
+  if (!thread) {
+    return sendEmail({ ticketId, to, subject, bodyHtml, saveAsMessage });
+  }
+  return sendEmail({
+    ticketId,
+    to,
+    subject: /^re\s*:/i.test(subject) ? subject : `RE: ${subject}`,
+    bodyHtml,
+    saveAsMessage,
+    inReplyToGraphMessageId: thread.inReplyToGraphMessageId,
+    conversationId: thread.conversationId,
+    inReplyTo: thread.inReplyTo,
+  });
+}
+
+// Après /send, l'id du brouillon n'est PLUS valide : Graph déplace l'élément vers
+// Éléments envoyés et lui attribue un nouvel id. On retrouve le message réellement
+// déposé par son internetMessageId RFC, pour archiver un id exploitable ensuite
+// (transferts, réponses suivantes, recherche). Best-effort : un échec de recherche
+// ne doit jamais faire échouer un envoi déjà parti.
+async function resolveSentMessageId(account, internetMessageId) {
+  if (!internetMessageId) return null;
+  // Filtre OData : les apostrophes se doublent, la valeur est encodée pour l'URL.
+  const filter = encodeURIComponent(
+    `internetMessageId eq '${String(internetMessageId).replace(/'/g, "''")}'`,
+  );
+  const path = `/me/mailFolders/sentitems/messages?$select=id&$top=1&$filter=${filter}`;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await graphFetch(account, path);
+      if (res?.value?.[0]?.id) return res.value[0].id;
+      // Réponse inexploitable (pas de collection) : insister ne servirait à rien.
+      if (!Array.isArray(res?.value)) return null;
+    } catch (err) {
+      console.warn(`[emailSender] Id Outlook du message envoyé introuvable (${internetMessageId}) : ${err.message}`);
+      return null;
+    }
+    // L'indexation d'Éléments envoyés est parfois différée de quelques centaines de ms.
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return null;
+}
+
+// Brouillon de réponse DANS le fil : c'est Graph qui recopie conversationId et les
+// en-têtes RFC (In-Reply-To / References), ce qui garantit l'affichage dans la même
+// conversation Outlook chez le destinataire.
+async function buildReplyDraft(account, { sourceMessageId, subject, bodyHtml, toRecipients, ccRecipients, graphAttachments }) {
+  const draft = await graphFetch(account, `/me/messages/${sourceMessageId}/createReply`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  await graphFetch(account, `/me/messages/${draft.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      subject,
+      body: { contentType: 'HTML', content: bodyHtml },
+      toRecipients,
+      ccRecipients,
+    }),
+  });
+  if (graphAttachments.length > 0) {
+    for (const att of graphAttachments) {
+      await graphFetch(account, `/me/messages/${draft.id}/attachments`, {
+        method: 'POST',
+        body: JSON.stringify(att),
+      });
+    }
+  }
+  return draft;
+}
+
 async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo = null, conversationId = null, inReplyToGraphMessageId = null, saveAsMessage = true, attachments = [] }) {
-  const account = await getActiveEmailAccount();
+  const account = await resolveSendAccount({ ticketId, inReplyToGraphMessageId });
   if (!account) throw new Error('Aucun compte email configuré pour l\'envoi (Outlook/M365 ou SMTP)');
   const isOutlook = account.provider === 'OUTLOOK';
 
@@ -212,7 +401,7 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     const toFiltered = toList.filter((addr) => addr.toLowerCase() !== senderAddress);
     const smtpTo = toFiltered.length > 0 ? toFiltered : toList;
     const ccList = (cc || []).filter((addr) => addr && String(addr).toLowerCase().trim() !== senderAddress);
-    await sendEmailViaSmtp({ to: smtpTo, cc: ccList, subject, bodyHtml: effectiveBodyHtml, account, logoAttachments, attachments });
+    await sendEmailViaSmtp({ to: smtpTo, cc: ccList, subject, bodyHtml: effectiveBodyHtml, account, logoAttachments, attachments, inReplyTo });
     if (saveAsMessage && ticketId) {
       const sender = account.emailAddress || account.username;
       // Récupérer le statut actuel du ticket pour le suivi
@@ -244,7 +433,10 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
           }
         })
         .catch(() => {});
-      await logEvent(ticketId, 'EMAIL_SENT', 'SYSTEM', { to, cc: ccList, subject, method: 'SMTP' });
+      await logEvent(ticketId, 'EMAIL_SENT', 'SYSTEM', {
+        to, cc: ccList, subject, method: 'SMTP',
+        thread: inReplyTo ? 'REPLY' : 'NEW_MESSAGE',
+      });
     }
     return;
   }
@@ -281,7 +473,7 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     })),
   ];
 
-  const buildNewMessage = () => {
+  const buildNewMessage = (target = account) => {
     const message = {
       subject,
       body: { contentType: 'HTML', content: effectiveBodyHtml },
@@ -289,43 +481,63 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
       ...(ccRecipientsPayload.length > 0 ? { ccRecipients: ccRecipientsPayload } : {}),
       ...(graphAttachments.length > 0 ? { attachments: graphAttachments } : {}),
     };
-    return graphFetch(account, '/me/messages', { method: 'POST', body: JSON.stringify(message) });
+    return graphFetch(target, '/me/messages', { method: 'POST', body: JSON.stringify(message) });
   };
 
   let draft;
+  // Compte réellement utilisé : peut changer si la référence de fil appartient à une
+  // autre boîte que celle résolue au départ.
+  let sendingAccount = account;
+  // true quand la réponse part en message neuf (aucun fil exploitable) : tracé dans
+  // l'événement EMAIL_SENT pour compter ces cas sans fouiller les logs.
+  let outOfThread = false;
+
   if (inReplyToGraphMessageId && !isSimulatedId) {
+    const replyPayload = {
+      sourceMessageId: inReplyToGraphMessageId,
+      subject,
+      bodyHtml: effectiveBodyHtml,
+      toRecipients,
+      ccRecipients: ccRecipientsPayload,
+      graphAttachments,
+    };
     try {
-      draft = await graphFetch(account, `/me/messages/${inReplyToGraphMessageId}/createReply`, { method: 'POST', body: JSON.stringify({}) });
-      await graphFetch(account, `/me/messages/${draft.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          subject,
-          body: { contentType: 'HTML', content: effectiveBodyHtml },
-          toRecipients,
-          ccRecipients: ccRecipientsPayload,
-        }),
-      });
-      if (graphAttachments.length > 0) {
-        for (const att of graphAttachments) {
-          await graphFetch(account, `/me/messages/${draft.id}/attachments`, {
-            method: 'POST',
-            body: JSON.stringify(att),
-          });
+      draft = await buildReplyDraft(sendingAccount, replyPayload);
+    } catch (err) {
+      if (!isUnusableSourceMessageError(err)) throw err;
+      // L'id peut appartenir à une AUTRE boîte sondée (tickets antérieurs au stockage
+      // de emailAccountId) : on tente /createReply sur chaque autre compte Outlook
+      // actif avant de renoncer au fil de conversation.
+      for (const other of await listOtherOutlookAccounts(sendingAccount.id)) {
+        try {
+          draft = await buildReplyDraft(other, replyPayload);
+          sendingAccount = other;
+          // Auto-réparation : mémoriser la boîte propriétaire du message pour que
+          // les envois suivants du ticket ne repaient pas ce 404 + ces essais.
+          await rememberInboundAccount(ticketId, inReplyToGraphMessageId, other.id);
+          break;
+        } catch (otherErr) {
+          if (!isUnusableSourceMessageError(otherErr)) throw otherErr;
         }
       }
-    } catch (err) {
-      // Message source introuvable ou ID invalide (purgé, rétention, mauvais format) → envoi en email neuf
-      if (/Erreur Graph API \((404|400)\)/.test(err.message || '')) {
-        console.warn(`[emailSender] Message source ${inReplyToGraphMessageId} invalide (${err.message.match(/\(40\d\)/)?.[0] || '400/404'}) — envoi sans fil de conversation`);
-        draft = await buildNewMessage();
-      } else {
-        throw err;
+      if (!draft) {
+        // Message source introuvable partout (purgé, rétention, supprimé) → email neuf.
+        outOfThread = true;
+        console.warn(
+          `[emailSender] Message source ${inReplyToGraphMessageId} introuvable dans les boîtes actives `
+          + `(ticket ${ticketId || '—'}) — envoi en message neuf, donc nouvelle conversation Outlook`,
+        );
+        draft = await buildNewMessage(sendingAccount);
       }
     }
   } else {
-    draft = await buildNewMessage();
+    draft = await buildNewMessage(sendingAccount);
   }
-  await graphFetch(account, `/me/messages/${draft.id}/send`, { method: 'POST' });
+  await graphFetch(sendingAccount, `/me/messages/${draft.id}/send`, { method: 'POST' });
+  // Id archivé = celui de l'élément envoyé, jamais celui du brouillon (invalidé par
+  // /send) : sinon toute réponse ultérieure ou tout transfert qui s'appuie dessus
+  // repartait en 404, donc dans une nouvelle conversation.
+  const sentMessageId = await resolveSentMessageId(sendingAccount, draft.internetMessageId);
 
   if (saveAsMessage && ticketId) {
     // Récupérer le statut actuel du ticket pour le suivi
@@ -335,13 +547,13 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
       data: {
         ticketId,
         direction: 'OUTBOUND',
-        sender: account.emailAddress,
+        sender: sendingAccount.emailAddress,
         recipients: finalToList,
         ccRecipients: ccList,
         subject,
         body: plainBody,
         bodyHtml,
-        outlookMessageId: draft.id,
+        outlookMessageId: sentMessageId,
         internetMessageId: draft.internetMessageId,
         inReplyTo,
         conversationId,
@@ -362,7 +574,11 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
       })
       .catch(() => {});
 
-    await logEvent(ticketId, 'EMAIL_SENT', 'SYSTEM', { to, cc, subject, method: 'OUTLOOK' });
+    await logEvent(ticketId, 'EMAIL_SENT', 'SYSTEM', {
+      to, cc, subject, method: 'OUTLOOK',
+      thread: outOfThread ? 'NEW_MESSAGE' : 'REPLY',
+      sender: sendingAccount.emailAddress,
+    });
   }
 
   return draft;
@@ -634,21 +850,6 @@ ${buildActionLink(ticketLink, 'Suivre mon ticket')}`;
   });
 }
 
-// Envoie une relance automatique pour un ticket en attente de réponse utilisateur
-async function sendReminder({ ticketId, glpiTicketId, toEmail, toName, subject, reminderNumber, isPreClose = false }) {
-  const settings = await getSystemSettings();
-  const displayId = glpiTicketId || ticketId || 'N/A';
-  const emailSubject = `[Ticket #${displayId}] ${subject}`;
-  const signature = await getEmailSignature();
-  const frontendUrl = resolveFrontendUrl(settings);
-  const ticketLink = `${frontendUrl}/tickets/${ticketId}`;
-  const bodyHtml = buildReminderHtml({ toName, glpiTicketId, ticketId, subject, isPreClose, signature, ticketLink });
-
-  await logEvent(ticketId, 'REMINDER_SENT', 'SYSTEM', { reminderNumber, isPreClose });
-
-  return sendEmail({ ticketId, to: toEmail, subject: emailSubject, bodyHtml, saveAsMessage: true });
-}
-
 // ── Template : Incident déjà connu ───────────────────────────────────────────
 // Génère le HTML de la notification "incident déjà connu" (fonction pure, sans envoi)
 function buildKnownIncidentNotificationHtml({ toName, glpiTicketId, ticketId, originalSubject, isMajor, impactedCount, signature, ticketLink, customMessage }) {
@@ -687,7 +888,8 @@ async function sendKnownIncidentNotification({ ticketId, glpiTicketId, toEmail, 
   const frontendUrl = resolveFrontendUrl(settings);
   const ticketLink = ticketId ? `${frontendUrl}/tickets/${ticketId}` : null;
   const bodyHtml = buildKnownIncidentNotificationHtml({ toName, glpiTicketId, ticketId, originalSubject, isMajor, impactedCount, signature, ticketLink, customMessage: tpl.message || undefined });
-  return sendEmail({ ticketId, to: toEmail, subject, bodyHtml, saveAsMessage: true });
+  // Demande née d'un email : la notification reste dans la conversation du demandeur.
+  return sendRequesterFacingEmail({ ticketId, to: toEmail, subject, bodyHtml });
 }
 
 // ── Template : Résolution d'incident majeur ──────────────────────────────────
@@ -1001,7 +1203,9 @@ async function sendTicketStatusNotification({ ticketId, glpiTicketId, ticketTitl
   const ticketLink = `${frontendUrl}/tickets/${ticketId}`;
   const bodyHtml = buildStatusChangeHtml({ recipientName, glpiTicketId, ticketId, ticketTitle, status, priority, category, signature, ticketLink, customMessage: tpl.message || undefined });
 
-  return sendEmail({ ticketId, to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
+  // Demande née d'un email : notification DANS le fil (sinon une conversation
+  // Outlook de plus par changement de statut) et archivée dans l'historique.
+  return sendRequesterFacingEmail({ ticketId, to: recipientEmail, subject, bodyHtml });
 }
 
 // ── Template : Escalade interne ──────────────────────────────────────────────
@@ -1092,7 +1296,7 @@ async function sendRequesterEscalationEmail({ ticketId, ticketTitle, priority, r
   const portalLink = `${frontendUrl}/portal`;
   const bodyHtml = buildRequesterEscalationEmailHtml({ recipientName, ticketId, ticketTitle, priority, reason, targetTeamName, signature, portalLink, customMessage: tpl.message || undefined });
 
-  return sendEmail({ ticketId, to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
+  return sendRequesterFacingEmail({ ticketId, to: recipientEmail, subject, bodyHtml });
 }
 
 // ── Template : Relance brouillon IA ──────────────────────────────────────────
@@ -1445,7 +1649,9 @@ async function sendResolvedNotificationEmail({ ticketId, ticketTitle, priority, 
   const subject = tpl.subject || `[Ticket #${ticketId}] Résolu — ${ticketTitle}`;
   const bodyHtml = buildResolvedNotificationHtml({ requesterName, ticketId, ticketTitle, priority, category, assignedToName, content, signature, ticketLink, customMessage: tpl.message || undefined });
 
-  return sendEmail({ ticketId, to: requesterEmail, subject, bodyHtml, saveAsMessage: false });
+  // Résolution : DANS le fil du demandeur (sinon la résolution arrive comme une
+  // conversation Outlook séparée, après les réponses IA du même ticket).
+  return sendRequesterFacingEmail({ ticketId, to: requesterEmail, subject, bodyHtml });
 }
 
 // ── Template : Notification création de ticket ───────────────────────────────
@@ -1700,7 +1906,6 @@ module.exports = {
   sendEmailViaSmtp,
   getActiveEmailAccount,
   sendAcknowledgement,
-  sendReminder,
   sendKnownIncidentNotification,
   notifyMajorIncidentResolved,
   sendDraftPendingReminderEmail,

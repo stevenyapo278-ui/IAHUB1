@@ -1173,6 +1173,12 @@ model TicketMessage {
   inReplyTo         String?
   conversationId    String?
 
+  // Boîte mail qui a REÇU ce message (INBOUND uniquement). Graph est cloisonné par
+  // boîte : /me/messages/{id}/createReply ne retrouve un message que dans la boîte qui
+  // le détient, sinon 404 → réponse envoyée en message neuf, donc nouvelle conversation
+  // Outlook. On répond depuis cette boîte (voir emailSender.resolveSendAccount).
+  emailAccountId Int?
+
   ccRecipients String[] @default([])
   timestamp    DateTime @default(now())
   createdAt    DateTime @default(now())
@@ -1183,6 +1189,7 @@ model TicketMessage {
 
   @@index([ticketId])
   @@index([conversationId])
+  @@index([emailAccountId])
 }
 
 // Journal d'audit de toutes les actions sur un ticket
