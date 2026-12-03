@@ -9,7 +9,7 @@ const { findSimilarOpenTicket, attachSiteToTicket, saveTicketEmbedding } = requi
 const { analyzeIntent, applyIntentActions } = require('./intentAnalyzer');
 const { decideFollowupAction } = require('./followupEscalation');
 const { generateFollowupReply } = require('./followupReplyGenerator');
-const { sendAcknowledgement, sendEmail, sendNeedsHumanReviewNotification } = require('./emailSender');
+const { sendAcknowledgement, sendEmail, sendNeedsHumanReviewNotification, sendKnownIncidentNotification } = require('./emailSender');
 const { notifyNewPendingTicket } = require('./approvalReminderScheduler');
 const { processIncomingAttachments } = require('./emailAttachmentProcessor');
 const { stripSignature } = require('./signatureStripper');
@@ -397,6 +397,11 @@ async function processMessage(message, account) {
 
   let erpTicketId = null;
   let ticketMessageId = null;
+  // Incident similaire détecté mais expéditeur ≠ demandeur du ticket trouvé : on crée
+  // une demande distincte et on la lie à l'incident (voir étape 2b).
+  let similarParentTicketId = null;
+  let similarParentTitle = null;
+  let similarParentSimilarity = null;
 
   try {
     // Étape 1 : chercher un ticket existant par conversation
@@ -832,111 +837,129 @@ async function processMessage(message, account) {
       subject, body: cleanBody, category: analysis.category,
     });
     if (similarMatch) {
-      // Rattacher cet email au ticket similaire existant
       const similarTicket = await prisma.ticket.findUnique({
         where: { id: similarMatch.ticketId },
-        select: { status: true, title: true, requesterId: true, requesterIds: true, sourceEmail: true },
+        select: {
+          status: true, title: true, requesterId: true, secondaryRequesterId: true,
+          requesterIds: true, sourceEmail: true,
+        },
       });
-      const similarSummary = analysis?.summary || null;
-      const ticketMsg = await prisma.ticketMessage.create({
-        data: {
+      // Identité de l'expéditeur vis-à-vis du ticket similaire : seul un demandeur déjà
+      // rattaché à ce ticket (demandeur principal, secondaire, liste des demandeurs ou
+      // adresse source) peut voir son mail absorbé dans le suivi. Pour tout autre
+      // utilisateur, la demande lui appartient : elle doit devenir SON ticket, même si le
+      // problème est identique (le lien et le site impacté sont conservés, voir plus bas).
+      const similarSender = await resolveSenderIdentity({ fromEmail, fromName, ticket: similarTicket });
+
+      if (!similarSender.isRequester) {
+        similarParentTicketId = similarMatch.ticketId;
+        similarParentTitle = similarMatch.ticketTitle || similarTicket?.title || null;
+        similarParentSimilarity = similarMatch.similarity ?? null;
+        console.log(
+          `[emailPipeline] Demande de ${fromEmail} similaire au ticket #${similarMatch.ticketId} mais expéditeur non demandeur → nouveau ticket lié (pas de rattachement au suivi)`
+        );
+      } else {
+        // Rattacher cet email au ticket similaire existant
+        const similarSummary = analysis?.summary || null;
+        const ticketMsg = await prisma.ticketMessage.create({
+          data: {
+            ticketId: similarMatch.ticketId,
+            direction: 'INBOUND',
+            sender: fromEmail,
+            recipients: toRecipients,
+            ccRecipients,
+            subject, body: bodyPreview, bodyHtml,
+            outlookMessageId: graphMessageId,
+            emailAccountId: account?.id || incoming.emailAccountId || null,
+            internetMessageId, inReplyTo, conversationId,
+            timestamp: receivedAt,
+            summary: similarSummary,
+            ticketStatusAtTime: similarTicket?.status || null,
+          },
+        });
+        // RAG mails : indexer le message entrant
+        if (ticketMsg?.id) indexTicketMessage(ticketMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
+
+        // Générer le résumé IA en arrière-plan si pas encore disponible
+        if (!ticketMsg.summary) {
+          generateEmailSummary({ body: cleanBody, direction: 'INBOUND', ticketTitle: similarTicket?.title, sender: similarSender })
+            .then((summary) => {
+              if (summary) {
+                return prisma.ticketMessage.update({ where: { id: ticketMsg.id }, data: { summary } })
+                  // RAG : réindexer pour intégrer le résumé IA au corpus
+                  .then(() => indexTicketMessage(ticketMsg.id));
+              }
+            })
+            .catch(() => {});
+        }
+
+        // Enregistrer le site impacté et détecter une promotion en incident majeur
+        const becamesMajor = await attachSiteToTicket(similarMatch.ticketId, fromEmail, fromName);
+
+        await logEvent(similarMatch.ticketId, 'EMAIL_RECEIVED', fromEmail, {
+          subject,
+          method: 'SIMILAR_INCIDENT',
+          similarity: similarMatch.similarity,
+          note: `Incident similaire détecté (${Math.round(similarMatch.similarity * 100)}% similarité) — rattaché au ticket #${similarMatch.ticketId}`,
+        });
+
+        if (becamesMajor) {
+          await logEvent(similarMatch.ticketId, 'MAJOR_INCIDENT_PROMOTED', 'SYSTEM', {
+            note: 'Promu en incident majeur — seuil de sites impactés atteint',
+          });
+        }
+
+        // Mettre à jour lastUserReplyAt pour indiquer activité récente
+        const updatedTicket = await prisma.ticket.update({
+          where: { id: similarMatch.ticketId },
+          data: { lastUserReplyAt: receivedAt },
+          select: { impactedSites: true, isMajorIncident: true },
+        });
+
+        const { cidMap } = await safeProcessIncomingAttachments({
+          account, graphMessageId, incomingEmailId: incoming.id,
           ticketId: similarMatch.ticketId,
-          direction: 'INBOUND',
-          sender: fromEmail,
-          recipients: toRecipients,
-          ccRecipients,
-          subject, body: bodyPreview, bodyHtml,
-          outlookMessageId: graphMessageId,
-          emailAccountId: account?.id || incoming.emailAccountId || null,
-          internetMessageId, inReplyTo, conversationId,
-          timestamp: receivedAt,
-          summary: similarSummary,
-          ticketStatusAtTime: similarTicket?.status || null,
-        },
-      });
-      // RAG mails : indexer le message entrant
-      if (ticketMsg?.id) indexTicketMessage(ticketMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
-
-      // Générer le résumé IA en arrière-plan si pas encore disponible
-      if (!ticketMsg.summary) {
-        const similarSender = await resolveSenderIdentity({ fromEmail, fromName, ticket: similarTicket });
-        generateEmailSummary({ body: cleanBody, direction: 'INBOUND', ticketTitle: similarTicket?.title, sender: similarSender })
-          .then((summary) => {
-            if (summary) {
-              return prisma.ticketMessage.update({ where: { id: ticketMsg.id }, data: { summary } })
-                // RAG : réindexer pour intégrer le résumé IA au corpus
-                .then(() => indexTicketMessage(ticketMsg.id));
-            }
-          })
-          .catch(() => {});
-      }
-
-      // Enregistrer le site impacté et détecter une promotion en incident majeur
-      const becamesMajor = await attachSiteToTicket(similarMatch.ticketId, fromEmail, fromName);
-
-      await logEvent(similarMatch.ticketId, 'EMAIL_RECEIVED', fromEmail, {
-        subject,
-        method: 'SIMILAR_INCIDENT',
-        similarity: similarMatch.similarity,
-        note: `Incident similaire détecté (${Math.round(similarMatch.similarity * 100)}% similarité) — rattaché au ticket #${similarMatch.ticketId}`,
-      });
-
-      if (becamesMajor) {
-        await logEvent(similarMatch.ticketId, 'MAJOR_INCIDENT_PROMOTED', 'SYSTEM', {
-          note: 'Promu en incident majeur — seuil de sites impactés atteint',
+          simulatedAttachments: message.simulatedAttachments,
+          bodyText: cleanBody,
         });
-      }
 
-      // Mettre à jour lastUserReplyAt pour indiquer activité récente
-      const updatedTicket = await prisma.ticket.update({
-        where: { id: similarMatch.ticketId },
-        data: { lastUserReplyAt: receivedAt },
-        select: { impactedSites: true, isMajorIncident: true },
-      });
+        const rewrittenHtml = rewriteCidRefs(ticketMsg.bodyHtml, cidMap);
+        if (rewrittenHtml !== ticketMsg.bodyHtml) {
+          await prisma.ticketMessage.update({
+            where: { id: ticketMsg.id },
+            data: { bodyHtml: rewrittenHtml },
+          });
+        }
 
-      const { cidMap } = await safeProcessIncomingAttachments({
-        account, graphMessageId, incomingEmailId: incoming.id,
-        ticketId: similarMatch.ticketId,
-        simulatedAttachments: message.simulatedAttachments,
-        bodyText: cleanBody,
-      });
+        // Notification "incident déjà connu" — envoyée directement au demandeur
+        await sendKnownIncidentNotification({
+          ticketId: similarMatch.ticketId,
+          toEmail: fromEmail,
+          toName: fromName,
+          originalSubject: similarMatch.ticketTitle,
+          isMajor: updatedTicket.isMajorIncident,
+          impactedCount: updatedTicket.impactedSites.length,
+        }).catch((e) => console.error(`[emailPipeline] Échec notification incident connu vers ${fromEmail}:`, e.message));
 
-      const rewrittenHtml = rewriteCidRefs(ticketMsg.bodyHtml, cidMap);
-      if (rewrittenHtml !== ticketMsg.bodyHtml) {
-        await prisma.ticketMessage.update({
-          where: { id: ticketMsg.id },
-          data: { bodyHtml: rewrittenHtml },
+        const updated = await prisma.incomingEmail.update({
+          where: { id: incoming.id },
+          data: {
+            status: 'DONE',
+            erpTicketId: similarMatch.ticketId,
+            isNewTicket: false,
+            aiSummary: analysis.summary,
+            aiCategory: analysis.category,
+            aiPriority: analysis.priority,
+            aiTeam: analysis.team,
+            aiConfidence: analysis.confidence,
+            aiIsSpam: false,
+            aiIntent: `SIMILAR_INCIDENT:${similarMatch.ticketId}`,
+          },
         });
+
+        if (io) io.emit('email_updated', updated);
+        return applyInboxRulesSafe(updated, 'similar-incident');
       }
-
-      // Notification "incident déjà connu" — envoyée directement au demandeur
-      await sendKnownIncidentNotification({
-        ticketId: similarMatch.ticketId,
-        toEmail: fromEmail,
-        toName: fromName,
-        originalSubject: similarMatch.ticketTitle,
-        isMajor: updatedTicket.isMajorIncident,
-        impactedCount: updatedTicket.impactedSites.length,
-      }).catch((e) => console.error(`[emailPipeline] Échec notification incident connu vers ${fromEmail}:`, e.message));
-
-      const updated = await prisma.incomingEmail.update({
-        where: { id: incoming.id },
-        data: {
-          status: 'DONE',
-          erpTicketId: similarMatch.ticketId,
-          isNewTicket: false,
-          aiSummary: analysis.summary,
-          aiCategory: analysis.category,
-          aiPriority: analysis.priority,
-          aiTeam: analysis.team,
-          aiConfidence: analysis.confidence,
-          aiIsSpam: false,
-          aiIntent: `SIMILAR_INCIDENT:${similarMatch.ticketId}`,
-        },
-      });
-
-      if (io) io.emit('email_updated', updated);
-      return applyInboxRulesSafe(updated, 'similar-incident');
     }
 
     // ── Résolution STRICTE du lieu ──────────────────────────────────────────
@@ -1109,6 +1132,46 @@ async function processMessage(message, account) {
       }
     }
 
+    // Demande d'un AUTRE utilisateur jugée similaire à un incident ouvert : elle a son
+    // propre ticket (créé ci-dessus), mais reste liée à l'incident d'origine et son site
+    // est comptabilisé pour la détection d'incident majeur. Best-effort intégral : la
+    // création du ticket ne doit jamais dépendre de ces étapes.
+    if (similarParentTicketId) {
+      try {
+        await prisma.ticketLink.createMany({
+          data: [{ ticketAId: similarParentTicketId, ticketBId: erpTicketId, type: 'RELATED' }],
+          skipDuplicates: true,
+        });
+      } catch (linkErr) {
+        console.warn(`[emailPipeline] Liaison ticket #${erpTicketId} → incident #${similarParentTicketId} impossible :`, linkErr.message);
+      }
+
+      try {
+        const becameMajor = await attachSiteToTicket(similarParentTicketId, fromEmail, fromName);
+        if (becameMajor) {
+          await logEvent(similarParentTicketId, 'MAJOR_INCIDENT_PROMOTED', 'SYSTEM', {
+            note: 'Promu en incident majeur — seuil de sites impactés atteint',
+          });
+        }
+      } catch (siteErr) {
+        console.warn(`[emailPipeline] Enregistrement du site sur l'incident #${similarParentTicketId} impossible :`, siteErr.message);
+      }
+
+      await logEvent(erpTicketId, 'CREATED_FROM_SIMILAR_INCIDENT', 'SYSTEM', {
+        originTicketId: similarParentTicketId,
+        originTicketTitle: similarParentTitle,
+        similarity: similarParentSimilarity,
+        sender: fromEmail,
+        note: 'Demande d\'un autre utilisateur liée à un incident similaire : ticket distinct créé, pas de rattachement au suivi du ticket d\'origine',
+      });
+      await logEvent(similarParentTicketId, 'SIMILAR_REQUEST_NEW_TICKET', 'SYSTEM', {
+        targetTicketId: erpTicketId,
+        sender: fromEmail,
+        subject,
+        similarity: similarParentSimilarity,
+      });
+    }
+
     const { cidMap } = await safeProcessIncomingAttachments({
       account, graphMessageId, incomingEmailId: incoming.id,
       ticketId: erpTicketId,
@@ -1184,6 +1247,8 @@ async function processMessage(message, account) {
         // Marqueur utilisé par la boîte de réception pour signaler qu'un mail arrivé
         // dans le fil d'un ticket fermé a bien été traité comme une nouvelle demande.
         ...(closedThreadTicketId ? { aiIntent: 'NEW_REQUEST_FROM_CLOSED_TICKET' } : {}),
+        // Demande similaire d'un autre utilisateur : nouveau ticket lié à l'incident.
+        ...(similarParentTicketId ? { aiIntent: 'NEW_TICKET_SIMILAR_INCIDENT' } : {}),
         aiSummary: analysis.summary, aiCategory: analysis.category,
         aiPriority: analysis.priority, aiTeam: analysis.team,
         aiConfidence: analysis.confidence, aiIsSpam: false,
