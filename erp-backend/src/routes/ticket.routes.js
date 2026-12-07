@@ -475,6 +475,7 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
     category: true,
     type: true,
     source: true,
+    sourceSubject: true,   // objet du mail d'origine (demande reçue par email)
     requesterId: true,
     assignedToId: true,
     teamId: true,

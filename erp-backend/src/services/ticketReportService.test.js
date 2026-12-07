@@ -4,6 +4,8 @@
 jest.mock('../prismaClient', () => ({
   team: { findFirst: jest.fn(async () => null) },
   ticket: { findMany: jest.fn(async () => []) },
+  // Requête brute utilisée pour reconstruire l'objet du mail d'origine.
+  $queryRaw: jest.fn(async () => []),
   // Arbre minimal : « Système » est une sous-catégorie de « Matériel » →
   // l'extraction doit sortir racine + sous-chemin dans deux colonnes distinctes.
   ticketCategory: {
@@ -359,6 +361,32 @@ describe('buildTicketsCsv — extraction CSV', () => {
     expect(header).toContain('technicien_2');
     expect(line).toContain('Tech Test (tech@prosuma.ci)');
     expect(line).toContain('Fatou Co (fatou@prosuma.ci)');
+  });
+});
+
+describe("objet du mail d'origine", () => {
+  it('ajoute la colonne dans le XLSX et le CSV', async () => {
+    const ticket = buildTicket({ sourceSubject: 'Imprimante HS au 2e étage' });
+
+    const buffer = await buildTicketsXlsxBuffer([ticket]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    expect(headers).toContain("Objet du mail d'origine");
+    expect(sheet.getRow(2).values[headers.indexOf("Objet du mail d'origine") + 1])
+      .toBe('Imprimante HS au 2e étage');
+
+    const csv = await buildTicketsCsv([buildTicket({ sourceSubject: 'Imprimante HS au 2e étage' })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('objet_mail_origine');
+    expect(line).toContain('"Imprimante HS au 2e étage"');
+  });
+
+  it("reconstruit l'objet depuis le premier mail entrant quand sourceSubject est absent", async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([{ ticketId: 123, subject: 'Demande initiale par email' }]);
+    const csv = await buildTicketsCsv([buildTicket()]);
+    expect(csv.split('\n')[1]).toContain('"Demande initiale par email"');
   });
 });
 

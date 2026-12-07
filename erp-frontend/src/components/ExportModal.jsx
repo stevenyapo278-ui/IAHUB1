@@ -266,7 +266,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
                 </button>
 
                 <p className="text-[10px] text-muted-foreground/80 mb-2.5 leading-relaxed">
-                  Les colonnes standard du rapport (titre, statut, priorité, dates, SLA…) sont toujours exportées.
+                  Les colonnes standard du rapport (titre, objet du mail d'origine, statut, priorité, dates, SLA…) sont toujours exportées.
                   Cochez une colonne supplémentaire — <strong>Description</strong>, <strong>Description courte</strong>
                   (extrait de 140 caractères), ou les <strong>4 derniers mails</strong> du ticket (du plus récent au plus
                   ancien) — pour l'ajouter en fin de fichier.

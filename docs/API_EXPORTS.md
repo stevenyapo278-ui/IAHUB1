@@ -71,7 +71,7 @@ Mêmes filtres et colonnes que l'export du navigateur.
 | `dateFrom`, `dateTo` | bornes de création (ISO) |
 | `slaBreached`, `due`, `approvalStatus` | filtres avancés |
 
-Les colonnes standard (numéro, titre, statut, priorité, dates, SLA…) sont **toujours**
+Les colonnes standard (numéro, titre, objet du mail d'origine, statut, priorité, dates, SLA…) sont **toujours**
 exportées ; `columns` s'y ajoute à la fin.
 
 ```bash

@@ -7,7 +7,7 @@ const { htmlToText } = require('../utils/htmlToText');
 // Colonnes du rapport — identiques à GET /tickets/export (même perimetre, même rendu).
 const REPORT_SELECT = {
   id: true, title: true, status: true, priority: true, category: true, type: true,
-  source: true, requesterId: true, assignedToId: true, teamId: true,
+  source: true, sourceSubject: true, requesterId: true, assignedToId: true, teamId: true,
   locationName: true,
   createdAt: true, solvedAt: true, closedAt: true,
   slaResponseDueAt: true, slaResolutionDueAt: true, slaBreachedAt: true, firstResponseAt: true,
@@ -486,9 +486,45 @@ async function attachRecentMessages(tickets, limit = MAIL_COLUMN_COUNT) {
   return tickets;
 }
 
+// ── Objet du mail d'origine ─────────────────────────────────────────────────
+// Ticket.sourceSubject porte le sujet du mail qui a déclenché la demande (pipeline
+// email / n8n). Les tickets antérieurs à l'ajout de ce champ n'ont pas la valeur :
+// on la reconstruit alors depuis le PREMIER message entrant du fil email, en une
+// seule requête pour tout le lot (pas de N+1).
+async function decorateOriginalSubjects(tickets) {
+  if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
+  const missing = tickets.filter(
+    (t) => t && !String(t.sourceSubject || '').trim() && Number.isFinite(Number(t.id)),
+  );
+  if (missing.length === 0) return tickets;
+
+  const ids = missing.map((t) => Number(t.id));
+  let rows = [];
+  try {
+    rows = await prisma.$queryRaw`
+      SELECT DISTINCT ON ("ticketId") "ticketId", "subject"
+      FROM "TicketMessage"
+      WHERE "ticketId" = ANY(${ids}::int[]) AND "direction" = 'INBOUND'
+      ORDER BY "ticketId" ASC, "timestamp" ASC, "id" ASC
+    `;
+  } catch (err) {
+    // Colonne d'information : un échec ne doit jamais faire échouer l'export.
+    console.error("[ticketReport] Sujet du mail d'origine introuvable:", err.message);
+    rows = [];
+  }
+
+  const byTicket = new Map(rows.map((row) => [row.ticketId, row.subject]));
+  for (const t of missing) {
+    const subject = byTicket.get(Number(t.id));
+    if (subject) t.sourceSubject = subject;
+  }
+  return tickets;
+}
+
 // ── Génération XLSX (mêmes colonnes que l'export serveur) ────────────────────
 async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
+  await decorateOriginalSubjects(tickets);
   const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const workbook = new ExcelJS.Workbook();
@@ -519,6 +555,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: 'Première réponse', key: 'firstResponseAt', width: 18 },
     { header: 'IA', key: 'aiProcessed', width: 6 },
     { header: 'Approbation', key: 'approvalStatus', width: 14 },
+    { header: "Objet du mail d'origine", key: 'sourceSubject', width: 50 },
     ...extras.map(({ key, header, width }) => ({ header, key, width })),
   ];
   for (const col of ['createdAt', 'solvedAt', 'closedAt', 'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt']) {
@@ -553,6 +590,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
       firstResponseAt: t.firstResponseAt,
       aiProcessed: t.aiProcessed ? 'oui' : 'non',
       approvalStatus: frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
+      sourceSubject: t.sourceSubject || '',
     };
     for (let i = 0; i < techCount; i++) {
       row[`technician${i + 1}`] = formatTechnician(techs[i]);
@@ -569,6 +607,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
 // ── Génération CSV (séparateur « ; », UTF-8 BOM, mêmes colonnes que le XLSX) ─
 async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
+  await decorateOriginalSubjects(tickets);
   const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const techHeaders = Array.from(
@@ -579,6 +618,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
     'id', 'titre', 'statut', 'priorite', 'categorie', 'sous_categorie', 'type', 'source',
     'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'resolu_le', 'ferme_le',
     'sla_reponse_due', 'sla_resolution_due', 'sla_depasse_le', 'premiere_reponse', 'ia', 'approbation',
+    'objet_mail_origine',
     ...extras.map((extra) => extra.csvHeader),
   ];
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -596,6 +636,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
       t.closedAt?.toISOString() || '', t.slaResponseDueAt?.toISOString() || '', t.slaResolutionDueAt?.toISOString() || '',
       t.slaBreachedAt?.toISOString() || '', t.firstResponseAt?.toISOString() || '', t.aiProcessed ? 'oui' : 'non',
       frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
+      cell(t.sourceSubject || ''),
       ...extras.map((extra) => cell(extra.value(t))),
     ];
   });
