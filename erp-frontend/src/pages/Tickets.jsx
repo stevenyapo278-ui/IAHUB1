@@ -3340,7 +3340,10 @@ export default function Tickets() {
 
                   <FormField label="Titre *">
                     <input type="text" required value={form.title}
-                      onChange={(e) => setForm({ ...form, title: e.target.value.toLocaleUpperCase('fr-FR') })}
+                      // Majuscules appliquées visuellement (classe `uppercase`) et côté
+                      // API à la création — ne pas transformer ici, sinon le curseur
+                      // saute en fin de texte à chaque lettre saisie.
+                      onChange={(e) => setForm({ ...form, title: e.target.value })}
                       placeholder="ex: MARCORY : PROBLÈME D'IMPRESSION..." className={`${FIELD_CLS} uppercase`} />
                   </FormField>
 

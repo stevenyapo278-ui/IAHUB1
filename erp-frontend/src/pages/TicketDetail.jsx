@@ -2165,7 +2165,11 @@ export default function TicketDetail() {
               <input
                 type="text"
                 value={editingTitleValue}
-                onChange={(e) => setEditingTitleValue(e.target.value.toLocaleUpperCase('fr-FR'))}
+                // Pas de toLocaleUpperCase() ici : transformer la valeur à chaque frappe
+                // force React à réécrire l'input et replace le curseur en fin de texte.
+                // Les majuscules sont appliquées à l'enregistrement (handleTitleSave)
+                // et visuellement via la classe CSS `uppercase`.
+                onChange={(e) => setEditingTitleValue(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleTitleSave();
                   if (e.key === 'Escape') setEditingTitle(false);
