@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   CheckCircle2, Radio, User, UserX, Flag, Sparkles, Flame, SlidersHorizontal,
-  X, Search, Users, CornerDownLeft, Hash, Tag, MapPin,
+  X, Search, Users, CornerDownLeft, Hash, Tag, MapPin, ArrowUpDown,
 } from 'lucide-react';
 import DateRangePicker from './ui/date-range-picker';
 import api from '../api/client';
@@ -68,6 +68,11 @@ export default function TicketFilterBar({
   searchField,
   onSearchFieldChange,
   searchInputRef,
+  // Tri de la liste (mémorisé) — champ + ordre, partagé par tous les modes d'affichage
+  sortBy,
+  sortOrder,
+  onSortChange,
+  sortOptions = [],
   // Contexte utilisateur pour les filtres personnalisés
   currentUser,
   // Compteurs de facettes (/tickets/facets) — ignorés si absents
@@ -165,6 +170,14 @@ export default function TicketFilterBar({
     };
     return `${f?.label || 'Rechercher'} : ${hints[searchField] || '…'}`;
   })();
+
+  // Tri courant : la valeur combinée « champ:ordre » doit exister dans les
+  // options, sinon le <select> afficherait la première option au lieu du tri réel
+  // (cas d'un tri venu de l'URL ou d'une ancienne session).
+  const sortValue = `${sortBy || 'createdAt'}:${sortOrder || 'asc'}`;
+  const effectiveSortOptions = sortOptions.some((o) => o.value === sortValue)
+    ? sortOptions
+    : [...sortOptions, { value: sortValue, sortBy, sortOrder, label: `Tri actuel (${sortBy} ${sortOrder || 'asc'})` }];
 
   // Le filtre "Mon équipe" est actif quand teamId = mon équipe
   const myTeamActive = myTeam && String(filters.teamId) === String(myTeam.id);
@@ -276,6 +289,27 @@ export default function TicketFilterBar({
             </div>
           )}
         </div>
+
+        {/* ── Tri de la liste — visible dans tous les modes d'affichage ── */}
+        {sortOptions.length > 0 && (
+          <label className="relative shrink-0">
+            <ArrowUpDown className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-on-surface-variant/50" />
+            <select
+              value={sortValue}
+              onChange={(e) => {
+                const opt = effectiveSortOptions.find((o) => o.value === e.target.value);
+                if (opt) onSortChange?.(opt.sortBy, opt.sortOrder);
+              }}
+              className="pl-6 pr-2 py-1.5 text-xs bg-surface border border-outline-variant/60 rounded-xl text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all cursor-pointer"
+              title="Trier les tickets"
+              aria-label="Trier les tickets"
+            >
+              {effectiveSortOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {/* ── Filtres contextuels TECHNICIAN ── */}
         {currentUser?.role === 'TECHNICIAN' && (

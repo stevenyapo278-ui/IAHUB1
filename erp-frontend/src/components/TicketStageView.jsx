@@ -35,13 +35,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-  ArrowLeft, ArrowRight, CalendarDays, ChartPie, Check, ChevronLeft, ChevronRight, Clock,
+  ArrowLeft, ArrowRight, ArrowUpDown, CalendarDays, ChartPie, Check, ChevronLeft, ChevronRight, Clock,
   ExternalLink, FileText, Inbox, Mail, MapPin, Maximize2, Minimize2, Moon,
   Paperclip, Pause, Play, Presentation, Sparkles, Sun, Tag, User, Users, X,
 } from 'lucide-react';
 import api from '../api/client';
 import { sanitizeHtml } from '../utils/sanitize';
 import { useTheme } from '../context/ThemeContext';
+import { TICKET_SORT_OPTIONS } from '../constants/tickets';
 
 // ── Palettes de la scène (light-first + variantes dark:) ────────────────────
 const STAGE_STATUS = {
@@ -677,7 +678,15 @@ function TeamBreakdown({ tickets, currentTeamId, onPickTeam }) {
 }
 
 // ── Vue principale ───────────────────────────────────────────────────────────
-export default function TicketStageView({ tickets = [], filterQs = '', onOpen, onExit }) {
+export default function TicketStageView({
+  tickets = [],
+  filterQs = '',
+  sortBy,
+  sortOrder,
+  onSortChange,
+  onOpen,
+  onExit,
+}) {
   const reduceMotion = useReducedMotion();
   const { theme, toggleTheme } = useTheme() || {};
   const isDark = theme === 'dark';
@@ -710,6 +719,13 @@ export default function TicketStageView({ tickets = [], filterQs = '', onOpen, o
   const safeIndex = total ? Math.min(Math.max(index, 0), total - 1) : 0;
   const current = tickets[safeIndex] || null;
   const currentId = current?.id ?? null;
+
+  // Tri courant : la valeur combinée doit exister parmi les options, sinon le
+  // <select> afficherait une autre option que le tri réellement appliqué.
+  const sortValue = `${sortBy || 'createdAt'}:${sortOrder || 'asc'}`;
+  const stageSortOptions = TICKET_SORT_OPTIONS.some((o) => o.value === sortValue)
+    ? TICKET_SORT_OPTIONS
+    : [...TICKET_SORT_OPTIONS, { value: sortValue, sortBy, sortOrder, label: `Tri actuel (${sortBy} ${sortOrder || 'asc'})` }];
 
   const goTo = useCallback((nextIndex, dir) => {
     if (!total) return;
@@ -1007,6 +1023,26 @@ export default function TicketStageView({ tickets = [], filterQs = '', onOpen, o
         </div>
 
         <div className="flex-1 sm:hidden" />
+
+        {onSortChange && (
+          <label className="relative shrink-0">
+            <ArrowUpDown className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <select
+              value={sortValue}
+              onChange={(e) => {
+                const opt = stageSortOptions.find((o) => o.value === e.target.value);
+                if (opt) onSortChange(opt.sortBy, opt.sortOrder);
+              }}
+              className="max-w-[190px] cursor-pointer rounded-xl border border-slate-200 bg-white/80 py-2 pl-8 pr-2 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400/40 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10"
+              title="Trier les tickets"
+              aria-label="Trier les tickets"
+            >
+              {stageSortOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <LiveClock />
 

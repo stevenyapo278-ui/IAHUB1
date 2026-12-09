@@ -32,6 +32,23 @@ export const ORIGIN_CONFIG = {
   EMAIL: { label: 'Email', bg: 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-400 border border-blue-200 dark:border-blue-500/25', Icon: Mail },
   CHATBOT: { label: 'Chatbot', bg: 'bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-400 border border-violet-200 dark:border-violet-500/25', Icon: Bot },
 };
+// Options de tri de la liste des tickets. La valeur combinée « champ:ordre »
+// sert de value au <select> ; les champs doivent rester alignés sur la
+// whitelist `sortBy` du backend (ticket.routes.js) et sur SERVER_SORTABLE.
+export const TICKET_SORT_OPTIONS = [
+  { value: 'createdAt:desc', sortBy: 'createdAt', sortOrder: 'desc', label: 'Création — plus récents' },
+  { value: 'createdAt:asc', sortBy: 'createdAt', sortOrder: 'asc', label: 'Création — plus anciens' },
+  { value: 'updatedAt:desc', sortBy: 'updatedAt', sortOrder: 'desc', label: 'Modification — plus récentes' },
+  { value: 'updatedAt:asc', sortBy: 'updatedAt', sortOrder: 'asc', label: 'Modification — plus anciennes' },
+  { value: 'priority:asc', sortBy: 'priority', sortOrder: 'asc', label: 'Priorité — P1 d’abord' },
+  { value: 'priority:desc', sortBy: 'priority', sortOrder: 'desc', label: 'Priorité — P4 d’abord' },
+  { value: 'id:desc', sortBy: 'id', sortOrder: 'desc', label: 'Numéro — décroissant' },
+  { value: 'id:asc', sortBy: 'id', sortOrder: 'asc', label: 'Numéro — croissant' },
+  { value: 'title:asc', sortBy: 'title', sortOrder: 'asc', label: 'Titre — A → Z' },
+  { value: 'requester:asc', sortBy: 'requester', sortOrder: 'asc', label: 'Demandeur — A → Z' },
+  { value: 'assignedTo:asc', sortBy: 'assignedTo', sortOrder: 'asc', label: 'Assigné — A → Z' },
+];
+
 export const URGENCY_IMPACT_OPTIONS = [
   { value: 'VERY_LOW', label: 'Très basse' },
   { value: 'LOW', label: 'Basse' },

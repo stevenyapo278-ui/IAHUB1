@@ -82,7 +82,7 @@ import UserProfileModal from '../components/UserProfileModal';
 import LocationInfoModal from '../components/LocationInfoModal';
 import {
   STATUS_OPTIONS, MANUAL_STATUS_OPTIONS, STATUS_LABELS, PRIORITY_OPTIONS, TYPE_OPTIONS, SOURCE_OPTIONS, URGENCY_IMPACT_OPTIONS,
-  STATUS_CONFIG, ORIGIN_CONFIG,
+  STATUS_CONFIG, ORIGIN_CONFIG, TICKET_SORT_OPTIONS,
 } from '../constants/tickets';
 
 // Vue par défaut « à la GLPI » : tous les statuts sont visibles (NEW, OPEN,
@@ -955,6 +955,32 @@ const DEFAULT_COLUMNS = [
 // doit rester aligné avec la whitelist du backend (ticket.routes.js).
 const SERVER_SORTABLE = new Set(['id', 'createdAt', 'title', 'priority', 'status', 'assignedTo', 'requester', 'updatedAt']);
 
+// ── Tri persisté ─────────────────────────────────────────────────────────────
+// Le choix de tri est mémorisé dans le navigateur pour que l'utilisateur le
+// retrouve à chaque visite, dans TOUS les modes d'affichage (tableau, grille,
+// kanban, équipes, présentation) — pas seulement via les en-têtes du tableau.
+const SORT_STORAGE_KEY = 'tickets_sort_state';
+const DEFAULT_SORT = { sortBy: 'createdAt', sortOrder: 'asc' };
+
+function loadSavedSort() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORAGE_KEY) || 'null');
+    if (saved && SERVER_SORTABLE.has(saved.sortBy)) {
+      return {
+        sortBy: saved.sortBy,
+        sortOrder: saved.sortOrder === 'desc' ? 'desc' : 'asc',
+      };
+    }
+  } catch {}
+  return { ...DEFAULT_SORT };
+}
+
+function saveSortState(sortBy, sortOrder) {
+  try {
+    localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify({ sortBy, sortOrder }));
+  } catch {} // quota dépassé / mode privé : le tri reste valable pour la session
+}
+
 function loadColumnConfig() {
   try {
     const saved = JSON.parse(localStorage.getItem('tickets_columns'));
@@ -1407,8 +1433,11 @@ export default function Tickets() {
       ? 'Aucune clôture suggérée rejetée'
       : 'Aucune suggestion de nouvelle demande ignorée';
 
-  const [sortBy, setSortBy] = useState(() => searchParams.get('sortBy') || 'createdAt');
-  const [sortOrder, setSortOrder] = useState(() => searchParams.get('sortOrder') || 'asc');
+  const [sortBy, setSortBy] = useState(() => searchParams.get('sortBy') || loadSavedSort().sortBy);
+  const [sortOrder, setSortOrder] = useState(() => searchParams.get('sortOrder') || loadSavedSort().sortOrder);
+
+  // Mémorise le tri : l'utilisateur n'a plus à le refaire à chaque visite.
+  useEffect(() => { saveSortState(sortBy, sortOrder); }, [sortBy, sortOrder]);
 
   const savedViewsKey = user ? `tickets_saved_views_${user.id}` : null;
   const [savedViews, setSavedViews] = useState(() => {
@@ -1445,8 +1474,9 @@ export default function Tickets() {
     setFilters(view.filters || {});
     setSearchQuery(view.search || '');
     setDebouncedSearch(view.search || '');
-    setSortBy(view.sortBy || 'createdAt');
-    setSortOrder(view.sortOrder || 'asc');
+    const fallbackSort = loadSavedSort();
+    setSortBy(view.sortBy || fallbackSort.sortBy);
+    setSortOrder(view.sortOrder || fallbackSort.sortOrder);
     setPage(1);
     toast.success(`Vue « ${view.name} » appliquée`);
   }
@@ -1516,6 +1546,15 @@ export default function Tickets() {
   const debounceRef = useRef(null);
   const [columns, setColumns] = useState(loadColumnConfig);
 
+  // Change le tri depuis un sélecteur (grille, kanban, équipes, présentation…).
+  // Le tri par en-tête du tableau passe aussi par ces setters (handleGridSortChanged).
+  function applySort(nextBy, nextOrder) {
+    if (!SERVER_SORTABLE.has(nextBy)) return;
+    setSortBy(nextBy);
+    setSortOrder(nextOrder === 'desc' ? 'desc' : 'asc');
+    setPage(1);
+  }
+
   function changeViewMode(mode) {
     // La vue scène masque l'en-tête : on ferme d'abord corbeille / rejetées,
     // sinon leur contenu s'afficherait sans barre de navigation.
@@ -1571,8 +1610,9 @@ export default function Tickets() {
     };
     const nextSearch = searchParams.get('search') || '';
     const nextField = searchParams.get('field') || '';
-    const nextSortBy = searchParams.get('sortBy') || 'createdAt';
-    const nextSortOrder = searchParams.get('sortOrder') || 'asc';
+    const savedSort = loadSavedSort();
+    const nextSortBy = searchParams.get('sortBy') || savedSort.sortBy;
+    const nextSortOrder = searchParams.get('sortOrder') || savedSort.sortOrder;
     const nextPage = parseInt(searchParams.get('page'), 10) || 1;
 
     // Application DIFFÉRÉE : react-hooks/set-state-in-effect refuse tout setState appelé
@@ -2780,6 +2820,10 @@ export default function Tickets() {
         searchField={searchField}
         onSearchFieldChange={(f) => { setSearchField(f); setPage(1); }}
         searchInputRef={searchInputRef}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={applySort}
+        sortOptions={TICKET_SORT_OPTIONS}
         currentUser={user ? { id: user.id, role: user.role, teamId: user.teamId } : null}
         facets={facets}
         onSelectTicket={(id) => navigate(`/tickets/${id}`)}
@@ -3018,6 +3062,9 @@ export default function Tickets() {
             <TicketStageView
               tickets={tickets}
               filterQs={filterQs}
+              sortBy={sortBy}
+              sortOrder={sortOrder}
+              onSortChange={applySort}
               onOpen={(id) => navigate(`/tickets/${id}${filterQs}`)}
               onExit={() => changeViewMode('table')}
             />
