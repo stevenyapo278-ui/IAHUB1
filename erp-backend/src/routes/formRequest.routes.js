@@ -74,8 +74,10 @@ router.post('/:id/submit', authenticate, async (req, res) => {
     // ne jamais laisser un ticket sans demande de validation possible.
     const approvalCfg = (form.approval && typeof form.approval === 'object' && !Array.isArray(form.approval))
       ? form.approval : null;
+    // 'always' = validation systématique ; sinon validation conditionnelle
+    // (déclencheur du formulaire), comportement historique conservé.
     const approvalActive = !!(approvalCfg && approvalCfg.enabled
-      && evaluateCondition(approvalCfg.trigger, answers));
+      && (approvalCfg.mode === 'always' || evaluateCondition(approvalCfg.trigger, answers)));
     let managerEmail = null;
     let ccList = [];
     if (approvalActive) {

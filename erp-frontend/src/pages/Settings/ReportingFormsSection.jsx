@@ -42,6 +42,21 @@ const EMPTY_ASSIGNMENT = {
   urgency: null, impact: null, locationId: null, source: null,
 };
 
+// Validation hiérarchique : deux modes — « always » (toute demande est validée
+// par le supérieur, comme un circuit d'approbation classique) ou conditionnel
+// (déclencheur du formulaire). Normalise aussi les configurations historiques.
+function normalizeApproval(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !a.enabled) return null;
+  const mode = a.mode === 'always' ? 'always' : 'conditional';
+  return {
+    enabled: true,
+    mode,
+    trigger: mode === 'conditional'
+      ? { question: '', equals: '', ...(a.trigger || {}) }
+      : { question: '', equals: '' },
+  };
+}
+
 const sortByRow = (questions) =>
   [...(questions || [])].sort((a, b) => ((a.row || 0) - (b.row || 0)) || ((a.col || 0) - (b.col || 0)));
 
@@ -105,7 +120,7 @@ export default function ReportingFormsSection() {
       category: f.category || '',
       isActive: f.isActive,
       assignment: { ...EMPTY_ASSIGNMENT, ...(f.assignment || {}) },
-      approval: f.approval || null,
+      approval: normalizeApproval(f.approval),
       // Trier par champ `order` : c'est lui qui pilote l'affichage dans
       // /formRequest (le tableau JSON source n'est pas forcément trié)
       sections: (f.sections || [])
@@ -132,7 +147,7 @@ export default function ReportingFormsSection() {
       category: f.category || '',
       isActive: false,
       assignment: { ...EMPTY_ASSIGNMENT, ...(f.assignment || {}) },
-      approval: f.approval || null,
+      approval: normalizeApproval(f.approval),
       sections: (f.sections || [])
         .slice()
         .sort((a, b) => (a.order || 0) - (b.order || 0))
@@ -162,8 +177,9 @@ export default function ReportingFormsSection() {
         if (!q.name.trim()) return toast.error(`Champ sans intitulé dans « ${s.name} »`);
       }
     }
-    if (draft.approval?.enabled && !String(draft.approval.trigger?.question || '').trim()) {
-      return toast.error('Validation supérieure : choisissez le champ déclencheur');
+    const approvalAlways = draft.approval?.enabled && draft.approval.mode === 'always';
+    if (draft.approval?.enabled && !approvalAlways && !String(draft.approval.trigger?.question || '').trim()) {
+      return toast.error('Validation supérieure : choisissez le champ déclencheur ou passez en mode « Toujours »');
     }
     setSaving(true);
     try {
@@ -171,12 +187,15 @@ export default function ReportingFormsSection() {
       const a = draft.assignment || {};
       const cleaned = {};
       for (const [k, v] of Object.entries(a)) if (v !== null && v !== undefined && v !== '') cleaned[k] = v;
-      // Validation hiérarchique : { enabled, trigger: { question, equals? } } ou null
+      // Validation hiérarchique : { enabled, mode: 'always' } ou
+      // { enabled, trigger: { question, equals? } } ou null.
       const ap = draft.approval;
       const apTriggerQ = String(ap?.trigger?.question || '').trim();
       const apEquals = String(ap?.trigger?.equals || '').trim();
-      const approval = ap?.enabled && apTriggerQ
-        ? { enabled: true, trigger: { question: apTriggerQ, ...(apEquals ? { equals: apEquals } : {}) } }
+      const approval = ap?.enabled
+        ? (approvalAlways
+          ? { enabled: true, mode: 'always' }
+          : (apTriggerQ ? { enabled: true, trigger: { question: apTriggerQ, ...(apEquals ? { equals: apEquals } : {}) } } : null))
         : null;
       const payload = {
         name: draft.name.trim(),
@@ -285,15 +304,18 @@ export default function ReportingFormsSection() {
   function setAssignment(key, value) {
     setDraft((d) => ({ ...d, assignment: { ...EMPTY_ASSIGNMENT, ...d.assignment, [key]: value || null } }));
   }
-  // Validation hiérarchique : objet { enabled, trigger: { question, equals? } }
+  // Validation hiérarchique : { enabled, mode: 'always' } ou
+  // { enabled, trigger: { question, equals? } } (conditionnel).
   function patchApproval(patch) {
     setDraft((d) => ({
       ...d,
-      approval: { enabled: false, trigger: { question: '', equals: '' }, ...(d.approval || {}), ...patch },
+      approval: { enabled: false, mode: 'always', trigger: { question: '', equals: '' }, ...(d.approval || {}), ...patch },
     }));
   }
   function toggleApproval(enabled) {
-    if (enabled) patchApproval({ enabled: true, trigger: { question: '', equals: '' } });
+    // À l'activation, on démarre en validation systématique (circuit classique
+    // façon GESTION_ACCESS) ; l'admin peut basculer en conditionnel ensuite.
+    if (enabled) patchApproval({ enabled: true, mode: 'always', trigger: { question: '', equals: '' } });
     else patchApproval({ enabled: false });
   }
   function assignSelect(label, key, options, defaultLabel) {
@@ -402,15 +424,15 @@ export default function ReportingFormsSection() {
           </div>
         </div>
 
-        {/* ── Validation hiérarchique : déclencheur conditionnel ── */}
+        {/* ── Validation hiérarchique : systématique ou conditionnelle ── */}
         <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-3 shadow-sm">
           <div className="flex items-center gap-2">
             <span className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600"><UserCheck className="w-4 h-4" /></span>
             <div>
-              <p className="text-xs font-bold text-on-surface">Validation supérieure (conditionnelle)</p>
+              <p className="text-xs font-bold text-on-surface">Validation supérieure</p>
               <p className="text-[10px] text-on-surface-variant">
-                Quand la condition est vraie, le demandeur saisi l’e-mail de son supérieur (et des personnes en copie) ;
-                le supérieur reçoit un e-mail avec un lien pour approuver ou refuser avant traitement.
+                Le demandeur saisit l’e-mail de son supérieur (et des personnes en copie) ; le supérieur reçoit
+                un e-mail avec un lien pour approuver ou refuser avant traitement.
               </p>
             </div>
             <label className="ml-auto flex items-center gap-1.5 cursor-pointer shrink-0">
@@ -421,31 +443,46 @@ export default function ReportingFormsSection() {
             </label>
           </div>
           {draft.approval?.enabled && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <label className="flex flex-col gap-1 md:col-span-2">
+            <>
+              <label className="flex flex-col gap-1 md:max-w-xs">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                  Quand ce champ est vrai… *
+                  Déclenchement
                 </span>
                 <select className={inputCls}
-                  value={draft.approval.trigger?.question || ''}
-                  onChange={(e) => patchApproval({
-                    trigger: { ...(draft.approval.trigger || {}), question: e.target.value },
-                  })}>
-                  <option value="">— Choisir un champ déclencheur —</option>
-                  {otherQuestions(-1, -1).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  value={draft.approval.mode === 'always' ? 'always' : 'conditional'}
+                  onChange={(e) => patchApproval({ mode: e.target.value })}>
+                  <option value="always">Toujours — toute demande est validée</option>
+                  <option value="conditional">Sur condition — quand un champ est vrai</option>
                 </select>
               </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                  Valeur attendue (vide = remplie/cochée)
-                </span>
-                <input className={inputCls} placeholder="ex. OUI"
-                  value={draft.approval.trigger?.equals || ''}
-                  onChange={(e) => patchApproval({
-                    trigger: { ...(draft.approval.trigger || {}), equals: e.target.value },
-                  })} />
-              </label>
-            </div>
+              {draft.approval.mode !== 'always' && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="flex flex-col gap-1 md:col-span-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                      Quand ce champ est vrai… *
+                    </span>
+                    <select className={inputCls}
+                      value={draft.approval.trigger?.question || ''}
+                      onChange={(e) => patchApproval({
+                        trigger: { ...(draft.approval.trigger || {}), question: e.target.value },
+                      })}>
+                      <option value="">— Choisir un champ déclencheur —</option>
+                      {otherQuestions(-1, -1).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                      Valeur attendue (vide = remplie/cochée)
+                    </span>
+                    <input className={inputCls} placeholder="ex. OUI"
+                      value={draft.approval.trigger?.equals || ''}
+                      onChange={(e) => patchApproval({
+                        trigger: { ...(draft.approval.trigger || {}), equals: e.target.value },
+                      })} />
+                  </label>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -608,6 +645,12 @@ export default function ReportingFormsSection() {
                     </span>
                   )}
                   {!f.isActive && <span className="text-[9px] font-bold text-on-surface-variant uppercase">Inactif</span>}
+                  {f.approval?.enabled && (
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600"
+                      title="Le supérieur hiérarchique du demandeur doit approuver la demande">
+                      {f.approval.mode === 'always' ? 'Validation supérieure : toujours' : 'Validation supérieure : conditionnelle'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-on-surface-variant mt-0.5">
                   {f.sectionCount} section(s) · {nbFields(f)} champ(s)

@@ -90,6 +90,17 @@ const APPROVAL_FORM = {
   }],
 };
 
+// Formulaire avec validation hiérarchique SYSTÉMATIQUE (mode « always ») :
+// toute demande doit être validée par le supérieur, sans champ déclencheur.
+const ALWAYS_APPROVAL_FORM = {
+  id: 5, name: 'F-ALWAYS',
+  approval: { enabled: true, mode: 'always' },
+  sections: [{
+    name: 'DEMANDEUR', order: 1, uuid: 's1',
+    questions: [{ name: 'OBJET DE LA DEMANDE', fieldtype: 'text', required: true, uuid: 'q0' }],
+  }],
+};
+
 function findRoute(method, path) {
   return router.stack.find((l) => l.route && l.route.path === path && l.route.methods[method]);
 }
@@ -419,6 +430,40 @@ describe('POST /:id/submit — validation supérieure conditionnelle', () => {
     });
     expect(res.statusCode).toBe(201);
     expect(prisma.ticketApproval.create.mock.calls[0][0].data.cc).toEqual([]);
+    expect(sendManagerApprovalEmail).toHaveBeenCalled();
+  });
+});
+
+describe('POST /:id/submit — validation supérieure systématique (mode always)', () => {
+  const answers = { 'OBJET DE LA DEMANDE': 'Demande de congés' };
+
+  beforeEach(() => {
+    prisma.formDefinition.findUnique.mockResolvedValue(ALWAYS_APPROVAL_FORM);
+    prisma.ticketApproval.create.mockResolvedValue({
+      id: 2, token: 'tok-456', ticketId: 42, managerEmail: 'boss@x.ci', cc: [], status: 'PENDING',
+    });
+  });
+
+  it('sans e-mail supérieur → 400 même sans champ déclencheur', async () => {
+    const res = await call('post', '/:id/submit', {
+      params: { id: '5' },
+      body: { answers },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('supérieur hiérarchique');
+    expect(prisma.ticket.create).not.toHaveBeenCalled();
+  });
+
+  it('e-mail valide → ticket PENDING + TicketApproval + e-mail envoyé', async () => {
+    const res = await call('post', '/:id/submit', {
+      params: { id: '5' },
+      body: { answers: { ...answers, [MANAGER_KEY]: 'boss@x.ci' } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(ticketData().approvalStatus).toBe('PENDING');
+    expect(prisma.ticketApproval.create).toHaveBeenCalledWith({
+      data: { ticketId: 42, formId: 5, managerEmail: 'boss@x.ci', cc: [], status: 'PENDING' },
+    });
     expect(sendManagerApprovalEmail).toHaveBeenCalled();
   });
 });

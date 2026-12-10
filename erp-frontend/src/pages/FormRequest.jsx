@@ -188,9 +188,14 @@ export default function FormRequest() {
   // ── Validation hiérarchique (bloc « Validation supérieure » de l'éditeur) ──
   // Champs e-mail supérieur + copie injectés ici (jamais stockés comme
   // questions) et affichés seulement si la condition déclencheuse est vraie.
-  const approvalCfg = (formDef?.approval && typeof formDef.approval === 'object') ? formDef.approval : null;
-  const approvalNeeded = !!(approvalCfg?.enabled && approvalCfg.trigger?.question
-    && conditionMet(approvalCfg.trigger, answers));
+  const approvalCfg = (formDef?.approval && typeof formDef.approval === 'object' && !Array.isArray(formDef.approval))
+    ? formDef.approval : null;
+  // 'always' = validation systématique pour toute demande ; sinon la condition
+  // déclencheuse définie dans l'éditeur décide (comportement historique).
+  const approvalNeeded = !!(approvalCfg?.enabled && (
+    approvalCfg.mode === 'always'
+    || (approvalCfg.trigger?.question && conditionMet(approvalCfg.trigger, answers))
+  ));
   const managerEmail = String(answers[MANAGER_KEY] || '').trim();
   const ccEmails = emailList(answers[CC_KEY]);
   const approvalMissing = approvalNeeded && !EMAIL_RE.test(managerEmail);

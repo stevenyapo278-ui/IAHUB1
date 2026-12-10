@@ -102,13 +102,18 @@ function normalizeSections(sections) {
 }
 
 // ── Validation hiérarchique (bloc « Validation supérieure » de l'éditeur) ────
-// { enabled, trigger: { question, equals? } } : « quand cet élément est coché
-// ou choisi, la demande doit être validée par le supérieur du demandeur ».
+// Deux modes :
+//  - { enabled: true, mode: 'always' } : TOUTE demande est validée par le
+//    supérieur du demandeur (comme un circuit d'approbation classique) ;
+//  - { enabled, trigger: { question, equals? } } : validation conditionnelle —
+//    « quand cet élément est coché ou choisi, la demande doit être validée ».
 // { value } si valide (null = validation désactivée), { error } sinon (400).
 function validateApproval(raw, sections) {
   if (raw === null || raw === undefined || raw === '') return { value: null };
   if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Validation invalide (objet attendu)' };
   if (raw.enabled === false || raw.enabled === undefined) return { value: null };
+  // Validation systématique : aucun déclencheur à chercher dans le formulaire.
+  if (raw.mode === 'always') return { value: { enabled: true, mode: 'always' } };
   const trigger = raw.trigger;
   if (!trigger || typeof trigger !== 'object' || Array.isArray(trigger)) {
     return { error: 'Validation : déclencheur requis (« quand … »)' };

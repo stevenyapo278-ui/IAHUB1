@@ -410,6 +410,18 @@ describe('PATCH /:id — validation supérieure (approval)', () => {
     expect(prisma.formDefinition.update.mock.calls[0][0].data.approval).toBeNull();
   });
 
+  it("mode « always » → validation systématique, aucun déclencheur requis", async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue({ id: 1 });
+    prisma.formDefinition.update.mockImplementation(async ({ data }) => ({ id: 1, name: 'X', isActive: true, ...data }));
+    const res = await call('patch', '/:id', {
+      ...superadmin, params: { id: '1' }, body: { approval: { enabled: true, mode: 'always' } },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(prisma.formDefinition.update.mock.calls[0][0].data.approval).toEqual({
+      enabled: true, mode: 'always',
+    });
+  });
+
   it('PATCH sans sections : déclencheur validé contre les sections en base', async () => {
     prisma.formDefinition.findUnique.mockResolvedValue({ id: 1, sections: approvalSections });
     prisma.formDefinition.update.mockImplementation(async ({ data }) => ({ id: 1, name: 'X', isActive: true, ...data }));
