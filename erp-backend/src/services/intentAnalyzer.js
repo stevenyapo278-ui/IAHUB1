@@ -23,8 +23,10 @@ const MAX_TICKET_LIFETIME_DAYS = 60; // au-delà, on ne réinitialise plus le co
 // conversationHistory (optionnel) = derniers éléments du fil (messages email + suivis ERP),
 // pour donner du contexte réel à l'IA. sender (optionnel) = identité plateforme de l'expéditeur
 // (rôle, appartenance au ticket) injectée dans le prompt — sans elle, l'IA ne sait pas qui parle.
+// quotedHistory (optionnel) = échanges antérieurs reconstitués depuis les citations du message
+// (Outlook/Gmail), quand le fil n'est pas (ou incomplètement) présent dans l'historique du ticket.
 // Retourne { intent, confidence, newIssueSummary, isAutoReply, evidence, userAnsweredSupport }.
-async function analyzeIntent({ subject, body, ticketTitle, ticketSummary, conversationHistory = [], fromEmail, sender = null, ticketId, headers = {} }) {
+async function analyzeIntent({ subject, body, ticketTitle, ticketSummary, conversationHistory = [], quotedHistory = '', fromEmail, sender = null, ticketId, headers = {} }) {
   // Pré-filtre heuristique zéro-coût : les messages triviaux ou purement automatiques sont
   // traités sans appel LLM (comportement UNKNOWN / isAutoReply, identique aux branches existantes).
   const { prefilterReply } = require('./intentPrefilter');
@@ -74,6 +76,7 @@ async function analyzeIntent({ subject, body, ticketTitle, ticketSummary, conver
     ticketTitle,
     ticketSummary: ticketSummary || 'Non disponible',
     historyText,
+    quotedHistoryText: quotedHistory || 'Aucun échange antérieur cité dans ce message.',
     subject,
     body: body?.substring(0, 4000) || '',
     recentRejections,

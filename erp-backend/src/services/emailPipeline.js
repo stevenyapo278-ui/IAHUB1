@@ -41,6 +41,7 @@ async function applyInboxRulesSafe(updated, context) {
 const { generateEmailSummary } = require('./emailSummaryGenerator');
 const { resolveSenderIdentity, ROLE_LABELS } = require('./senderIdentity');
 const { loadConversationItems, stripHtml } = require('./conversationContext');
+const { buildQuotedThreadContext } = require('./quotedThread');
 const { applyRulesToEmail } = require('./inboxRuleEngine');
 const { detectLocationFromSender, extractSignatureZone, resolveLocationFromRequesterLinks } = require('./locationDetector');
 const { formatTicketTitle, UNDETERMINED } = require('../utils/ticketTitle');
@@ -486,12 +487,22 @@ async function processMessage(message, account) {
       // se juge sans voir ce que l'équipe a déjà noté en interne sur le ticket.
       const conversationItems = await loadConversationItems(match.ticketId, { messages: 5, followups: 5 });
 
+      // Reconstitution du fil cité dans ce message (Outlook « De : … Envoyé : … »,
+      // Gmail « Le … a écrit : », lignes « > … ») : certains échanges antérieurs ne
+      // sont présents que sous forme de citation. Les tours déjà connus de
+      // l'historique du ticket sont écartés pour ne pas dupliquer le contexte.
+      const quotedThreadText = buildQuotedThreadContext({
+        text: fullThreadText.length > bodyForAnalysis.length ? fullThreadText : bodyForAnalysis,
+        existingBodies: conversationItems.map((item) => item.body),
+      }).text;
+
       // Analyser l'intention de la réponse
       const intentResult = await analyzeIntent({
         subject, body: cleanBody,
         ticketTitle: ticket?.title,
         ticketSummary: ticket?.aiSummary,
         conversationHistory: conversationItems,
+        quotedHistory: quotedThreadText,
         fromEmail,
         sender,
         ticketId: match.ticketId, // pour injecter les rejets récents dans le prompt

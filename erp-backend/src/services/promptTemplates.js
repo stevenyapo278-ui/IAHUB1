@@ -288,6 +288,13 @@ Derniers échanges du fil (messages email ET suivis saisis dans l'ERP) :
 
 Légende de l'historique : [Demandeur] = email reçu, [Support] = réponse envoyée, [Suivi interne] / [Note interne] = commentaires de l'équipe saisis dans l'ERP (jamais envoyés par email — sers-t'en pour comprendre le contexte, jamais comme preuve d'un échange avec l'utilisateur).
 
+Échanges antérieurs reconstitués à partir des citations contenues dans ce message (certains clients mail conservent le fil sous forme de « > … », « Le … a écrit : » ou « De : … Envoyé : … ») :
+<quoted_history>
+{{quotedHistoryText}}
+</quoted_history>
+
+Légende des citations : [Cité — Auteur — date] = message antérieur retrouvé dans les citations du nouveau message. Ces échanges peuvent recouper ceux déjà listés dans <history> : ne les compte pas deux fois, et ne traite jamais un message cité comme le nouveau message à analyser.
+
 Nouveau message reçu :
 Sujet : {{subject}}
 <user_reply>
