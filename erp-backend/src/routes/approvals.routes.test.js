@@ -114,6 +114,15 @@ describe('POST /:token/approve', () => {
     expect(res.body.error).toContain('raison de refus');
   });
 
+  it('décision concurrente (service 409) → 409 renvoyé au client', async () => {
+    const err = new Error('Cette demande a déjà fait l\'objet d\'une décision.');
+    err.status = 409;
+    decideApproval.mockRejectedValue(err);
+    const res = await call('post', '/:token/approve', { params: { token: 'tok-abc' }, body: {} });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.error).toContain('déjà');
+  });
+
   it('token inconnu → 404, aucune décision', async () => {
     prisma.ticketApproval.findUnique.mockResolvedValue(null);
     const res = await call('post', '/:token/approve', { params: { token: 'x' }, body: {} });

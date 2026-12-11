@@ -15,10 +15,65 @@ const { emitTicketUpdated } = require('../utils/socket');
 const MANAGER_KEY = 'VALIDATION - E-MAIL DU SUPERIEUR HIERARCHIQUE';
 const CC_KEY = 'VALIDATION - COPIE (CC)';
 
+// Référence courte de la demande de validation, affichée dans l'objet de
+// l'e-mail ([Réf: A1B2C3D4]) : elle permet de retrouver la demande quand le
+// supérieur répond directement à l'e-mail (VALIDER / REFUSER).
+const REPLY_REF_PATTERN = /\[R[ÉE]F\s*:\s*([A-Z0-9]{6,12})\]/i;
+function replyRefOf(approval) {
+  return String(approval?.token || '').replace(/-/g, '').slice(-8).toUpperCase();
+}
+
 const PRIORITY_LABELS = { P1: 'Critique', P2: 'Haute', P3: 'Moyenne', P4: 'Basse' };
 
 function stripHtml(html) {
   return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// ── Réponse par e-mail du supérieur ─────────────────────────────────────────
+// Reprend la partie « utile » de la réponse : on coupe dès que commence le
+// message cité (lignes >, en-têtes De :/Envoyé :/Objet :, signatures).
+function extractReplyBody(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const meaningful = [];
+  for (const line of lines) {
+    if (/^[>|]/.test(line)) break;
+    if (/^(de|from|envoy[ée]|sent|à|to|cc|objet|subject|date|r[ée]pondre|reply|r[ée]ponse|response)\s*:/i.test(line)) break;
+    if (/^--\s*$/.test(line)) break;
+    if (/^le\s+.+a [ée]crit\s*:$|^on\s+.+wrote\s*:$|^envoy[ée] de mon/i.test(line)) break;
+    meaningful.push(line);
+  }
+  return meaningful.slice(0, 12).join(' ');
+}
+
+// VALIDER / APPROUVER / ACCORD / OK / OUI → approbation
+// REFUSER / REJETER / NON / ANNULER (ou négation) → refus
+function cleanReplyComment(text) {
+  const cleaned = String(text || '')
+    .replace(/\b(REFUSER|REFUS|REJETER|REJETTE|DECLINE|NON|VALIDER|VALIDE|APPROUVE|ACCORD|OUI|OK)\b[,.:\s]*/gi, ' ')
+    .replace(/[✓✗]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 400);
+  return cleaned || undefined;
+}
+
+function extractReplyDecision(rawText) {
+  const text = extractReplyBody(rawText).slice(0, 800);
+  const upper = text.toUpperCase();
+
+  if (/\b(NE|N'|PAS|NON)\b[\s\w'’]{0,30}\b(VALIDER|VALIDE|APPROUVE|ACCORD|D'ACCORD|OUI)\b/i.test(text)) {
+    return { action: 'REJECT', comment: cleanReplyComment(text) };
+  }
+  if (/\b(REFUS(?:ER|E|ES|ONS)?|REJET(?:ER|TE|TES)?|NON|ANNUL(?:ER|E|ES)?)\b/i.test(upper)) {
+    return { action: 'REJECT', comment: cleanReplyComment(text) };
+  }
+  if (/\b(VALIDER|VALIDE|APPROUVE|ACCORD\b|OUI\b|OK\b)\b/i.test(upper)) {
+    return { action: 'APPROVE', comment: cleanReplyComment(text) };
+  }
+  return { action: null };
 }
 
 // E-mail de demande de validation au supérieur : récapitulatif de la demande +
@@ -29,7 +84,8 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
   const settings = await getSystemSettings();
   const frontendUrl = resolveFrontendUrl(settings);
   const decisionUrl = `${frontendUrl}/approvals/${approval.token}`;
-  const subject = `[VALIDATION REQUISE] Ticket #${ticket.id} — ${ticket.title}`;
+  const ref = replyRefOf(approval);
+  const subject = `[Validation][Réf: ${ref}] Ticket #${ticket.id} — ${ticket.title}`;
   const summary = stripHtml(ticket.content).slice(0, 600);
   const ccNote = approval.cc && approval.cc.length
     ? `<p style="color:#6b7280;font-size:12px;margin-top:16px">En copie : ${approval.cc.join(', ')}</p>` : '';
@@ -44,11 +100,17 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
           <td style="padding:6px 10px;border:1px solid #e5e7eb">${ticket.title}</td></tr>
       <tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Priorité</td>
           <td style="padding:6px 10px;border:1px solid #e5e7eb">${PRIORITY_LABELS[ticket.priority] || ticket.priority}</td></tr>
+      <tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Référence</td>
+          <td style="padding:6px 10px;border:1px solid #e5e7eb"><strong>${ref}</strong></td></tr>
     </table>
     <p style="color:#4b5563;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px">${summary}</p>
     ${buildActionLink(decisionUrl, 'Examiner la demande et répondre')}
     <p style="color:#6b7280;font-size:12px">En ouvrant ce lien, vous pourrez approuver ou refuser la
     demande et laisser un commentaire. Aucun compte n'est requis.</p>
+    <p style="color:#6b7280;font-size:12px">Vous pouvez aussi <strong>répondre directement à cet e-mail</strong>
+    avec <strong>VALIDER</strong> ou <strong>REFUSER</strong> (suivi de votre commentaire si vous le souhaitez)&nbsp;:
+    votre réponse sera traitée automatiquement. Merci de ne pas modifier la référence [Réf: ${ref}] de l'objet.
+    La première réponse enregistrée fera foi.</p>
     ${ccNote}
   `;
   const bodyHtml = buildEmailLayout({
@@ -71,6 +133,24 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
   if (!approved && !commentText) {
     const err = new Error('Une raison de refus est obligatoire.');
     err.status = 400;
+    throw err;
+  }
+
+  // Transition atomique : la première décision enregistrée fait foi (double-clic,
+  // deux onglets, bouton web + réponse e-mail). Si l'enregistrement n'est plus
+  // PENDING, on n'écrase rien et on répond 409.
+  const claim = await prisma.ticketApproval.updateMany({
+    where: { id: record.id, status: 'PENDING' },
+    data: {
+      status: decision,
+      decidedAt: new Date(),
+      decidedBy: actorEmail || record.managerEmail,
+      decisionComment: commentText,
+    },
+  });
+  if (claim.count === 0) {
+    const err = new Error('Cette demande a déjà fait l\'objet d\'une décision.');
+    err.status = 409;
     throw err;
   }
 
@@ -101,16 +181,6 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
   await applySla(ticket).catch((err) =>
     console.error(`[hierarchicalApproval] Calcul SLA du ticket ${ticketId} échoué:`, err.message)
   );
-
-  await prisma.ticketApproval.update({
-    where: { id: record.id },
-    data: {
-      status: decision,
-      decidedAt: new Date(),
-      decidedBy: actorEmail || record.managerEmail,
-      decisionComment: commentText,
-    },
-  });
 
   await logEvent(ticketId, approved ? 'APPROVED' : 'REJECTED', actorEmail || record.managerEmail, {
     via: 'validation-hierarchique',
@@ -152,7 +222,104 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
       .catch((err) => console.error(`[hierarchicalApproval] Échec email décision (ticket ${ticketId}):`, err.message));
   }
 
+  // Notification de l'équipe (adresses « notification à la création de ticket »,
+  // Paramètres > Automatisation) — comme NOTIFICATION_EMAIL dans GESTION_ACCESS.
+  // Le demandeur, le supérieur et les copies sont exclus (ils ont déjà leur e-mail).
+  try {
+    const settings = await getSystemSettings();
+    const excluded = new Set(
+      [requesterEmail, record.managerEmail, ...(record.cc || [])]
+        .filter(Boolean)
+        .map((addr) => String(addr).toLowerCase())
+    );
+    const team = (settings.ticketCreationEmailRecipients || [])
+      .filter(Boolean)
+      .filter((addr) => !excluded.has(String(addr).toLowerCase()));
+    if (team.length > 0) {
+      const decisionLabel = approved ? 'validée' : 'refusée';
+      const subject = `[Validation] Demande #${ticketId} ${decisionLabel} — ${ticket.title}`;
+      const children = `
+        <p>Le supérieur hiérarchique a <strong>${decisionLabel}</strong> la demande
+        <strong>#${ticketId} — ${ticket.title}</strong>.</p>
+        <table style="border-collapse:collapse;width:100%;margin:16px 0;font-size:14px">
+          <tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Décision</td>
+              <td style="padding:6px 10px;border:1px solid #e5e7eb">${approved ? 'Validée' : 'Refusée'}</td></tr>
+          <tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Décidé par</td>
+              <td style="padding:6px 10px;border:1px solid #e5e7eb">${actorEmail || record.managerEmail}</td></tr>
+          <tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Demandeur</td>
+              <td style="padding:6px 10px;border:1px solid #e5e7eb">${ticket.requester?.fullName || requesterEmail || '-'}</td></tr>
+          ${commentText ? `<tr><td style="padding:6px 10px;background:#f9fafb;border:1px solid #e5e7eb">Commentaire</td>
+              <td style="padding:6px 10px;border:1px solid #e5e7eb">${commentText}</td></tr>` : ''}
+        </table>
+        ${buildActionLink(`${resolveFrontendUrl(settings)}/tickets/${ticketId}`, 'Voir le ticket')}
+      `;
+      const bodyHtml = buildEmailLayout({
+        headerTitle: approved ? 'Demande validée' : 'Demande refusée',
+        headerSubtitle: `Ticket #${ticketId}`,
+        children,
+      });
+      sendEmail({ to: team, subject, bodyHtml, saveAsMessage: false })
+        .catch((err) => console.error(`[hierarchicalApproval] Échec email équipe (ticket ${ticketId}):`, err.message));
+    }
+  } catch (err) {
+    console.error(`[hierarchicalApproval] Notification équipe impossible (ticket ${ticketId}):`, err.message);
+  }
+
   return ticket;
 }
 
-module.exports = { MANAGER_KEY, CC_KEY, sendManagerApprovalEmail, decideApproval };
+// ── Réponse e-mail du supérieur (VALIDER / REFUSER) ─────────────────────────
+// Appelée par le pipeline e-mail AVANT la création d'un IncomingEmail/ticket :
+// une réponse portant [Réf: XXXXXXXX] n'est pas une demande utilisateur. Elle est
+// consommée (return true) et la décision est appliquée si l'expéditeur est bien
+// le supérieur destinataire ou l'une des personnes en copie.
+// Retourne false quand le message n'est pas une réponse de validation.
+async function tryHandleApprovalReply({ subject, text, html, fromEmail }) {
+  const haystack = `${subject || ''}\n${text || ''}\n${stripHtml(html || '')}`;
+  const match = REPLY_REF_PATTERN.exec(haystack);
+  if (!match) return false;
+
+  const ref = match[1].toUpperCase();
+  const pending = await prisma.ticketApproval.findMany({
+    where: { status: 'PENDING' },
+    select: { id: true, token: true, managerEmail: true, cc: true },
+  });
+  const record = pending.find((r) => replyRefOf(r) === ref);
+  if (!record) return false; // référence inconnue ou déjà traitée : traitement normal
+
+  const sender = String(fromEmail || '').trim().toLowerCase();
+  const allowed = [record.managerEmail, ...(record.cc || [])]
+    .map((addr) => String(addr || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (!sender || !allowed.includes(sender)) {
+    console.warn(`[hierarchicalApproval] Réponse réf ${ref} de ${sender || 'expéditeur inconnu'} ignorée (destinataire : ${record.managerEmail})`);
+    return true; // consommée : ce n'est pas une nouvelle demande
+  }
+
+  const decision = extractReplyDecision(String(text || '').trim() || stripHtml(html || ''));
+  if (!decision.action) {
+    console.warn(`[hierarchicalApproval] Réponse réf ${ref} sans mot-clé VALIDER/REFUSER ignorée`);
+    return true;
+  }
+
+  await decideApproval({
+    record,
+    decision: decision.action === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+    // Un refus exige un motif côté application : à défaut, on trace la voie utilisée.
+    comment: decision.comment || (decision.action === 'REJECT' ? 'Refusé par réponse e-mail' : undefined),
+    actorEmail: sender,
+  });
+  console.log(`[hierarchicalApproval] Décision ${decision.action} appliquée par réponse e-mail (réf ${ref}, ${sender})`);
+  return true;
+}
+
+module.exports = {
+  MANAGER_KEY,
+  CC_KEY,
+  replyRefOf,
+  REPLY_REF_PATTERN,
+  sendManagerApprovalEmail,
+  decideApproval,
+  tryHandleApprovalReply,
+  extractReplyDecision,
+};

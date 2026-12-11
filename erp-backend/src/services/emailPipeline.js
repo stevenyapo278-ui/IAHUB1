@@ -18,6 +18,7 @@ const { getSystemSettings, resolveFrontendUrl } = require('./systemSettings');
 const { resolveAiReplyCc } = require('./aiReplyCc');
 const { emitTicketCreated, emitTicketAssigned, persistNotification, userHasPermission } = require('../utils/socket');
 const { tryHandleReminderReply } = require('./draftReplyApproval');
+const { tryHandleApprovalReply } = require('./hierarchicalApproval');
 const { getBreaker } = require('../utils/circuitBreaker');
 const { htmlToText } = require('../utils/htmlToText');
 const { indexIncomingEmail, indexTicketMessage } = require('./emailRagService');
@@ -267,6 +268,13 @@ async function processMessage(message, account) {
   // Réponse d'un responsable à un email de relance de brouillon ("j'approuve"/"je rejette") —
   // traité à part, ne doit pas créer de IncomingEmail/ticket (ce n'est pas une demande utilisateur).
   if (await tryHandleReminderReply({ inReplyTo, bodyPreview })) {
+    return null;
+  }
+
+  // Réponse d'un supérieur à une demande de validation hiérarchique ([Réf: ...]) :
+  // VALIDER/REFUSER est appliqué automatiquement ; le message n'est ni indexé ni
+  // transformé en ticket (ce n'est pas une demande utilisateur).
+  if (await tryHandleApprovalReply({ subject, text: bodyPreview, html: bodyHtml, fromEmail })) {
     return null;
   }
 

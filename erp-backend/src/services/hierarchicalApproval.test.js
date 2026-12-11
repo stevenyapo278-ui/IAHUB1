@@ -3,7 +3,7 @@
 
 jest.mock('../prismaClient', () => ({
   ticket: { update: jest.fn() },
-  ticketApproval: { update: jest.fn() },
+  ticketApproval: { updateMany: jest.fn(), findMany: jest.fn() },
   followup: { create: jest.fn() },
 }));
 jest.mock('./emailSender', () => ({
@@ -24,7 +24,7 @@ const { sendEmail } = require('./emailSender');
 const { logEvent } = require('./ticketEvent');
 const { emitTicketUpdated } = require('../utils/socket');
 const { applySla } = require('./slaService');
-const { MANAGER_KEY, CC_KEY, sendManagerApprovalEmail, decideApproval } = require('./hierarchicalApproval');
+const { MANAGER_KEY, CC_KEY, sendManagerApprovalEmail, decideApproval, tryHandleApprovalReply, extractReplyDecision, replyRefOf } = require('./hierarchicalApproval');
 
 const TICKET = { id: 42, title: 'DEMANDE CYRUS', content: '<p>Corps du ticket</p>', priority: 'P3' };
 const RECORD = {
@@ -38,7 +38,8 @@ beforeEach(() => {
     id: 42, status: 'NEW', approvalStatus: 'APPROVED',
     requester: { email: 'dem@x.ci', fullName: 'Aimee' },
   });
-  prisma.ticketApproval.update.mockResolvedValue({ id: 7 });
+  prisma.ticketApproval.updateMany.mockResolvedValue({ count: 1 });
+  prisma.ticketApproval.findMany.mockResolvedValue([]);
   prisma.followup.create.mockResolvedValue({ id: 1 });
 });
 
@@ -51,10 +52,15 @@ describe('sendManagerApprovalEmail', () => {
     expect(arg.cc).toEqual(['copie@x.ci']);
     expect(arg.saveAsMessage).toBe(false);
     expect(arg.subject).toContain('#42');
-    expect(arg.subject).toContain('VALIDATION REQUISE');
+    expect(arg.subject).toContain('[Validation]');
+    expect(arg.subject).toContain(`Réf: ${replyRefOf(RECORD)}`);
     expect(arg.bodyHtml).toContain('https://hub.example/approvals/tok-abc');
     expect(arg.bodyHtml).toContain('Aimee Toho');
     expect(arg.bodyHtml).toContain('copie@x.ci');
+    // Réponse par e-mail directement depuis la boîte du supérieur
+    expect(arg.bodyHtml).toContain('VALIDER');
+    expect(arg.bodyHtml).toContain('REFUSER');
+    expect(arg.bodyHtml).toContain(`Réf: ${replyRefOf(RECORD)}`);
   });
 
   it('échec d\'envoi SMTP → propagé (le soumitteur le journalise en best effort)', async () => {
@@ -75,8 +81,8 @@ describe('decideApproval — approbation', () => {
         approvalStatus: 'APPROVED', approvedById: null, approvalNote: 'Validé',
       }),
     }));
-    expect(prisma.ticketApproval.update).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 7 },
+    expect(prisma.ticketApproval.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7, status: 'PENDING' },
       data: expect.objectContaining({ status: 'APPROVED', decidedBy: 'boss@x.ci', decisionComment: 'Validé' }),
     }));
     expect(prisma.followup.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -102,7 +108,7 @@ describe('decideApproval — approbation', () => {
     expect(prisma.ticket.update).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ approvalStatus: 'APPROVED', approvalNote: null }),
     }));
-    expect(prisma.ticketApproval.update).toHaveBeenCalled();
+    expect(prisma.ticketApproval.updateMany).toHaveBeenCalled();
   });
 });
 
@@ -138,5 +144,116 @@ describe('clés de réponses', () => {
   it('les clés injectées côté front sont stables', () => {
     expect(MANAGER_KEY).toBe('VALIDATION - E-MAIL DU SUPERIEUR HIERARCHIQUE');
     expect(CC_KEY).toBe('VALIDATION - COPIE (CC)');
+  });
+});
+
+describe('décision atomique', () => {
+  it('enregistrement déjà décidé (count 0) → 409, ticket intact', async () => {
+    prisma.ticketApproval.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(decideApproval({
+      record: { ...RECORD, ticket: {} }, decision: 'APPROVED', comment: '', actorEmail: 'boss@x.ci',
+    })).rejects.toMatchObject({ status: 409 });
+    expect(prisma.ticket.update).not.toHaveBeenCalled();
+    expect(prisma.followup.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('notification de l\'équipe', () => {
+  it('envoie la décision aux adresses de notification, hors demandeur/supérieur/copies', async () => {
+    const { getSystemSettings } = require('./systemSettings');
+    getSystemSettings.mockResolvedValueOnce({
+      ticketCreationEmailRecipients: ['team@x.ci', 'dem@x.ci', 'boss@x.ci', 'copie@x.ci', 'other@x.ci'],
+    });
+    const record = { ...RECORD, ticket: { requester: { email: 'dem@x.ci', fullName: 'Aimee' } } };
+    await decideApproval({ record, decision: 'REJECTED', comment: 'Hors périmètre', actorEmail: 'boss@x.ci' });
+
+    const teamMail = sendEmail.mock.calls.find(([arg]) => Array.isArray(arg.to) && arg.to.includes('team@x.ci'));
+    expect(teamMail).toBeTruthy();
+    expect(teamMail[0].to).toEqual(['team@x.ci', 'other@x.ci']);
+    expect(teamMail[0].subject).toContain('[Validation]');
+    expect(teamMail[0].subject).toContain('refusée');
+  });
+});
+
+describe('extraire la décision d\'une réponse e-mail', () => {
+  it('VALIDER → APPROVE', () => {
+    expect(extractReplyDecision('VALIDER')).toMatchObject({ action: 'APPROVE' });
+    expect(extractReplyDecision('Je valide, merci')).toMatchObject({ action: 'APPROVE' });
+  });
+
+  it('REFUSER → REJECT avec motif', () => {
+    expect(extractReplyDecision('REFUSER : budget insuffisant'))
+      .toMatchObject({ action: 'REJECT', comment: 'budget insuffisant' });
+  });
+
+  it('négation « je ne valide pas » → REJECT', () => {
+    expect(extractReplyDecision('Je ne valide pas cette demande')).toMatchObject({ action: 'REJECT' });
+  });
+
+  it('message cité ignoré (réponse vide) → aucune décision', () => {
+    expect(extractReplyDecision('> VALIDER\n\nDe : Support\nObjet : [Validation]'))
+      .toMatchObject({ action: null });
+  });
+});
+
+describe('tryHandleApprovalReply', () => {
+  const PENDING = { id: 7, token: 'tok-abc', managerEmail: 'boss@x.ci', cc: ['copie@x.ci'] };
+
+  it('réponse du supérieur VALIDER → décision appliquée et message consommé', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
+    const handled = await tryHandleApprovalReply({
+      subject: `RE: [Validation][Réf: ${replyRefOf(PENDING)}] Ticket #42`,
+      text: 'VALIDER', html: '', fromEmail: 'boss@x.ci',
+    });
+    expect(handled).toBe(true);
+    expect(prisma.ticketApproval.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7, status: 'PENDING' },
+      data: expect.objectContaining({ status: 'APPROVED', decidedBy: 'boss@x.ci' }),
+    }));
+  });
+
+  it('réponse d\'une personne en copie acceptée', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
+    const handled = await tryHandleApprovalReply({
+      subject: `[Validation][Réf: ${replyRefOf(PENDING)}]`, text: 'REFUSER', html: '', fromEmail: 'copie@x.ci',
+    });
+    expect(handled).toBe(true);
+    expect(prisma.ticketApproval.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'REJECTED' }),
+    }));
+  });
+
+  it('expéditeur non destinataire → consommée sans décision', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
+    const handled = await tryHandleApprovalReply({
+      subject: `[Validation][Réf: ${replyRefOf(PENDING)}]`, text: 'VALIDER', html: '', fromEmail: 'tiers@x.ci',
+    });
+    expect(handled).toBe(true);
+    expect(prisma.ticketApproval.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('sans référence → non consommée (traitement e-mail normal)', async () => {
+    const handled = await tryHandleApprovalReply({
+      subject: 'Demande de congés', text: 'Bonjour', html: '', fromEmail: 'boss@x.ci',
+    });
+    expect(handled).toBe(false);
+    expect(prisma.ticketApproval.findMany).not.toHaveBeenCalled();
+  });
+
+  it('référence inconnue → non consommée', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([]);
+    const handled = await tryHandleApprovalReply({
+      subject: '[Validation][Réf: ZZZZZZZZ]', text: 'VALIDER', html: '', fromEmail: 'boss@x.ci',
+    });
+    expect(handled).toBe(false);
+  });
+
+  it('réponse sans mot-clé → consommée, aucune décision', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
+    const handled = await tryHandleApprovalReply({
+      subject: `[Validation][Réf: ${replyRefOf(PENDING)}]`, text: 'Merci bien', html: '', fromEmail: 'boss@x.ci',
+    });
+    expect(handled).toBe(true);
+    expect(prisma.ticketApproval.updateMany).not.toHaveBeenCalled();
   });
 });
