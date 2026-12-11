@@ -7,6 +7,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
 import SearchableMultiSelect from '../components/SearchableMultiSelect';
+import SuperiorSelect from '../components/SuperiorSelect';
 
 function parseOptions(raw) {
   if (!raw) return [];
@@ -366,7 +367,7 @@ export default function FormRequest({ kind } = {}) {
         </motion.div>
       </AnimatePresence>
 
-      {/* Validation hiérarchique : e-mail du supérieur + copie (champs injectés) */}
+      {/* Validation hiérarchique : supérieur (compte plateforme) + copie (champs injectés) */}
       {approvalNeeded && (
         <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 sm:p-5 space-y-4 shadow-sm" data-testid="approval-block">
           <div className="flex items-start gap-2.5">
@@ -374,27 +375,34 @@ export default function FormRequest({ kind } = {}) {
             <div>
               <p className="text-xs font-bold text-on-surface">Validation supérieure requise</p>
               <p className="text-[11px] text-on-surface-variant leading-relaxed">
-                Indiquez l’e-mail de votre supérieur hiérarchique : il recevra un e-mail avec un lien pour
-                approuver ou refuser cette demande avant traitement.
+                Sélectionnez votre supérieur hiérarchique parmi les comptes de la plateforme : il recevra un
+                e-mail et devra se connecter avec cette adresse pour approuver ou refuser cette demande.
               </p>
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5">
               <span className="text-[13px] font-bold text-on-surface">
-                {MANAGER_KEY} <span className="text-error font-bold">*</span>
+                Supérieur hiérarchique <span className="text-error font-bold">*</span>
               </span>
-              <input type="email" value={answers[MANAGER_KEY] || ''}
-                onChange={(e) => setAnswers((prev) => ({ ...prev, [MANAGER_KEY]: e.target.value }))}
-                placeholder="prenom.nom@entreprise.ci"
-                className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500" />
-            </label>
+              <SuperiorSelect
+                value={answers[MANAGER_KEY] || ''}
+                excludeEmail={user?.email || ''}
+                onChange={(email) => setAnswers((prev) => ({ ...prev, [MANAGER_KEY]: email }))}
+              />
+              <span className="text-[10px] text-on-surface-variant leading-snug">
+                Comptes actifs uniquement — la validation se fait après connexion.
+              </span>
+            </div>
             <label className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-bold text-on-surface">{CC_KEY} — optionnel</span>
+              <span className="text-[13px] font-bold text-on-surface">Personnes en copie (CC) — optionnel</span>
               <input type="text" value={answers[CC_KEY] || ''}
                 onChange={(e) => setAnswers((prev) => ({ ...prev, [CC_KEY]: e.target.value }))}
                 placeholder="a@x.ci, b@x.ci"
                 className={`w-full px-3 py-2 rounded-xl border bg-surface text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 ${ccInvalid.length ? 'border-error' : 'border-outline-variant focus:border-emerald-500'}`} />
+              <span className="text-[10px] text-on-surface-variant leading-snug">
+                Elles reçoivent l’e-mail pour information uniquement — seul le supérieur peut valider.
+              </span>
             </label>
           </div>
         </div>

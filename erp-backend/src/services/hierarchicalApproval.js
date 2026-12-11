@@ -4,12 +4,12 @@ const { getSystemSettings, resolveFrontendUrl } = require('./systemSettings');
 const { logEvent } = require('./ticketEvent');
 const { emitTicketUpdated } = require('../utils/socket');
 
-// ── Validation hiérarchique conditionnelle des demandes ─────────────────────
-// Déclenchée par une condition posée sur le formulaire (bloc « Validation
-// supérieure » de l'éditeur). Le demandeur saisit l'e-mail de son supérieur
-// (et les copies) dans deux champs injectés par FormRequest.jsx ; le supérieur
-// reçoit un lien public (token opaque, page /approvals/:token) pour approuver
-// ou refuser sans compte sur la plateforme.
+// ── Validation hiérarchique des demandes ────────────────────────────────────
+// Déclenchée par une condition posée sur le formulaire ou systématiquement
+// (bloc « Validation supérieure » de l'éditeur). Le demandeur sélectionne son
+// supérieur parmi les comptes actifs de la plateforme (+ copies libres) ; le
+// supérieur reçoit un e-mail avec un lien /approvals/:token et doit se connecter
+// avec l'adresse destinataire pour approuver ou refuser.
 
 // Clés de réponses injectées côté front quand la validation est active
 const MANAGER_KEY = 'VALIDATION - E-MAIL DU SUPERIEUR HIERARCHIQUE';
@@ -21,6 +21,14 @@ const CC_KEY = 'VALIDATION - COPIE (CC)';
 const REPLY_REF_PATTERN = /\[R[ÉE]F\s*:\s*([A-Z0-9]{6,12})\]/i;
 function replyRefOf(approval) {
   return String(approval?.token || '').replace(/-/g, '').slice(-8).toUpperCase();
+}
+
+// La validation par simple réponse e-mail est DÉSACTIVÉE par défaut : le supérieur
+// doit se connecter à la plateforme et ouvrir le lien /approvals/:token. Elle peut
+// être réactivée explicitement (APPROVAL_EMAIL_REPLY_ENABLED=true) pour les
+// organisations qui acceptent ce canal moins strict.
+function emailReplyEnabled() {
+  return String(process.env.APPROVAL_EMAIL_REPLY_ENABLED || '').toLowerCase() === 'true';
 }
 
 const PRIORITY_LABELS = { P1: 'Critique', P2: 'Haute', P3: 'Moyenne', P4: 'Basse' };
@@ -104,13 +112,17 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
           <td style="padding:6px 10px;border:1px solid #e5e7eb"><strong>${ref}</strong></td></tr>
     </table>
     <p style="color:#4b5563;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px">${summary}</p>
-    ${buildActionLink(decisionUrl, 'Examiner la demande et répondre')}
-    <p style="color:#6b7280;font-size:12px">En ouvrant ce lien, vous pourrez approuver ou refuser la
-    demande et laisser un commentaire. Aucun compte n'est requis.</p>
-    <p style="color:#6b7280;font-size:12px">Vous pouvez aussi <strong>répondre directement à cet e-mail</strong>
+    ${buildActionLink(decisionUrl, 'Se connecter pour valider')}
+    <p style="color:#6b7280;font-size:12px">Ce lien est réservé au supérieur destinataire. Connectez-vous avec
+    votre compte de la plateforme (<strong>${approval.managerEmail}</strong>) pour approuver ou refuser la
+    demande et laisser un commentaire.</p>
+    ${emailReplyEnabled()
+      ? `<p style="color:#6b7280;font-size:12px">Vous pouvez aussi <strong>répondre directement à cet e-mail</strong>
     avec <strong>VALIDER</strong> ou <strong>REFUSER</strong> (suivi de votre commentaire si vous le souhaitez)&nbsp;:
     votre réponse sera traitée automatiquement. Merci de ne pas modifier la référence [Réf: ${ref}] de l'objet.
-    La première réponse enregistrée fera foi.</p>
+    La première réponse enregistrée fera foi.</p>`
+      : `<p style="color:#6b7280;font-size:12px">La validation par simple réponse e-mail n'est pas acceptée :
+    la décision doit être prise depuis la plateforme, avec votre compte. La première décision enregistrée fera foi.</p>`}
     ${ccNote}
   `;
   const bodyHtml = buildEmailLayout({
@@ -121,7 +133,7 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
   return sendEmail({ to: approval.managerEmail, cc: approval.cc || [], subject, bodyHtml, saveAsMessage: false });
 }
 
-// Décision prise depuis la page publique /approvals/:token.
+// Décision prise depuis la page /approvals/:token (supérieur connecté).
 // - APPROVED : même état que la validation du Centre de Validation ;
 // - REJECTED : rejet + clôture (comme POST /tickets/:id/reject, commentaire obligatoire).
 // Met à jour le ticket ET l'enregistrement TicketApproval, journalise, ajoute un
@@ -271,8 +283,10 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
 // ── Réponse e-mail du supérieur (VALIDER / REFUSER) ─────────────────────────
 // Appelée par le pipeline e-mail AVANT la création d'un IncomingEmail/ticket :
 // une réponse portant [Réf: XXXXXXXX] n'est pas une demande utilisateur. Elle est
-// consommée (return true) et la décision est appliquée si l'expéditeur est bien
-// le supérieur destinataire ou l'une des personnes en copie.
+// toujours consommée (return true) pour ne jamais créer un ticket avec le fil de
+// validation. La décision n'est appliquée que si la validation par e-mail est
+// explicitement activée (APPROVAL_EMAIL_REPLY_ENABLED=true) : par défaut, le
+// supérieur doit se connecter à la plateforme via /approvals/:token.
 // Retourne false quand le message n'est pas une réponse de validation.
 async function tryHandleApprovalReply({ subject, text, html, fromEmail }) {
   const haystack = `${subject || ''}\n${text || ''}\n${stripHtml(html || '')}`;
@@ -287,13 +301,18 @@ async function tryHandleApprovalReply({ subject, text, html, fromEmail }) {
   const record = pending.find((r) => replyRefOf(r) === ref);
   if (!record) return false; // référence inconnue ou déjà traitée : traitement normal
 
+  // Seul le supérieur désigné peut trancher : les personnes en copie sont
+  // informées mais n'ont pas le pouvoir de validation.
   const sender = String(fromEmail || '').trim().toLowerCase();
-  const allowed = [record.managerEmail, ...(record.cc || [])]
-    .map((addr) => String(addr || '').trim().toLowerCase())
-    .filter(Boolean);
-  if (!sender || !allowed.includes(sender)) {
+  const manager = String(record.managerEmail || '').trim().toLowerCase();
+  if (!sender || !manager || sender !== manager) {
     console.warn(`[hierarchicalApproval] Réponse réf ${ref} de ${sender || 'expéditeur inconnu'} ignorée (destinataire : ${record.managerEmail})`);
     return true; // consommée : ce n'est pas une nouvelle demande
+  }
+
+  if (!emailReplyEnabled()) {
+    console.warn(`[hierarchicalApproval] Réponse réf ${ref} ignorée : validation par e-mail désactivée (connexion requise)`);
+    return true;
   }
 
   const decision = extractReplyDecision(String(text || '').trim() || stripHtml(html || ''));

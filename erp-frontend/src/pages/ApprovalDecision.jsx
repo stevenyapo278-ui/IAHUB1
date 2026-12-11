@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import axios from 'axios';
 import { UserCheck, CheckCircle2, XCircle, AlertCircle, Send, Loader2 } from 'lucide-react';
 import { sanitizeHtml } from '../utils/sanitize';
+import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
-// Client axios séparé de api/client.js : cette page est publique (lien e-mail
-// envoyé au supérieur hiérarchique, sans compte) — ne jamais envoyer le JWT de
-// session ni être redirigée vers /login par l'intercepteur 401 global.
-const publicApi = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:4000/api',
-});
-
+// Décision de la validation hiérarchique : récapitulatif du ticket + réponse
+// Approuver / Refuser (motif obligatoire au refus). Le supérieur doit être
+// connecté avec l'adresse destinataire — le token seul ne suffit plus. Le client
+// `api` gère l'expiration de session (refresh silencieux, redirection /login).
 const STATUS_LABELS = {
   APPROVED: 'Approuvée',
   REJECTED: 'Refusée',
@@ -19,23 +17,32 @@ const STATUS_LABELS = {
   SUPERSEDED: 'Remplacée',
 };
 
-// Décision de la validation hiérarchique : récapitulatif du ticket + réponse
-// Approuver / Refuser (motif obligatoire au refus) via le token opaque.
+// Page /approvals/:token — protégée par ProtectedRoute (session obligatoire).
 export default function ApprovalDecision() {
   const { token } = useParams();
+  const { logout } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [forbidden, setForbidden] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(null); // 'approved' | 'rejected'
   const [comment, setComment] = useState('');
 
   useEffect(() => {
-    publicApi.get(`/approvals/${token}`)
+    api.get(`/approvals/${token}`)
       .then(({ data: payload }) => setData(payload))
-      .catch((err) => setError(err.response?.data?.error || 'Lien invalide ou expiré.'))
+      .catch((err) => {
+        if (err.response?.status === 403) setForbidden(true);
+        setError(err.response?.data?.error || 'Lien invalide ou expiré.');
+      })
       .finally(() => setLoading(false));
   }, [token]);
+
+  async function switchAccount() {
+    try { await logout(); } catch { /* purge locale déjà faite par le client */ }
+    window.location.href = `/login?redirect=${encodeURIComponent(`/approvals/${token}`)}`;
+  }
 
   async function decide(decision) {
     if (decision === 'REJECTED' && !comment.trim()) {
@@ -45,7 +52,7 @@ export default function ApprovalDecision() {
     setSubmitting(true);
     setError('');
     try {
-      await publicApi.post(`/approvals/${token}/${decision === 'APPROVED' ? 'approve' : 'reject'}`, { comment: comment.trim() });
+      await api.post(`/approvals/${token}/${decision === 'APPROVED' ? 'approve' : 'reject'}`, { comment: comment.trim() });
       setDone(decision === 'APPROVED' ? 'approved' : 'rejected');
     } catch (err) {
       const payload = err.response?.data;
@@ -54,6 +61,7 @@ export default function ApprovalDecision() {
         setData((d) => (d ? { ...d, status: payload.status, decidedAt: payload.decidedAt, decisionComment: payload.decisionComment } : d));
         setError('');
       } else {
+        if (payload?.error && err.response?.status === 403) setForbidden(true);
         setError(payload?.error || 'Erreur lors de la décision.');
       }
     } finally {
@@ -71,7 +79,12 @@ export default function ApprovalDecision() {
           <span className="text-primary"><UserCheck className="w-7 h-7" /></span>
           <div>
             <h1 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">Validation hiérarchique</h1>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">Demande de reporting à approuver ou refuser</p>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">Demande à approuver ou refuser</p>
+            {data?.connectedAs && (
+              <p className="text-[11px] text-on-surface-variant mt-0.5">
+                Connecté en tant que <strong>{data.connectedAs}</strong>
+              </p>
+            )}
           </div>
         </div>
 
@@ -83,8 +96,14 @@ export default function ApprovalDecision() {
         )}
 
         {!loading && error && !done && !alreadyDecided && (
-          <div className="border border-red-500/20 bg-red-500/5 text-red-500 p-md rounded-xl font-body-md font-semibold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" /> {error}
+          <div className="border border-red-500/20 bg-red-500/5 text-red-500 p-md rounded-xl font-body-md font-semibold flex flex-col gap-2">
+            <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" /> {error}</span>
+            {forbidden && (
+              <button onClick={switchAccount}
+                className="self-start text-xs font-bold underline underline-offset-2 hover:text-red-600">
+                Changer de compte
+              </button>
+            )}
           </div>
         )}
 

@@ -96,6 +96,25 @@ router.post('/:id/submit', authenticate, async (req, res) => {
         return res.status(400).json({ error: `Validation supérieure : adresse(s) en copie invalide(s) : ${ccCheck.invalid.join(', ')}` });
       }
       ccList = ccCheck.list;
+
+      // Le supérieur doit être un compte ACTIF de la plateforme : il devra se
+      // connecter avec cette adresse pour valider (plus de lien anonyme). On
+      // normalise l'adresse sur celle du compte (casse réelle en base).
+      const managerUser = await prisma.user.findFirst({
+        where: { email: { equals: managerEmail, mode: 'insensitive' }, isActive: true },
+        select: { id: true, email: true, fullName: true },
+      });
+      if (!managerUser) {
+        return res.status(400).json({
+          error: `Validation supérieure : l'adresse ${managerEmail} ne correspond à aucun compte actif de la plateforme.`,
+        });
+      }
+      if (Number(managerUser.id) === Number(req.user.sub)) {
+        return res.status(400).json({
+          error: 'Validation supérieure : vous ne pouvez pas désigner votre propre compte comme supérieur hiérarchique.',
+        });
+      }
+      managerEmail = managerUser.email;
     }
 
     // ── Affectation automatique (bloc « Affectation » de l'éditeur, Paramètres) ──

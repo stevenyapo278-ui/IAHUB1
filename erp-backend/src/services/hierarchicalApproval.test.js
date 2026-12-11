@@ -32,8 +32,11 @@ const RECORD = {
   managerEmail: 'boss@x.ci', cc: ['copie@x.ci'], status: 'PENDING',
 };
 
+const INITIAL_REPLY_FLAG = process.env.APPROVAL_EMAIL_REPLY_ENABLED;
+
 beforeEach(() => {
   jest.clearAllMocks();
+  delete process.env.APPROVAL_EMAIL_REPLY_ENABLED;
   prisma.ticket.update.mockResolvedValue({
     id: 42, status: 'NEW', approvalStatus: 'APPROVED',
     requester: { email: 'dem@x.ci', fullName: 'Aimee' },
@@ -41,6 +44,11 @@ beforeEach(() => {
   prisma.ticketApproval.updateMany.mockResolvedValue({ count: 1 });
   prisma.ticketApproval.findMany.mockResolvedValue([]);
   prisma.followup.create.mockResolvedValue({ id: 1 });
+});
+
+afterAll(() => {
+  if (INITIAL_REPLY_FLAG === undefined) delete process.env.APPROVAL_EMAIL_REPLY_ENABLED;
+  else process.env.APPROVAL_EMAIL_REPLY_ENABLED = INITIAL_REPLY_FLAG;
 });
 
 describe('sendManagerApprovalEmail', () => {
@@ -57,7 +65,18 @@ describe('sendManagerApprovalEmail', () => {
     expect(arg.bodyHtml).toContain('https://hub.example/approvals/tok-abc');
     expect(arg.bodyHtml).toContain('Aimee Toho');
     expect(arg.bodyHtml).toContain('copie@x.ci');
-    // Réponse par e-mail directement depuis la boîte du supérieur
+    // Connexion obligatoire : la réponse par e-mail n'est pas proposée par défaut
+    expect(arg.bodyHtml).toContain('Se connecter pour valider');
+    expect(arg.bodyHtml).toContain('boss@x.ci');
+    expect(arg.bodyHtml).toContain("n'est pas acceptée");
+    expect(arg.bodyHtml).not.toContain('répondre directement');
+  });
+
+  it('réponse par e-mail proposée uniquement si APPROVAL_EMAIL_REPLY_ENABLED=true', async () => {
+    process.env.APPROVAL_EMAIL_REPLY_ENABLED = 'true';
+    await sendManagerApprovalEmail({ ticket: TICKET, approval: RECORD, requesterName: 'Aimee Toho' });
+    const arg = sendEmail.mock.calls[0][0];
+    expect(arg.bodyHtml).toContain('répondre directement');
     expect(arg.bodyHtml).toContain('VALIDER');
     expect(arg.bodyHtml).toContain('REFUSER');
     expect(arg.bodyHtml).toContain(`Réf: ${replyRefOf(RECORD)}`);
@@ -199,6 +218,19 @@ describe('extraire la décision d\'une réponse e-mail', () => {
 describe('tryHandleApprovalReply', () => {
   const PENDING = { id: 7, token: 'tok-abc', managerEmail: 'boss@x.ci', cc: ['copie@x.ci'] };
 
+  // La décision par e-mail n'est active que si le canal est explicitement autorisé.
+  beforeEach(() => { process.env.APPROVAL_EMAIL_REPLY_ENABLED = 'true'; });
+
+  it('validation par e-mail désactivée → message consommé, aucune décision', async () => {
+    process.env.APPROVAL_EMAIL_REPLY_ENABLED = 'false';
+    prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
+    const handled = await tryHandleApprovalReply({
+      subject: `[Validation][Réf: ${replyRefOf(PENDING)}]`, text: 'VALIDER', html: '', fromEmail: 'boss@x.ci',
+    });
+    expect(handled).toBe(true);
+    expect(prisma.ticketApproval.updateMany).not.toHaveBeenCalled();
+  });
+
   it('réponse du supérieur VALIDER → décision appliquée et message consommé', async () => {
     prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
     const handled = await tryHandleApprovalReply({
@@ -212,15 +244,13 @@ describe('tryHandleApprovalReply', () => {
     }));
   });
 
-  it('réponse d\'une personne en copie acceptée', async () => {
+  it('réponse d\'une personne en copie → consommée sans décision', async () => {
     prisma.ticketApproval.findMany.mockResolvedValue([PENDING]);
     const handled = await tryHandleApprovalReply({
       subject: `[Validation][Réf: ${replyRefOf(PENDING)}]`, text: 'REFUSER', html: '', fromEmail: 'copie@x.ci',
     });
     expect(handled).toBe(true);
-    expect(prisma.ticketApproval.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ status: 'REJECTED' }),
-    }));
+    expect(prisma.ticketApproval.updateMany).not.toHaveBeenCalled();
   });
 
   it('expéditeur non destinataire → consommée sans décision', async () => {

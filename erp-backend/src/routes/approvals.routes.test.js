@@ -1,7 +1,8 @@
 // GET/POST /api/approvals/:token — décider de la validation hiérarchique depuis
-// le lien public envoyé par e-mail au supérieur (sans compte, token opaque).
-// Prisma et le service de décision sont mockés : on teste ici la résolution du
-// token, les gardes (404/409) et le passage de décision.
+// le lien envoyé au supérieur. Le lien ne suffit plus : le routeur exige une
+// session et l'adresse connectée doit être le supérieur destinataire (ou une copie).
+// Prisma et le service de décision sont mockés : on teste la résolution du token,
+// les gardes (403/404/409) et le passage de décision.
 
 jest.mock('../prismaClient', () => ({
   ticketApproval: { findUnique: jest.fn() },
@@ -28,11 +29,14 @@ function makeRes() {
   };
 }
 
+const REVIEWER = { id: 9, email: 'boss@x.ci', role: 'ADMIN' };
+
 const call = async (method, path, req) => {
   const route = findRoute(method, path);
   expect(route).toBeTruthy();
   const res = makeRes();
   req.method = method.toUpperCase();
+  req.user = req.user || REVIEWER;
   await route.route.stack[0].handle(req, res);
   return res;
 };
@@ -54,24 +58,41 @@ beforeEach(() => {
 });
 
 describe('protection routeur', () => {
-  it('aucune couche authenticate sur le routeur (public par token)', () => {
+  it('applique authenticate à toutes les routes (session obligatoire)', () => {
     const layers = router.stack.filter((l) => !l.route);
-    expect(layers).toHaveLength(0);
+    expect(layers).toHaveLength(1);
+    expect(typeof layers[0].handle).toBe('function');
   });
 });
 
 describe('GET /:token', () => {
-  it('récapitulatif de la demande pour la page publique', async () => {
+  it('récapitulatif de la demande pour le supérieur connecté', async () => {
     const res = await call('get', '/:token', { params: { token: 'tok-abc' } });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
       token: 'tok-abc', status: 'PENDING', managerEmail: 'boss@x.ci',
-      decisionComment: null,
+      connectedAs: 'boss@x.ci', decisionComment: null,
     });
     expect(res.body.ticket).toMatchObject({
       id: 42, title: 'DEMANDE CYRUS', approvalStatus: 'PENDING', requesterName: 'Aimee Toho',
     });
     expect(res.body.cc).toEqual(['a@x.ci']);
+  });
+
+  it('une personne en copie ne peut pas consulter ni décider', async () => {
+    const getRes = await call('get', '/:token', { params: { token: 'tok-abc' }, user: { email: 'a@x.ci' } });
+    expect(getRes.statusCode).toBe(403);
+    const postRes = await call('post', '/:token/approve', {
+      params: { token: 'tok-abc' }, body: {}, user: { email: 'a@x.ci' },
+    });
+    expect(postRes.statusCode).toBe(403);
+    expect(decideApproval).not.toHaveBeenCalled();
+  });
+
+  it('utilisateur connecté non destinataire → 403', async () => {
+    const res = await call('get', '/:token', { params: { token: 'tok-abc' }, user: { email: 'tiers@x.ci' } });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error).toContain('réservé');
   });
 
   it('token inconnu → 404', async () => {
@@ -93,6 +114,14 @@ describe('POST /:token/approve', () => {
     expect(decideApproval).toHaveBeenCalledWith({
       record: PENDING_RECORD, decision: 'APPROVED', comment: 'OK', actorEmail: 'boss@x.ci',
     });
+  });
+
+  it('utilisateur connecté non destinataire → 403, aucune décision', async () => {
+    const res = await call('post', '/:token/approve', {
+      params: { token: 'tok-abc' }, body: {}, user: { email: 'tiers@x.ci' },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(decideApproval).not.toHaveBeenCalled();
   });
 
   it('déjà décidé → 409 avec la décision existante', async () => {

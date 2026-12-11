@@ -454,8 +454,9 @@ export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
             <div>
               <p className="text-xs font-bold text-on-surface">Validation supérieure</p>
               <p className="text-[10px] text-on-surface-variant">
-                Le demandeur saisit l’e-mail de son supérieur (et des personnes en copie) ; le supérieur reçoit
-                un e-mail avec un lien pour approuver ou refuser avant traitement.
+                Le demandeur choisit son supérieur parmi les comptes actifs de la plateforme (et peut ajouter
+                des copies) ; le supérieur reçoit un e-mail et doit se connecter avec cette adresse pour
+                approuver ou refuser avant traitement.
               </p>
             </div>
             <label className="ml-auto flex items-center gap-1.5 cursor-pointer shrink-0">

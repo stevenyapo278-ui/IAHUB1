@@ -10,7 +10,7 @@ jest.mock('../prismaClient', () => ({
   formSubmission: { create: jest.fn() },
   ticketEvent: { create: jest.fn() },
   ticketApproval: { create: jest.fn() },
-  user: { findUnique: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn() },
   authSession: { findUnique: jest.fn(), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   team: { findUnique: jest.fn() },
   location: { findUnique: jest.fn() },
@@ -164,6 +164,12 @@ beforeEach(() => {
     if (select && select.isActive) return AUTH_USER;
     if (where.id === 999) return null;
     return { id: where.id, fullName: `Tech ${where.id}` };
+  });
+  // Le supérieur doit être un compte actif de la plateforme (lookup insensible à la casse).
+  prisma.user.findFirst.mockImplementation(async ({ where }) => {
+    const email = String(where?.email?.equals || '').toLowerCase();
+    if (email === 'boss@x.ci') return { id: 9, email: 'boss@x.ci', fullName: 'Boss' };
+    return null;
   });
 });
 
@@ -393,6 +399,16 @@ describe('POST /:id/submit — validation supérieure conditionnelle', () => {
     expect(prisma.ticket.create).not.toHaveBeenCalled();
   });
 
+  it('supérieur hors plateforme → 400, aucun ticket créé', async () => {
+    const res = await call('post', '/:id/submit', {
+      params: { id: '4' },
+      body: { answers: { ...base, [MANAGER_KEY]: 'externe@x.ci' } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('aucun compte actif');
+    expect(prisma.ticket.create).not.toHaveBeenCalled();
+  });
+
   it('copie invalide → 400 avec l\'adresse fautive', async () => {
     const res = await call('post', '/:id/submit', {
       params: { id: '4' },
@@ -465,6 +481,29 @@ describe('POST /:id/submit — validation supérieure systématique (mode always
       data: { ticketId: 42, formId: 5, managerEmail: 'boss@x.ci', cc: [], status: 'PENDING' },
     });
     expect(sendManagerApprovalEmail).toHaveBeenCalled();
+  });
+
+  it('normalise l\'adresse du supérieur sur celle du compte plateforme', async () => {
+    const res = await call('post', '/:id/submit', {
+      params: { id: '5' },
+      body: { answers: { ...answers, [MANAGER_KEY]: 'BOSS@X.CI' } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(prisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: { equals: 'BOSS@X.CI', mode: 'insensitive' }, isActive: true },
+    }));
+    expect(prisma.ticketApproval.create.mock.calls[0][0].data.managerEmail).toBe('boss@x.ci');
+  });
+
+  it('supérieur = demandeur lui-même → 400, aucun ticket créé', async () => {
+    prisma.user.findFirst.mockResolvedValueOnce({ id: 1, email: 'super@prosuma.ci', fullName: 'Super Admin' });
+    const res = await call('post', '/:id/submit', {
+      params: { id: '5' },
+      body: { answers: { ...answers, [MANAGER_KEY]: 'super@prosuma.ci' } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('votre propre compte');
+    expect(prisma.ticket.create).not.toHaveBeenCalled();
   });
 });
 

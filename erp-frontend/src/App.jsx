@@ -103,8 +103,9 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/approve/:token" element={<ApprovalPage />} />
-          {/* Validation hiérarchique : lien public envoyé au supérieur (sans compte) */}
-          <Route path="/approvals/:token" element={<ApprovalDecision />} />
+          {/* Validation hiérarchique : lien envoyé au supérieur, mais accès réservé
+              au compte destinataire (ProtectedRoute → /login?redirect=…). */}
+          <Route path="/approvals/:token" element={<ProtectedRoute><ApprovalDecision /></ProtectedRoute>} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route

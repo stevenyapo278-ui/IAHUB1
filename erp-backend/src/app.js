@@ -319,7 +319,7 @@ app.use('/api/knowledge', knowledgeRoutes);
 // jeton d'accès contre un ticket à usage unique au lieu de passer le JWT en query string.
 app.use('/api/voice-live', require('./routes/voiceLive.routes').router);
 app.use('/api/draft-approval', draftApprovalRoutes); // doit être monté avant les routers génériques /api (ligne suivante), qui appliquent authenticate à toute requête entrante peu importe si une de leurs routes internes matche
-app.use('/api/approvals', approvalsRoutes); // validation hiérarchique : publique (lien email à token opaque), avant les routers /api avec authenticate
+app.use('/api/approvals', approvalsRoutes); // validation hiérarchique : lien e-mail token + session du supérieur (authenticate appliqué dans le router)
 app.use('/api', outlookOAuthRoutes);
 app.use('/api/inbox', inboxRoutes);
 app.use('/api', ticketIntelligenceRoutes);
