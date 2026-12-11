@@ -255,7 +255,8 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
-            <Route path="form-request" element={<FormRequest />} />
+            <Route path="form-request" element={<FormRequest kind="REPORTING" />} />
+            <Route path="requests" element={<FormRequest kind="REQUEST" />} />
           </Route>
         </Routes>
         </MinTimeLoader>

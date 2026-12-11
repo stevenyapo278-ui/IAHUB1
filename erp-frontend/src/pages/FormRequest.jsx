@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
-import { FileText, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck } from 'lucide-react';
+import { FileText, ClipboardList, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -134,7 +134,8 @@ function FieldRenderer({ question, value, onChange, allAnswers }) {
   );
 }
 
-export default function FormRequest() {
+export default function FormRequest({ kind } = {}) {
+  const isRequestKind = kind === 'REQUEST';
   const { user } = useAuth();
   const navigate = useNavigate();
   const [forms, setForms] = useState([]);
@@ -146,13 +147,13 @@ export default function FormRequest() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/form-requests').then(({ data }) => {
+    api.get('/form-requests', { params: kind ? { kind } : {} }).then(({ data }) => {
       setForms(data);
       if (data.length === 1) {
         setSelectedForm(data[0].id);
       }
     }).catch(() => toast.error('Erreur chargement formulaires')).finally(() => setLoading(false));
-  }, []);
+  }, [kind]);
 
   useEffect(() => {
     if (!selectedForm) return;
@@ -236,7 +237,10 @@ export default function FormRequest() {
   if (!formDef && forms.length > 1) {
     return (
       <div className="p-6 max-w-3xl mx-auto space-y-6">
-        <h1 className="text-xl font-bold text-on-surface flex items-center gap-2"><FileText className="w-6 h-6 text-primary" />Formulaires de demande</h1>
+        <h1 className="text-xl font-bold text-on-surface flex items-center gap-2">
+          {isRequestKind ? <ClipboardList className="w-6 h-6 text-primary" /> : <FileText className="w-6 h-6 text-primary" />}
+          {isRequestKind ? 'Demandes' : 'Formulaires de demande'}
+        </h1>
         <div className="grid gap-4">
           {forms.map((f) => (
             <button key={f.id} onClick={() => setSelectedForm(f.id)}
@@ -255,7 +259,11 @@ export default function FormRequest() {
     );
   }
 
-  if (!formDef) return <div className="p-8 text-center text-sm text-on-surface-variant">Aucun formulaire disponible.</div>;
+  if (!formDef) return (
+    <div className="p-8 text-center text-sm text-on-surface-variant">
+      {isRequestKind ? 'Aucun type de demande disponible pour le moment.' : 'Aucun formulaire disponible.'}
+    </div>
+  );
 
   return (
     <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-6">

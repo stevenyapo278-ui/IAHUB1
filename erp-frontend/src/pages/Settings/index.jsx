@@ -9,11 +9,12 @@ import OtherApisTab from './OtherApisTab';
 import AutomationTab from './AutomationTab';
 import AdvancedTab from './AdvancedTab';
 import TemplatesTab from './TemplatesTab';
+import RequestTypesTab from './RequestTypesTab';
 import CustomFieldsTab from './CustomFieldsTab';
 import EmailNotificationsTab from './EmailNotificationsTab';
 import NavigationTab from './NavigationTab';
 import PageShell from '../../components/PageShell';
-import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette, KeyRound } from 'lucide-react';
+import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette, KeyRound, ClipboardList } from 'lucide-react';
 import AppearanceTab from './AppearanceTab';
 import ApiTab from './ApiTab';
 
@@ -24,6 +25,7 @@ const BASE_TABS = [
   { id: 'automation', label: 'Automatisation', desc: 'Relances, intelligence IA & triage', icon: Zap, permission: 'automation.manage' },
   { id: 'notifications', label: 'Notifications', desc: 'Contenus des emails, toggles, récapitulatif, sons', icon: Bell, permission: 'automation.manage' },
   { id: 'templates', label: 'Modèles de tickets', desc: 'Modèles réutilisables + champs du formulaire des demandes de reporting', icon: FileText, permission: 'tickets.assign' },
+  { id: 'requests', label: 'Types de demande', desc: 'Types de demande proposés dans la rubrique « Demandes »', icon: ClipboardList, permission: 'tickets.assign' },
   { id: 'custom-fields', label: 'Champs personnalisés', desc: 'Champs dynamiques par catégorie', icon: ListChecks, permission: 'tickets.manage' },
 ];
 
@@ -136,6 +138,7 @@ export default function Settings() {
                 {activeTab === 'automation' && "Configurez l'intelligence IA de triage, les relances automatiques et la clôture de tickets."}
                 {activeTab === 'notifications' && "Personnalisez le contenu de chaque email (accusé, signature, gabarits), puis gérez les toggles par type, le récapitulatif, le navigateur et les sons."}
                 {activeTab === 'templates' && "Modèles de tickets réutilisables par l'équipe, et configuration des sections/champs des demandes de reporting."}
+                {activeTab === 'requests' && "Créez les types de demande (champs, affectation automatique du ticket, validation hiérarchique) proposés aux utilisateurs dans la rubrique « Demandes »."}
                 {activeTab === 'custom-fields' && "Définissez des champs personnalisés rendus à la création d'un ticket selon la catégorie."}
                 {activeTab === 'appearance' && "Gérez l'apparence de la page de connexion (rotation quotidienne, thème fixe ou aléatoire) et la favicon de l'onglet (réservé SUPERADMIN)."}
                 {activeTab === 'navigation' && "Configurez quels éléments de navigation chaque rôle peut voir dans la barre latérale."}
@@ -153,6 +156,7 @@ export default function Settings() {
             {activeTab === 'automation' && <AutomationTab />}
             {activeTab === 'notifications' && <EmailNotificationsTab />}
             {activeTab === 'templates' && <TemplatesTab />}
+            {activeTab === 'requests' && <RequestTypesTab />}
             {activeTab === 'custom-fields' && <CustomFieldsTab />}
             {activeTab === 'appearance' && user?.role === 'SUPERADMIN' && <AppearanceTab />}
             {activeTab === 'navigation' && user?.role === 'SUPERADMIN' && <NavigationTab />}

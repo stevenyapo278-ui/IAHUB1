@@ -42,6 +42,7 @@ const call = async (method, path, req) => {
   expect(route).toBeTruthy();
   const res = makeRes();
   req.method = method.toUpperCase();
+  req.query = req.query || {};
   req.originalUrl = `${path}?${JSON.stringify({ params: req.params || {}, query: req.query || {} })}`;
   const stack = route.route.stack.map((l) => l.handle);
   let responded = false;
@@ -98,6 +99,23 @@ describe('GET /', () => {
     expect(res.body[0]).toMatchObject({ sectionCount: 2, fieldCount: 2 });
     expect(prisma.formDefinition.findMany).toHaveBeenCalledWith({ orderBy: { name: 'asc' } });
   });
+
+  it('filtre par rubrique : ?kind=REQUEST → seuls les types de demande', async () => {
+    prisma.formDefinition.findMany.mockResolvedValue([]);
+    const res = await call('get', '/', { ...superadmin, query: { kind: 'REQUEST' } });
+    expect(res.statusCode).toBe(200);
+    expect(prisma.formDefinition.findMany).toHaveBeenCalledWith({
+      where: { kind: 'REQUEST' },
+      orderBy: { name: 'asc' },
+    });
+  });
+
+  it('?kind inconnu → 400 sans requête en base', async () => {
+    const res = await call('get', '/', { ...superadmin, query: { kind: 'AUTRE' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('inconnu');
+    expect(prisma.formDefinition.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /', () => {
@@ -115,6 +133,33 @@ describe('POST /', () => {
     const res = await call('post', '/', { ...superadmin, body: {} });
     expect(res.statusCode).toBe(400);
     expect(res.body.error).toContain('Nom');
+    expect(prisma.formDefinition.create).not.toHaveBeenCalled();
+  });
+
+  it('type de demande (kind REQUEST) → catégorie « Demande » par défaut', async () => {
+    prisma.formDefinition.create.mockImplementation(async ({ data }) => ({ id: 10, ...data }));
+    const res = await call('post', '/', {
+      ...superadmin, body: { name: 'Demande de congés', kind: 'REQUEST' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(prisma.formDefinition.create.mock.calls[0][0].data).toMatchObject({
+      kind: 'REQUEST', category: 'Demande',
+    });
+  });
+
+  it('kind absent → demande de reporting (rétrocompatible)', async () => {
+    prisma.formDefinition.create.mockImplementation(async ({ data }) => ({ id: 11, ...data }));
+    const res = await call('post', '/', { ...superadmin, body: { name: 'Reporting' } });
+    expect(res.statusCode).toBe(201);
+    expect(prisma.formDefinition.create.mock.calls[0][0].data).toMatchObject({
+      kind: 'REPORTING', category: 'Demande reporting',
+    });
+  });
+
+  it('kind inconnu → 400', async () => {
+    const res = await call('post', '/', { ...superadmin, body: { name: 'X', kind: 'FOO' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('inconnu');
     expect(prisma.formDefinition.create).not.toHaveBeenCalled();
   });
 

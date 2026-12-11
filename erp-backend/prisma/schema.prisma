@@ -2014,6 +2014,7 @@ model FormDefinition {
   iconColor   String?
   bgColor     String?
   category    String?
+  kind        String   @default("REPORTING") // REPORTING = demande de reporting, REQUEST = type de demande générique
   glpiUuid    String?  @unique
   isActive    Boolean  @default(true)
   sections    Json     // [{ name, order, uuid, questions: [{ name, fieldtype, required, values, row, col, width, uuid }] }]
@@ -2022,6 +2023,8 @@ model FormDefinition {
   submissions FormSubmission[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([kind])
 }
 
 model FormSubmission {

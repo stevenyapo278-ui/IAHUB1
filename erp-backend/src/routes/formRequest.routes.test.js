@@ -5,7 +5,7 @@
 // (utilisateur mocké en DB).
 
 jest.mock('../prismaClient', () => ({
-  formDefinition: { findUnique: jest.fn() },
+  formDefinition: { findMany: jest.fn(), findUnique: jest.fn() },
   ticket: { create: jest.fn() },
   formSubmission: { create: jest.fn() },
   ticketEvent: { create: jest.fn() },
@@ -90,8 +90,7 @@ const APPROVAL_FORM = {
   }],
 };
 
-// Formulaire avec validation hiérarchique SYSTÉMATIQUE (mode « always ») :
-// toute demande doit être validée par le supérieur, sans champ déclencheur.
+// Formulaire avec validation hiérarchique SYSTÉMATIQUE (mode « always ») :// toute demande doit être validée par le supérieur, sans champ déclencheur.
 const ALWAYS_APPROVAL_FORM = {
   id: 5, name: 'F-ALWAYS',
   approval: { enabled: true, mode: 'always' },
@@ -121,6 +120,7 @@ const call = async (method, path, req) => {
   expect(route).toBeTruthy();
   const res = makeRes();
   req.method = method.toUpperCase();
+  req.query = req.query || {};
   req.headers = { authorization: `Bearer ${TOKEN}` };
   req.originalUrl = `${path}?${JSON.stringify({ params: req.params || {}, query: req.query || {} })}`;
   const stack = route.route.stack.map((l) => l.handle);
@@ -465,5 +465,43 @@ describe('POST /:id/submit — validation supérieure systématique (mode always
       data: { ticketId: 42, formId: 5, managerEmail: 'boss@x.ci', cc: [], status: 'PENDING' },
     });
     expect(sendManagerApprovalEmail).toHaveBeenCalled();
+  });
+});
+
+describe('GET / — rubriques', () => {
+  it('?kind=REQUEST → seuls les types de demande actifs', async () => {
+    prisma.formDefinition.findMany.mockResolvedValue([]);
+    const res = await call('get', '/', { query: { kind: 'REQUEST' } });
+    expect(res.statusCode).toBe(200);
+    expect(prisma.formDefinition.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { isActive: true, kind: 'REQUEST' },
+    }));
+  });
+
+  it('sans kind → tous les formulaires actifs (rétrocompatible)', async () => {
+    prisma.formDefinition.findMany.mockResolvedValue([]);
+    const res = await call('get', '/', {});
+    expect(res.statusCode).toBe(200);
+    expect(prisma.formDefinition.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { isActive: true },
+    }));
+  });
+});
+
+describe('POST /:id/submit — type de demande générique', () => {
+  it('catégorie du ticket = « Demande » (pas « Demande reporting »)', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue({
+      id: 6, name: 'DEMANDE DE CONGES', kind: 'REQUEST',
+      sections: [{
+        name: 'DEMANDEUR', order: 1, uuid: 's1',
+        questions: [{ name: 'OBJET DE LA DEMANDE', fieldtype: 'text', required: true, uuid: 'q0' }],
+      }],
+    });
+    const res = await call('post', '/:id/submit', {
+      params: { id: '6' },
+      body: { answers: { 'OBJET DE LA DEMANDE': 'Congés du 20 au 24' } },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(ticketData().category).toBe('Demande');
   });
 });

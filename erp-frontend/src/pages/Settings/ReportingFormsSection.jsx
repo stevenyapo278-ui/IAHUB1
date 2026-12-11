@@ -37,6 +37,23 @@ const EMPTY_FORM = {
   approval: null,
 };
 
+// Libellés par rubrique : Paramètres > Modèles de tickets (demandes de
+// reporting) ou Paramètres > Types de demande (demandes génériques).
+const KIND_LABELS = {
+  REPORTING: {
+    title: 'Demandes de reporting',
+    subtitle: 'Sections et champs du formulaire de demande de reporting (menu « Demande reporting »).',
+    newLabel: 'Nouveau formulaire',
+    defaultCategory: 'Demande reporting',
+  },
+  REQUEST: {
+    title: 'Types de demande',
+    subtitle: 'Types de demande proposés dans le menu « Demandes » (champs, affectation, validation hiérarchique).',
+    newLabel: 'Nouveau type de demande',
+    defaultCategory: 'Demande',
+  },
+};
+
 const EMPTY_ASSIGNMENT = {
   teamId: null, assignedToId: null, priority: null, type: null,
   urgency: null, impact: null, locationId: null, source: null,
@@ -74,7 +91,8 @@ function linesToValues(text) {
   return lines.length ? JSON.stringify(lines) : null;
 }
 
-export default function ReportingFormsSection() {
+export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
+  const labels = KIND_LABELS[kind] || KIND_LABELS.REPORTING;
   const [forms, setForms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState(null); // null | 'new' | id
@@ -89,11 +107,14 @@ export default function ReportingFormsSection() {
     setLoading(false);
     toast.error(err.response?.data?.error || 'Erreur de chargement des formulaires');
   }
-  function load() { setLoading(true); api.get('/form-definitions').then(applyForms).catch(failLoad); }
+  function load() {
+    setLoading(true);
+    api.get('/form-definitions', { params: { kind } }).then(applyForms).catch(failLoad);
+  }
   // chargement initial : setState uniquement en callbacks async
   useEffect(() => {
-    api.get('/form-definitions').then(applyForms).catch(failLoad);
-  }, []);
+    api.get('/form-definitions', { params: { kind } }).then(applyForms).catch(failLoad);
+  }, [kind]);
 
   // Référentiels du bloc Affectation : chargés à l'ouverture de l'éditeur
   const editing = editingId !== null;
@@ -134,6 +155,7 @@ export default function ReportingFormsSection() {
   function startNew() {
     setDraft({
       ...EMPTY_FORM,
+      category: labels.defaultCategory,
       assignment: { ...EMPTY_ASSIGNMENT },
       sections: [{ ...EMPTY_FORM.sections[0], uuid: uid() }],
     });
@@ -163,7 +185,7 @@ export default function ReportingFormsSection() {
   async function toggleActive(f) {
     try {
       await api.patch(`/form-definitions/${f.id}`, { isActive: !f.isActive });
-      toast.success(f.isActive ? 'Formulaire désactivé (masqué de /form-request)' : 'Formulaire activé');
+      toast.success(f.isActive ? 'Formulaire désactivé (masqué de la rubrique)' : 'Formulaire activé');
       load();
     } catch (err) { toast.error(err.response?.data?.error || 'Erreur lors de la modification'); }
   }
@@ -201,6 +223,7 @@ export default function ReportingFormsSection() {
         name: draft.name.trim(),
         description: draft.description || null,
         category: draft.category || null,
+        kind,
         isActive: draft.isActive,
         assignment: Object.keys(cleaned).length > 0 ? cleaned : null,
         approval,
@@ -609,16 +632,16 @@ export default function ReportingFormsSection() {
         <div>
           <h3 className="text-sm font-bold text-on-surface flex items-center gap-2">
             <ClipboardList className="w-4 h-4 text-primary" />
-            Demandes de reporting
+            {labels.title}
           </h3>
           <p className="text-[11px] text-on-surface-variant">
-            Sections et champs du formulaire de demande de reporting (menu « Demande reporting »).
+            {labels.subtitle}
           </p>
         </div>
         <button onClick={startNew}
           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-all cursor-pointer">
           <Plus className="w-4 h-4" />
-          Nouveau formulaire
+          {labels.newLabel}
         </button>
       </div>
 

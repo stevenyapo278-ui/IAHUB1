@@ -9,11 +9,17 @@ const { MANAGER_KEY, CC_KEY, sendManagerApprovalEmail } = require('../services/h
 const router = express.Router();
 
 // GET /api/form-requests — liste des formulaires actifs (tout utilisateur authentifié)
+// ?kind=REPORTING|REQUEST : rubrique « Demande reporting » ou « Demandes ».
 router.get('/', authenticate, async (req, res) => {
   try {
+    const raw = req.query?.kind;
+    const kind = raw === undefined ? null : String(raw).toUpperCase();
+    if (raw !== undefined && !['REPORTING', 'REQUEST'].includes(kind)) {
+      return res.status(400).json({ error: 'Type de formulaire inconnu (REPORTING, REQUEST)' });
+    }
     const forms = await prisma.formDefinition.findMany({
-      where: { isActive: true },
-      select: { id: true, name: true, description: true, icon: true, iconColor: true, bgColor: true, category: true, glpiUuid: true },
+      where: { isActive: true, ...(kind ? { kind } : {}) },
+      select: { id: true, name: true, description: true, icon: true, iconColor: true, bgColor: true, category: true, kind: true, glpiUuid: true },
       orderBy: { name: 'asc' },
     });
     return res.json(forms);
@@ -182,7 +188,8 @@ router.post('/:id/submit', authenticate, async (req, res) => {
         impact,
         source,
         origin: 'PORTAIL',
-        category: 'Demande reporting',
+        // Catégorie du ticket : celle du formulaire, sinon selon la rubrique
+        category: form.category || (form.kind === 'REQUEST' ? 'Demande' : 'Demande reporting'),
         // Validation hiérarchique en attente : visible dans le Centre de
         // Validation tant que le supérieur n'a pas répondu.
         ...(approvalActive ? { approvalStatus: 'PENDING' } : {}),

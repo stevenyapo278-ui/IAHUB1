@@ -4,15 +4,29 @@ const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permissions');
 
-// ── Formulaires de demande (demandes de reporting) ──────────────────────────
-// Administration des FormDefinition (sections + champs) depuis Paramètres >
-// Modèles de tickets. Lecture pour tout authentifié, écriture sous permission
-// tickets.assign (même garde-fou que les modèles de tickets). Le seed GLPI
-// n'importe que les formulaires manquants : les éditions locales survivent
-// donc aux ré-imports.
+// ── Formulaires de demande (reporting + types de demande) ──────────────────
+// Administration des FormDefinition (sections + champs) depuis Paramètres.
+// `kind` distingue les demandes de reporting (REPORTING, dont les formulaires
+// importés de GLPI FormCreator) des types de demande génériques (REQUEST,
+// affichés dans la rubrique « Demandes »). Lecture pour tout authentifié,
+// écriture sous permission tickets.assign (même garde-fou que les modèles de
+// tickets). Le seed GLPI n'importe que les formulaires manquants : les éditions
+// locales survivent donc aux ré-imports.
 
 const router = express.Router();
 router.use(authenticate);
+
+// Types de formulaire (colonne FormDefinition.kind)
+const KIND_REPORTING = 'REPORTING';
+const KIND_REQUEST = 'REQUEST';
+const KINDS = [KIND_REPORTING, KIND_REQUEST];
+const DEFAULT_CATEGORY = { [KIND_REPORTING]: 'Demande reporting', [KIND_REQUEST]: 'Demande' };
+
+// null si absent/inconnu → l'appelant applique la valeur par défaut
+function normalizeKind(raw) {
+  const v = String(raw || '').toUpperCase();
+  return KINDS.includes(v) ? v : null;
+}
 
 // Types de champs rendus par FormRequest.jsx (FieldRenderer). L'affectation du
 // ticket (équipe, technicien, priorité…) n'est PAS un champ de formulaire : elle
@@ -139,9 +153,19 @@ function validateApproval(raw, sections) {
   };
 }
 
-// Liste complète (actifs + inactifs) avec compteurs, pour l'éditeur
+// Liste complète (actifs + inactifs) avec compteurs, pour l'éditeur.
+// ?kind=REPORTING|REQUEST filtre par rubrique (Paramètres > Modèles de tickets
+// vs Paramètres > Types de demande).
 router.get('/', async (req, res) => {
-  const forms = await prisma.formDefinition.findMany({ orderBy: { name: 'asc' } });
+  const raw = req.query?.kind;
+  const kind = raw === undefined ? null : normalizeKind(raw);
+  if (raw !== undefined && !kind) {
+    return res.status(400).json({ error: `Type de formulaire inconnu (${KINDS.join(', ')})` });
+  }
+  const forms = await prisma.formDefinition.findMany({
+    ...(kind ? { where: { kind } } : {}),
+    orderBy: { name: 'asc' },
+  });
   return res.json(forms.map((f) => ({ ...f, ...counts(f) })));
 });
 
@@ -188,6 +212,11 @@ async function validateAssignment(raw) {
 router.post('/', requirePermission('tickets.assign'), async (req, res) => {
   const name = String(req.body?.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Nom du formulaire requis' });
+  // `kind` absent (créations historiques / import GLPI) → demande de reporting
+  const kindRaw = req.body?.kind;
+  const kind = kindRaw === undefined || kindRaw === null || kindRaw === ''
+    ? KIND_REPORTING : normalizeKind(kindRaw);
+  if (!kind) return res.status(400).json({ error: `Type de formulaire inconnu (${KINDS.join(', ')})` });
   const sections = req.body?.sections !== undefined ? req.body.sections : [{
     name: 'Section 1', order: 1, uuid: crypto.randomUUID(), questions: [],
   }];
@@ -202,7 +231,8 @@ router.post('/', requirePermission('tickets.assign'), async (req, res) => {
     data: {
       name,
       description: req.body?.description || null,
-      category: req.body?.category || 'Demande reporting',
+      kind,
+      category: req.body?.category || DEFAULT_CATEGORY[kind],
       icon: req.body?.icon || null,
       iconColor: req.body?.iconColor || null,
       bgColor: req.body?.bgColor || null,
@@ -215,14 +245,19 @@ router.post('/', requirePermission('tickets.assign'), async (req, res) => {
   return res.status(201).json({ ...form, ...counts(form) });
 });
 
-// Mise à jour partielle (nom, description, catégorie, actif, sections/champs)
+// Mise à jour partielle (nom, description, catégorie, type, actif, sections/champs)
 router.patch('/:id', requirePermission('tickets.assign'), async (req, res) => {
   const id = Number(req.params.id);
   const existing = await prisma.formDefinition.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ error: 'Formulaire introuvable' });
 
-  const { name, description, category, icon, iconColor, bgColor, isActive, sections, assignment, approval } = req.body || {};
+  const { name, description, category, kind, icon, iconColor, bgColor, isActive, sections, assignment, approval } = req.body || {};
   const data = {};
+  if (kind !== undefined) {
+    const v = normalizeKind(kind);
+    if (!v) return res.status(400).json({ error: `Type de formulaire inconnu (${KINDS.join(', ')})` });
+    data.kind = v;
+  }
   if (name !== undefined) {
     const v = String(name).trim();
     if (!v) return res.status(400).json({ error: 'Nom du formulaire requis' });

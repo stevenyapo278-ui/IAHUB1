@@ -294,7 +294,7 @@ export default function TemplatesTab() {
           )}
         </div>
         <div className="pt-4 mt-2 border-t border-outline-variant/30">
-          <ReportingFormsSection />
+          <ReportingFormsSection kind="REPORTING" />
         </div>
         </>
       )}

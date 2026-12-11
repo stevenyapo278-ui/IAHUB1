@@ -15,6 +15,8 @@ const DEFAULT_VISIBILITY = {
   '/email-drafts':       ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/inbox':              ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/knowledge-base':     ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/requests':           ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/form-request':       ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/ticket-evolution':   ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/teams':              ['ADMIN', 'SUPERADMIN'],
   '/users':              ['ADMIN', 'SUPERADMIN'],
