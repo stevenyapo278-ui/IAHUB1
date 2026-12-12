@@ -49,6 +49,63 @@ async function resolveRecord(token) {
   });
 }
 
+// GET /api/approvals/pending — espace de validation du supérieur connecté.
+// Liste TOUTES les demandes en attente dont il est le destinataire désigné
+// (managerEmail) : il n'a plus besoin de retrouver l'e-mail pour agir. Les
+// personnes en copie ne voient rien ici — elles ne peuvent pas décider.
+// Déclaré AVANT /:token pour ne pas être capturé comme un token.
+router.get('/pending', async (req, res) => {
+  try {
+    const email = String(req.user?.email || '').trim();
+    if (!email) return res.json({ count: 0, pending: [] });
+
+    const records = await prisma.ticketApproval.findMany({
+      where: { managerEmail: { equals: email, mode: 'insensitive' }, status: 'PENDING' },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        token: true,
+        managerEmail: true,
+        cc: true,
+        status: true,
+        createdAt: true,
+        ticket: {
+          select: {
+            id: true, title: true, status: true, priority: true,
+            approvalStatus: true, createdAt: true, deletedAt: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+
+    const pending = records
+      .filter((r) => r.ticket && !r.ticket.deletedAt)
+      .map((r) => ({
+        id: r.id,
+        token: r.token,
+        managerEmail: r.managerEmail,
+        cc: r.cc || [],
+        status: r.status,
+        submittedAt: r.createdAt,
+        ticket: {
+          id: r.ticket.id,
+          title: r.ticket.title,
+          status: r.ticket.status,
+          priority: r.ticket.priority,
+          approvalStatus: r.ticket.approvalStatus,
+          createdAt: r.ticket.createdAt,
+          requesterName: r.ticket.requester?.fullName || null,
+        },
+      }));
+
+    return res.json({ count: pending.length, pending });
+  } catch (err) {
+    console.error('[approvals] pending:', err.message);
+    return res.status(500).json({ error: 'Erreur serveur' });
+  }
+});
+
 // GET /api/approvals/:token — récapitulatif affiché par la page de validation
 router.get('/:token', async (req, res) => {
   try {

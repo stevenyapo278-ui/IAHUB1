@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { UserCheck, CheckCircle2, XCircle, AlertCircle, Send, Loader2 } from 'lucide-react';
 import { sanitizeHtml } from '../utils/sanitize';
 import api from '../api/client';
@@ -86,6 +86,10 @@ export default function ApprovalDecision() {
               </p>
             )}
           </div>
+          <Link to="/validations"
+            className="ml-auto shrink-0 text-[11px] font-bold text-primary hover:underline">
+            Mes validations
+          </Link>
         </div>
 
         {loading && (

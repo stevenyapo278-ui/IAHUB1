@@ -47,6 +47,7 @@ const ChatMonitor = lazy(() => import('./pages/ChatMonitor'));
 const AiMonitor = lazy(() => import('./pages/AiMonitor'));
 const FormRequest = lazy(() => import('./pages/FormRequest'));
 const RequestsHub = lazy(() => import('./pages/RequestsHub'));
+const ManagerApprovals = lazy(() => import('./pages/ManagerApprovals'));
 const ExplorerPage = lazy(() => import('./pages/ExplorerPage'));
 
 // Écran de chargement plein écran, centré — affiché pendant le chargement d'un chunk
@@ -262,6 +263,7 @@ export default function App() {
               }
             />
             <Route path="demandes" element={<RequestsHub />} />
+            <Route path="validations" element={<ProtectedRoute><ManagerApprovals /></ProtectedRoute>} />
             <Route path="form-request" element={<FormRequest kind="REPORTING" />} />
             <Route path="requests" element={<FormRequest kind="REQUEST" />} />
           </Route>

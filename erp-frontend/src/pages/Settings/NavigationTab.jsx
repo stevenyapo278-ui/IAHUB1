@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { LayoutDashboard, Monitor, Bot, Ticket, AlertTriangle, MailCheck, Inbox, BookOpen, TrendingUp, Users, User, Gauge, BrainCircuit, Tag, MapPin, Boxes, Terminal, ShieldCheck, FileText, History, Shield, Settings, Loader2, Check, X, ClipboardList } from 'lucide-react';
+import { LayoutDashboard, Monitor, Bot, Ticket, AlertTriangle, MailCheck, Inbox, BookOpen, TrendingUp, Users, User, Gauge, BrainCircuit, Tag, MapPin, Boxes, Terminal, ShieldCheck, FileText, History, Shield, Settings, Loader2, Check, X, ClipboardList, ClipboardCheck } from 'lucide-react';
 import api from '../../api/client';
 import { clearSystemSettingsCache } from '../../hooks/useSystemSettings';
 import { itemVariants } from './SettingsComponents';
@@ -19,6 +19,7 @@ const NAV_ITEMS = [
     { path: '/inbox', label: 'Boîte mail', icon: Inbox },
     { path: '/knowledge-base', label: 'Base de connaissances', icon: BookOpen },
     { path: '/demandes', label: 'Demandes', icon: ClipboardList },
+    { path: '/validations', label: 'Validations', icon: ClipboardCheck },
     { path: '/ticket-evolution', label: 'Évolution tickets', icon: TrendingUp },
   ]},
   { section: 'Organisation', items: [

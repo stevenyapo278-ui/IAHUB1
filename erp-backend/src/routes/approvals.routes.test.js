@@ -5,7 +5,7 @@
 // les gardes (403/404/409) et le passage de décision.
 
 jest.mock('../prismaClient', () => ({
-  ticketApproval: { findUnique: jest.fn() },
+  ticketApproval: { findUnique: jest.fn(), findMany: jest.fn() },
 }));
 jest.mock('../services/hierarchicalApproval', () => ({
   decideApproval: jest.fn(),
@@ -62,6 +62,51 @@ describe('protection routeur', () => {
     const layers = router.stack.filter((l) => !l.route);
     expect(layers).toHaveLength(1);
     expect(typeof layers[0].handle).toBe('function');
+  });
+});
+
+describe('GET /pending — espace de validation du supérieur', () => {
+  it('liste les demandes en attente dont l’utilisateur est le destinataire', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([
+      {
+        id: 1, token: 'tok-abc', managerEmail: 'boss@x.ci', cc: ['a@x.ci'], status: 'PENDING',
+        createdAt: new Date('2026-10-06'),
+        ticket: {
+          id: 42, title: 'DEMANDE CYRUS', status: 'NEW', priority: 'P2',
+          approvalStatus: 'PENDING', createdAt: new Date('2026-10-06'), deletedAt: null,
+          requester: { fullName: 'Aimee Toho' },
+        },
+      },
+    ]);
+    const res = await call('get', '/pending', {});
+    expect(res.statusCode).toBe(200);
+    expect(prisma.ticketApproval.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { managerEmail: { equals: 'boss@x.ci', mode: 'insensitive' }, status: 'PENDING' },
+    }));
+    expect(res.body.count).toBe(1);
+    expect(res.body.pending[0]).toMatchObject({
+      token: 'tok-abc', status: 'PENDING',
+      ticket: { id: 42, title: 'DEMANDE CYRUS', priority: 'P2', requesterName: 'Aimee Toho' },
+    });
+  });
+
+  it('ignore les tickets supprimés', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([
+      {
+        id: 2, token: 'tok-del', managerEmail: 'boss@x.ci', cc: [], status: 'PENDING',
+        createdAt: new Date(), ticket: { id: 43, title: 'X', deletedAt: new Date() },
+      },
+    ]);
+    const res = await call('get', '/pending', {});
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ count: 0, pending: [] });
+  });
+
+  it('aucune demande → liste vide', async () => {
+    prisma.ticketApproval.findMany.mockResolvedValue([]);
+    const res = await call('get', '/pending', {});
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toEqual({ count: 0, pending: [] });
   });
 });
 

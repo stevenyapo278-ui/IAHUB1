@@ -41,6 +41,7 @@ import {
   X,
   Coins,
   ClipboardList,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'sonner';
@@ -83,6 +84,7 @@ const platformItems = [
   { to: '/inbox', label: 'Boîte mail', icon: Inbox, color: 'text-sky-400', permission: 'inbox.sync', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/knowledge-base', label: 'Base de connaissances', icon: BookOpen, color: 'text-purple-400', permission: null },
   { to: '/demandes', label: 'Demandes', icon: ClipboardList, color: 'text-emerald-400', permission: null },
+  { to: '/validations', label: 'Validations', icon: ClipboardCheck, color: 'text-teal-400', permission: null },
   { to: '/ticket-evolution', label: 'Évolution tickets', icon: TrendingUp, color: 'text-cyan-400', permission: 'aiweeklyreports.manage', fallbackRoles: ['ADMIN', 'TECHNICIAN', 'HOTLINE'] },
 ];
 
