@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Plus, Check, Pencil, ChevronDown, ChevronUp, Trash2, ClipboardList, Save, Copy, UserCog, UserCheck,
@@ -89,6 +89,39 @@ function optionsToLines(values) {
 function linesToValues(text) {
   const lines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
   return lines.length ? JSON.stringify(lines) : null;
+}
+
+// Zone de saisie des options : conserve le texte BRUT (espaces, lignes vides)
+// pendant la frappe. Sans état local, la normalisation « une option par ligne »
+// (trim + suppression des lignes vides) renvoyait une valeur déjà nettoyée à
+// chaque frappe : impossible de taper un espace ou un retour à la ligne.
+function OptionsTextarea({ values, onValuesChange, className }) {
+  const [text, setText] = useState(() => optionsToLines(values));
+  const pushed = useRef(values ?? null);
+
+  // Resynchronise uniquement quand la valeur change depuis l'extérieur (chargement
+  // d'un autre formulaire, réinitialisation) — jamais après une frappe locale.
+  useEffect(() => {
+    if (values !== pushed.current) {
+      pushed.current = values ?? null;
+      setText(optionsToLines(values));
+    }
+  }, [values]);
+
+  return (
+    <textarea
+      rows={Math.min(4, Math.max(2, text.split('\n').length))}
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const next = linesToValues(raw);
+        pushed.current = next;
+        onValuesChange(next);
+      }}
+      className={className}
+    />
+  );
 }
 
 export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
@@ -596,10 +629,11 @@ export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
                             <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
                               Options (une par ligne)
                             </span>
-                            <textarea rows={Math.min(4, Math.max(2, optionsToLines(q.values).split('\n').length))}
-                              value={optionsToLines(q.values)}
-                              onChange={(e) => patchQuestion(si, qi, { values: linesToValues(e.target.value) })}
-                              className={`${inputCls} resize-y font-mono`} />
+                            <OptionsTextarea
+                              values={q.values}
+                              onValuesChange={(v) => patchQuestion(si, qi, { values: v })}
+                              className={`${inputCls} resize-y font-mono`}
+                            />
                           </div>
                         )}
                         <input value={q.description || ''} placeholder="Description / aide (optionnel)"
