@@ -29,7 +29,7 @@ const DEFAULT_VISIBILITY = {
   '/prompts':            ['ADMIN', 'SUPERADMIN'],
   '/permission-groups':  ['ADMIN', 'SUPERADMIN'],
   '/settings':           ['ADMIN', 'SUPERADMIN'],
-  '/documentation':      ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/documentation':      ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/logs':               ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/audit':              ['ADMIN', 'SUPERADMIN'],
 };

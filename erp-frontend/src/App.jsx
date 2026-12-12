@@ -197,7 +197,11 @@ export default function App() {
             />
             <Route
               path="documentation"
-              element={<Documentation />}
+              element={
+                <ProtectedRoute roles={['ADMIN', 'HOTLINE', 'TECHNICIAN']}>
+                  <Documentation />
+                </ProtectedRoute>
+              }
             />
             <Route
               path="skills"
