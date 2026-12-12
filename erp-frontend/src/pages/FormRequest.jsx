@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
 import SearchableMultiSelect from '../components/SearchableMultiSelect';
 import SuperiorSelect from '../components/SuperiorSelect';
+import CopyRecipientsSelect from '../components/CopyRecipientsSelect';
 
 function parseOptions(raw) {
   if (!raw) return [];
@@ -414,12 +415,14 @@ export default function FormRequest({ kind } = {}) {
             </div>
             <label className="flex flex-col gap-1.5">
               <span className="text-[13px] font-bold text-on-surface">Personnes en copie (CC) — optionnel</span>
-              <input type="text" value={answers[CC_KEY] || ''}
-                onChange={(e) => setAnswers((prev) => ({ ...prev, [CC_KEY]: e.target.value }))}
-                placeholder="a@x.ci, b@x.ci"
-                className={`w-full px-3 py-2 rounded-xl border bg-surface text-sm outline-none focus:ring-2 focus:ring-emerald-500/20 ${ccInvalid.length ? 'border-error' : 'border-outline-variant focus:border-emerald-500'}`} />
+              <CopyRecipientsSelect
+                value={answers[CC_KEY] || ''}
+                onChange={(v) => setAnswers((prev) => ({ ...prev, [CC_KEY]: v }))}
+                excludeEmails={[managerEmail, user?.email].filter(Boolean)}
+              />
               <span className="text-[10px] text-on-surface-variant leading-snug">
-                Elles reçoivent l’e-mail pour information uniquement — seul le supérieur peut valider.
+                Comptes actifs de la plateforme uniquement — elles reçoivent l’e-mail pour information,
+                seul le supérieur peut valider.
               </span>
             </label>
           </div>

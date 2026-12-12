@@ -117,6 +117,26 @@ router.post('/:id/submit', authenticate, async (req, res) => {
         });
       }
       managerEmail = managerUser.email;
+
+      // Les personnes en copie sont elles aussi sélectionnées parmi les comptes
+      // ACTIFS de la plateforme (liste de sélection du formulaire). On normalise
+      // la casse sur celle du compte et on retire le supérieur, déjà destinataire.
+      if (ccList.length > 0) {
+        const ccUsers = await prisma.user.findMany({
+          where: { email: { in: ccList, mode: 'insensitive' }, isActive: true },
+          select: { email: true },
+        });
+        const byKey = new Map(ccUsers.map((u) => [String(u.email).toLowerCase(), u.email]));
+        const unknown = ccList.filter((addr) => !byKey.has(addr.toLowerCase()));
+        if (unknown.length > 0) {
+          return res.status(400).json({
+            error: `Validation supérieure : adresse(s) en copie ne correspondant à aucun compte actif de la plateforme : ${unknown.join(', ')}`,
+          });
+        }
+        const managerKey = String(managerEmail).toLowerCase();
+        ccList = [...new Set(ccList.map((addr) => byKey.get(addr.toLowerCase())))]
+          .filter((addr) => addr.toLowerCase() !== managerKey);
+      }
     }
 
     // ── Affectation automatique (bloc « Affectation » de l'éditeur, Paramètres) ──

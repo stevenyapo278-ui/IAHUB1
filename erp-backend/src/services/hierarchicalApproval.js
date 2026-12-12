@@ -7,8 +7,8 @@ const { emitTicketUpdated } = require('../utils/socket');
 // ── Validation hiérarchique des demandes ────────────────────────────────────
 // Déclenchée par une condition posée sur le formulaire ou systématiquement
 // (bloc « Validation supérieure » de l'éditeur). Le demandeur sélectionne son
-// supérieur parmi les comptes actifs de la plateforme (+ copies libres) ; le
-// supérieur reçoit un e-mail avec un lien /approvals/:token et doit se connecter
+// supérieur parmi les comptes actifs de la plateforme (+ copies choisies dans
+// la même liste) ; le supérieur reçoit un e-mail avec un lien /approvals/:token et doit se connecter
 // avec l'adresse destinataire pour approuver ou refuser.
 
 // Clés de réponses injectées côté front quand la validation est active

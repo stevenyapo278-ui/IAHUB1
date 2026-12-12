@@ -10,7 +10,7 @@ jest.mock('../prismaClient', () => ({
   formSubmission: { create: jest.fn() },
   ticketEvent: { create: jest.fn() },
   ticketApproval: { create: jest.fn() },
-  user: { findUnique: jest.fn(), findFirst: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
   authSession: { findUnique: jest.fn(), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   team: { findUnique: jest.fn(), findFirst: jest.fn() },
   location: { findUnique: jest.fn(), findMany: jest.fn() },
@@ -176,6 +176,12 @@ beforeEach(() => {
     const email = String(where?.email?.equals || '').toLowerCase();
     if (email === 'boss@x.ci') return { id: 9, email: 'boss@x.ci', fullName: 'Boss' };
     return null;
+  });
+  // Les personnes en copie doivent aussi être des comptes actifs : par défaut,
+  // toutes les adresses bien formées sont considérées comme existantes.
+  prisma.user.findMany.mockImplementation(async ({ where }) => {
+    const emails = where?.email?.in || [];
+    return emails.map((email) => ({ email }));
   });
 });
 
@@ -522,6 +528,30 @@ describe('POST /:id/submit — validation supérieure conditionnelle', () => {
     expect(res.body.error).toContain('copie invalide');
     expect(res.body.error).toContain('invalid');
     expect(prisma.ticket.create).not.toHaveBeenCalled();
+  });
+
+  it('copie hors plateforme → 400 avec l\'adresse inconnue', async () => {
+    prisma.user.findMany.mockResolvedValue([]);
+    const res = await call('post', '/:id/submit', {
+      params: { id: '4' },
+      body: { answers: { ...base, [MANAGER_KEY]: 'boss@x.ci', [CC_KEY]: 'externe@x.ci' } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('aucun compte actif');
+    expect(res.body.error).toContain('externe@x.ci');
+    expect(prisma.ticket.create).not.toHaveBeenCalled();
+  });
+
+  it('le supérieur présent en copie est retiré (déjà destinataire)', async () => {
+    const answers = { ...base, [MANAGER_KEY]: 'boss@x.ci', [CC_KEY]: 'boss@x.ci, a@x.ci' };
+    const res = await call('post', '/:id/submit', { params: { id: '4' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(ticketData().content).toContain(`${CC_KEY} : a@x.ci`);
+    expect(ticketData().content).not.toContain(`${CC_KEY} : boss@x.ci`);
+    expect(prisma.ticketApproval.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ cc: ['a@x.ci'] }),
+    }));
   });
 
   it('déclencheur atteint + e-mails valides → ticket PENDING + TicketApproval + e-mail envoyé', async () => {
