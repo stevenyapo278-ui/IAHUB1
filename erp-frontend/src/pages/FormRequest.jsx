@@ -183,7 +183,9 @@ export default function FormRequest({ kind } = {}) {
       .map((q) => q.name);
   }
   function canGoNext() {
-    return !!currentSection && formMissing.length === 0;
+    // « Suivant » ne valide que la section courante : la validation supérieure
+    // est affichée (et exigée) uniquement sur la dernière étape.
+    return !!currentSection && missing.length === 0;
   }
   const missing = missingRequired();
 
@@ -207,6 +209,9 @@ export default function FormRequest({ kind } = {}) {
     ...(approvalMissing ? ['e-mail du supérieur hiérarchique'] : []),
     ...(ccInvalid.length ? ['copie (CC) invalide'] : []),
   ];
+  // Sur les sections intermédiaires, on n'affiche que les manques de la section
+  // courante ; la validation supérieure n'est demandée que sur la dernière étape.
+  const visibleMissing = isLastStep ? formMissing : missing;
 
   async function handleSubmit() {
     if (approvalNeeded && !EMAIL_RE.test(managerEmail)) {
@@ -423,10 +428,10 @@ export default function FormRequest({ kind } = {}) {
 
       {/* Navigation (collée en bas) */}
       <div className="sticky bottom-0 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-4 bg-surface/85 backdrop-blur-xl border-t border-outline-variant/40 z-10">
-        {formMissing.length > 0 && (
+        {visibleMissing.length > 0 && (
           <div className="mb-3 flex items-center gap-1.5 text-xs text-amber-600 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>Champs obligatoires à compléter : <span className="font-bold">{formMissing.join(', ')}</span></span>
+            <span>Champs obligatoires à compléter : <span className="font-bold">{visibleMissing.join(', ')}</span></span>
           </div>
         )}
         <div className="flex items-center justify-between gap-3">
