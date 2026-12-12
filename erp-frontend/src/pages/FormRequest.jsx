@@ -379,8 +379,9 @@ export default function FormRequest({ kind } = {}) {
         </motion.div>
       </AnimatePresence>
 
-      {/* Validation hiérarchique : supérieur (compte plateforme) + copie (champs injectés) */}
-      {approvalNeeded && (
+      {/* Validation hiérarchique : supérieur (compte plateforme) + copie (champs injectés).
+          Toujours en DERNIÈRE position — uniquement sur la dernière section, après tous les champs. */}
+      {approvalNeeded && isLastStep && (
         <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 sm:p-5 space-y-4 shadow-sm" data-testid="approval-block">
           <div className="flex items-start gap-2.5">
             <span className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 shrink-0"><UserCheck className="w-4 h-4" /></span>

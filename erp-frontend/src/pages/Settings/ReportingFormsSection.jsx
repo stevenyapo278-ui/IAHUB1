@@ -480,69 +480,6 @@ export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
           </div>
         </div>
 
-        {/* ── Validation hiérarchique : systématique ou conditionnelle ── */}
-        <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-3 shadow-sm">
-          <div className="flex items-center gap-2">
-            <span className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600"><UserCheck className="w-4 h-4" /></span>
-            <div>
-              <p className="text-xs font-bold text-on-surface">Validation supérieure</p>
-              <p className="text-[10px] text-on-surface-variant">
-                Le demandeur choisit son supérieur parmi les comptes actifs de la plateforme (et peut ajouter
-                des copies) ; le supérieur reçoit un e-mail et doit se connecter avec cette adresse pour
-                approuver ou refuser avant traitement.
-              </p>
-            </div>
-            <label className="ml-auto flex items-center gap-1.5 cursor-pointer shrink-0">
-              <input type="checkbox" checked={!!draft.approval?.enabled}
-                onChange={(e) => toggleApproval(e.target.checked)}
-                className="w-4 h-4 rounded accent-emerald-600" />
-              <span className="text-[11px] font-semibold text-on-surface">Active</span>
-            </label>
-          </div>
-          {draft.approval?.enabled && (
-            <>
-              <label className="flex flex-col gap-1 md:max-w-xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                  Déclenchement
-                </span>
-                <select className={inputCls}
-                  value={draft.approval.mode === 'always' ? 'always' : 'conditional'}
-                  onChange={(e) => patchApproval({ mode: e.target.value })}>
-                  <option value="always">Toujours — toute demande est validée</option>
-                  <option value="conditional">Sur condition — quand un champ est vrai</option>
-                </select>
-              </label>
-              {draft.approval.mode !== 'always' && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <label className="flex flex-col gap-1 md:col-span-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                      Quand ce champ est vrai… *
-                    </span>
-                    <select className={inputCls}
-                      value={draft.approval.trigger?.question || ''}
-                      onChange={(e) => patchApproval({
-                        trigger: { ...(draft.approval.trigger || {}), question: e.target.value },
-                      })}>
-                      <option value="">— Choisir un champ déclencheur —</option>
-                      {otherQuestions(-1, -1).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
-                      Valeur attendue (vide = remplie/cochée)
-                    </span>
-                    <input className={inputCls} placeholder="ex. OUI"
-                      value={draft.approval.trigger?.equals || ''}
-                      onChange={(e) => patchApproval({
-                        trigger: { ...(draft.approval.trigger || {}), equals: e.target.value },
-                      })} />
-                  </label>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
         {draft.sections.map((sec, si) => {
           const open = !!openSec[si];
           return (
@@ -656,6 +593,70 @@ export default function ReportingFormsSection({ kind = 'REPORTING' } = {}) {
           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-dashed border-outline-variant/60 text-on-surface-variant hover:border-primary hover:text-primary transition-colors cursor-pointer">
           <Plus className="w-4 h-4" /> Ajouter une section
         </button>
+
+        {/* ── Validation hiérarchique : toujours en DERNIÈRE position, comme une
+            section finale (elle s'applique après la saisie de tous les champs). ── */}
+        <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <span className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600"><UserCheck className="w-4 h-4" /></span>
+            <div>
+              <p className="text-xs font-bold text-on-surface">Validation supérieure</p>
+              <p className="text-[10px] text-on-surface-variant">
+                Le demandeur choisit son supérieur parmi les comptes actifs de la plateforme (et peut ajouter
+                des copies) ; le supérieur reçoit un e-mail et doit se connecter avec cette adresse pour
+                approuver ou refuser avant traitement.
+              </p>
+            </div>
+            <label className="ml-auto flex items-center gap-1.5 cursor-pointer shrink-0">
+              <input type="checkbox" checked={!!draft.approval?.enabled}
+                onChange={(e) => toggleApproval(e.target.checked)}
+                className="w-4 h-4 rounded accent-emerald-600" />
+              <span className="text-[11px] font-semibold text-on-surface">Active</span>
+            </label>
+          </div>
+          {draft.approval?.enabled && (
+            <>
+              <label className="flex flex-col gap-1 md:max-w-xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                  Déclenchement
+                </span>
+                <select className={inputCls}
+                  value={draft.approval.mode === 'always' ? 'always' : 'conditional'}
+                  onChange={(e) => patchApproval({ mode: e.target.value })}>
+                  <option value="always">Toujours — toute demande est validée</option>
+                  <option value="conditional">Sur condition — quand un champ est vrai</option>
+                </select>
+              </label>
+              {draft.approval.mode !== 'always' && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <label className="flex flex-col gap-1 md:col-span-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                      Quand ce champ est vrai… *
+                    </span>
+                    <select className={inputCls}
+                      value={draft.approval.trigger?.question || ''}
+                      onChange={(e) => patchApproval({
+                        trigger: { ...(draft.approval.trigger || {}), question: e.target.value },
+                      })}>
+                      <option value="">— Choisir un champ déclencheur —</option>
+                      {otherQuestions(-1, -1).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                      Valeur attendue (vide = remplie/cochée)
+                    </span>
+                    <input className={inputCls} placeholder="ex. OUI"
+                      value={draft.approval.trigger?.equals || ''}
+                      onChange={(e) => patchApproval({
+                        trigger: { ...(draft.approval.trigger || {}), equals: e.target.value },
+                      })} />
+                  </label>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
     );
   }
