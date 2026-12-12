@@ -416,7 +416,9 @@ router.post(
   async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ errors: errors.array() });
+      // `error` (message lisible) accompagne `errors` (détail par champ) : les
+      // clients qui n'affichent que `error` montraient « Erreur interne ».
+      return res.status(400).json({ error: errors.array()[0]?.msg, errors: errors.array() });
     }
 
     const { email, password, fullName, role, roles, teamId } = req.body;
@@ -483,7 +485,9 @@ router.patch(
   async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      return res.status(400).json({ errors: errors.array() });
+      // `error` (message lisible) accompagne `errors` (détail par champ) : les
+      // clients qui n'affichent que `error` montraient « Erreur interne ».
+      return res.status(400).json({ error: errors.array()[0]?.msg, errors: errors.array() });
     }
 
     const { email, fullName, role, roles, teamId, isActive, receiveDraftAlerts, password } = req.body;

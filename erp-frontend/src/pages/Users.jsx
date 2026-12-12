@@ -20,7 +20,17 @@ import { useAuth } from '../context/AuthContext';
 import { useFilterParam } from '../hooks/useFilterParam';
 import useSystemSettings from '../hooks/useSystemSettings';
 import { hasPermission } from '../utils/permissions';
+import { validatePassword, MIN_PASSWORD_LENGTH } from '../utils/passwordPolicy';
 import DataGrid from '../components/DataGrid';
+
+// Message d'erreur lisible : les routes validées par express-validator renvoient
+// { errors: [{ msg }] } et non { error }, d'où l'ancien « Erreur interne » sans
+// explication (ex. mot de passe trop faible à la création d'un compte).
+function apiErrorMessage(err, fallback) {
+  return err?.response?.data?.error
+    || err?.response?.data?.errors?.[0]?.msg
+    || fallback;
+}
 
 const ROLE_LABELS = {
   SUPERADMIN: 'Superadmin',
@@ -100,6 +110,7 @@ export default function Users() {
 
   const [createModal, setCreateModal] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [createError, setCreateError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [editModal, setEditModal] = useState({ open: false, user: null });
   const [editForm, setEditForm] = useState({ fullName: '', email: '', role: 'REQUESTER', teamId: '', isActive: true });
@@ -169,7 +180,7 @@ export default function Users() {
         }
         setTeams(tRes.data); setGroups(gRes.data); setSelectedIds([]);
       })
-      .catch(err => { if (reqId === loadReqIdRef.current) setError(err.response?.data?.error || 'Erreur de chargement'); })
+      .catch(err => { if (reqId === loadReqIdRef.current) setError(apiErrorMessage(err, 'Erreur de chargement')); })
       .finally(() => { if (reqId === loadReqIdRef.current) setLoading(false); });
   }, [page, pageSize, searchQuery, roleFilter, teamFilter, statusFilter]);
 
@@ -193,7 +204,7 @@ export default function Users() {
         const target = users.find((u) => u.id === id);
         toast.success(`${target?.fullName || 'Utilisateur'} ${value ? 'réactivé' : 'désactivé'}`);
       }
-    } catch (err) { setError(err.response?.data?.error || 'Erreur'); }
+    } catch (err) { setError(apiErrorMessage(err, 'Erreur')); }
   }
 
   function startEdit(u) { setEditModal({ open: true, user: u }); setEditForm({ fullName: u.fullName, email: u.email, role: u.role, roles: u.roles || [u.role], teamId: u.teamId || '', isActive: u.isActive }); }
@@ -205,62 +216,67 @@ export default function Users() {
       await api.patch(`/users/${editModal.user.id}`, payload);
       toast.success(`${editModal.user.fullName} mis à jour`); closeEditModal(); load();
     }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); }
     finally { setSavingEdit(false); }
   }
 
   async function handleResetPassword() {
     if (!confirmResetId) return; setResetting(true);
     try { await api.post(`/users/${confirmResetId}/reset-password`); toast.success('Mot de passe réinitialisé'); setConfirmResetId(null); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); setConfirmResetId(null); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); setConfirmResetId(null); }
     finally { setResetting(false); }
   }
 
   async function handleDelete() {
     if (!confirmDeleteId) return; setDeleting(true);
     try { await api.delete(`/users/${confirmDeleteId}`); toast.success('Utilisateur supprimé'); load(); setConfirmDeleteId(null); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); }
     finally { setDeleting(false); }
   }
 
   async function handleCreate(e) {
-    e.preventDefault(); setError(''); setSubmitting(true);
+    e.preventDefault(); setCreateError(''); setError('');
+    // La politique de mot de passe est vérifiée côté serveur (source de vérité) ;
+    // on l'applique ici aussi pour un retour immédiat et explicite.
+    const pwdCheck = validatePassword(form.password);
+    if (!pwdCheck.valid) { setCreateError(pwdCheck.error); return; }
+    setSubmitting(true);
     try {
       await api.post('/users', { ...form, roles: [form.role], teamId: form.teamId ? Number(form.teamId) : null });
       toast.success('Utilisateur créé'); setForm(emptyForm); setCreateModal(false); load();
-    } catch (err) { setError(err.response?.data?.error || 'Erreur lors de la création'); }
+    } catch (err) { setCreateError(apiErrorMessage(err, 'Erreur lors de la création')); }
     finally { setSubmitting(false); }
   }
 
   async function handleAssignToGroup() {
     if (!assignGroupId || selectedIds.length === 0) return; setAssigning(true);
     try { await api.post(`/permission-groups/${assignGroupId}/assign`, { userIds: selectedIds }); toast.success(`${selectedIds.length} assigné(s) au groupe`); setAssignGroupId(''); setSelectedIds([]); load(); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); } finally { setAssigning(false); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); } finally { setAssigning(false); }
   }
 
   async function handleAssignToTeam() {
     if (!assignTeamId || selectedIds.length === 0) return; setAssigning(true);
     try { await api.post('/users/bulk-assign-team', { userIds: selectedIds, teamId: assignTeamId === 'none' ? null : assignTeamId }); toast.success(`${selectedIds.length} assigné(s)`); setAssignTeamId(''); setSelectedIds([]); load(); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); } finally { setAssigning(false); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); } finally { setAssigning(false); }
   }
 
   async function handleBulkDelete() {
     if (selectedIds.length === 0) return; setBulkDeleting(true);
     try { const { data } = await api.post('/users/bulk-delete', { userIds: selectedIds }); toast.success(`${data.deletedCount} supprimé(s)`); setSelectedIds([]); load(); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur'); } finally { setBulkDeleting(false); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur')); } finally { setBulkDeleting(false); }
   }
 
   async function openPurgeModal() {
     setShowPurgeModal(true); setLoadingPreview(true); setPurgePreview(null);
     try { const { data } = await api.get('/users/purge-preview'); setPurgePreview(data); }
-    catch (err) { setError(err.response?.data?.error || "Erreur lors du calcul de l'aperçu"); }
+    catch (err) { setError(apiErrorMessage(err, "Erreur lors du calcul de l'aperçu")); }
     finally { setLoadingPreview(false); }
   }
 
   async function handlePurgeSmart() {
     setPurging(true);
     try { const { data } = await api.post('/users/purge-smart', { mode: purgeMode }); toast.success(data.message); setShowPurgeModal(false); load(); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur lors de la purge'); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur lors de la purge')); }
     finally { setPurging(false); }
   }
 
@@ -277,7 +293,7 @@ export default function Users() {
     if (!csvFile) return; setCsvImporting(true);
     const fd = new FormData(); fd.append('file', csvFile);
     try { const { data } = await api.post('/users/import-csv', fd, { headers: { 'Content-Type': 'multipart/form-data' } }); setCsvResult(data); toast.success(`Import : ${data.imported} créé(s), ${data.updated} mis à jour`); load(); }
-    catch (err) { setError(err.response?.data?.error || 'Erreur CSV'); } finally { setCsvImporting(false); }
+    catch (err) { setError(apiErrorMessage(err, 'Erreur CSV')); } finally { setCsvImporting(false); }
   }
 
   async function handleLdapSync() {
@@ -288,7 +304,7 @@ export default function Users() {
       const skipped = s.skipped ? `, ${s.skipped} ignoré(s)` : '';
       toast.success(`Annuaire synchronisé (${s.adTotal || 0} entrées AD) : ${s.created || 0} créé(s), ${s.updated || 0} mis à jour, ${s.deactivated || 0} désactivé(s), ${s.reactivated || 0} réactivé(s)${skipped}`);
       load();
-    } catch (err) { toast.error(err.response?.data?.error || 'Échec de la synchronisation annuaire'); }
+    } catch (err) { toast.error(apiErrorMessage(err, 'Échec de la synchronisation annuaire')); }
     finally { setLdapSyncing(false); }
   }
 
@@ -413,7 +429,7 @@ export default function Users() {
               setTeamManagerTeams(tRes.data);
               const list = Array.isArray(uRes.data) ? uRes.data : (uRes.data.users || []);
               setTeamManagerUsers(list.filter(u => u.isActive));
-            } catch (err) { toast.error(err.response?.data?.error || 'Erreur chargement'); setShowTeamManager(false); }
+            } catch (err) { toast.error(apiErrorMessage(err, 'Erreur chargement')); setShowTeamManager(false); }
             finally { setTeamManagerLoading(false); }
           }}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-outline-variant/40 text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high transition-colors"
@@ -421,7 +437,7 @@ export default function Users() {
             <UsersIcon className="w-3.5 h-3.5" />
           </button>
           {canManage && (
-            <button onClick={() => { setCreateModal(true); setError(''); setForm(emptyForm); }}
+            <button onClick={() => { setCreateModal(true); setError(''); setCreateError(''); setForm(emptyForm); }}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:opacity-90 transition-opacity shadow-sm">
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Nouveau</span>
@@ -627,6 +643,12 @@ export default function Users() {
                   </motion.button>
                 </div>
                 <form onSubmit={handleCreate} className="px-5 py-5 space-y-4">
+                  {createError && (
+                    <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-medium">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{createError}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 gap-4">
                     <label className="flex flex-col gap-1.5">
                       <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Nom complet *</span>
@@ -640,8 +662,12 @@ export default function Users() {
                     </label>
                     <label className="flex flex-col gap-1.5">
                       <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Mot de passe *</span>
-                      <input type="password" required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}
+                      <input type="password" required autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}
                         placeholder="••••••••" className="w-full bg-surface border border-outline-variant/60 rounded-xl px-3.5 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all" />
+                      <span className="text-[10px] text-on-surface-variant leading-snug">
+                        {MIN_PASSWORD_LENGTH} caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial
+                        (évitez le nom de l’organisation et les suites du type azerty/123456).
+                      </span>
                     </label>
                     <div className="grid grid-cols-2 gap-3">
                       <label className="flex flex-col gap-1.5">
@@ -1033,7 +1059,7 @@ export default function Users() {
                                   toast.success(`${user.fullName} assigné à « ${team.name} »`);
                                   setTeamManagerUsers(prev => prev.map(u => u.id === user.id ? { ...u, teamId: team.id } : u));
                                   setTmDragUser(null); load();
-                                } catch (err) { toast.error(err.response?.data?.error || "Erreur lors de l'assignation"); }
+                                } catch (err) { toast.error(apiErrorMessage(err, "Erreur lors de l'assignation")); }
                               }}
                               className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest hover-interactive transition-all overflow-hidden">
                               <div className="px-4 py-3 border-b border-outline-variant/20 flex items-center gap-2">
@@ -1053,7 +1079,7 @@ export default function Users() {
                                         <span className="text-[11px] font-medium text-on-surface truncate flex-1">{u.fullName}</span>
                                         <button onClick={async () => {
                                           try { await api.delete(`/teams/${team.id}/members/${u.id}`); toast.success(`${u.fullName} retiré de « ${team.name} »`); setTeamManagerUsers(prev => prev.map(usr => usr.id === u.id ? { ...usr, teamId: null } : usr)); load(); }
-                                          catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
+                                          catch (err) { toast.error(apiErrorMessage(err, 'Erreur')); }
                                         }} className="p-1 rounded-md text-on-surface/20 hover:text-red-500 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer" title="Retirer de l'équipe">
                                           <X className="w-3 h-3" />
                                         </button>
