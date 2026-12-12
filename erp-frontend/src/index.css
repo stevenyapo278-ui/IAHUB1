@@ -2893,8 +2893,11 @@ html[data-header-only] .sidebar-layout-content {
   padding-left: 0 !important;
 }
 
-/* Fixed header */
-html[data-fixed-header] header {
+/* Fixed header — uniquement la barre supérieure de l'application.
+   L'ancien sélecteur `header` visait TOUS les <header> : les en-têtes de page
+   (formulaires, hub Demandes, Explorateur…) devenaient collants et laissaient
+   le contenu défiler derrière eux (chevauchement au scroll). */
+html[data-fixed-header] .app-main > header {
   position: sticky !important;
   top: 0 !important;
   z-index: 30 !important;
