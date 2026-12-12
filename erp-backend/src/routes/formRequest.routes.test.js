@@ -12,8 +12,9 @@ jest.mock('../prismaClient', () => ({
   ticketApproval: { create: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn() },
   authSession: { findUnique: jest.fn(), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-  team: { findUnique: jest.fn() },
-  location: { findUnique: jest.fn() },
+  team: { findUnique: jest.fn(), findFirst: jest.fn() },
+  location: { findUnique: jest.fn(), findMany: jest.fn() },
+  requesterLocation: { findMany: jest.fn(), upsert: jest.fn() },
 }));
 jest.mock('../services/slaService', () => ({ applySla: jest.fn() }));
 // Le service d'e-mail n'est pas chargé : on ne teste ici que son déclenchement.
@@ -151,6 +152,11 @@ beforeEach(() => {
   prisma.formSubmission.create.mockResolvedValue({ id: 1 });
   prisma.ticketEvent.create.mockResolvedValue({ id: 1 });
   applySla.mockResolvedValue(undefined);
+  // Aucun lieu appris pour le demandeur de test et aucun lieu en base : la
+  // résolution stricte échoue → le ticket reste « INDÉTERMINÉ » (défaut).
+  prisma.requesterLocation.findMany.mockResolvedValue([]);
+  prisma.requesterLocation.upsert.mockResolvedValue({});
+  prisma.location.findMany.mockResolvedValue([]);
   prisma.authSession.findUnique.mockImplementation(async ({ where }) => ({
     id: where.id,
     userId: 1,
@@ -198,7 +204,7 @@ describe('POST /:id/submit — basique', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.ticketId).toBe(42);
     expect(ticketData()).toMatchObject({
-      title: 'ÉTAT DES VENTES',
+      title: 'INDÉTERMINÉ : ÉTAT DES VENTES',
       status: 'NEW',
       priority: 'P3',
       type: 'REQUEST',
@@ -210,6 +216,7 @@ describe('POST /:id/submit — basique', () => {
       teamId: null,
       assignedToId: null,
       locationId: null,
+      locationName: 'INDÉTERMINÉ',
       requesterIds: [1],
     });
     expect(ticketData().assignees).toBeUndefined();
@@ -236,6 +243,7 @@ describe('POST /:id/submit — affectation configurée dans Paramètres', () => 
 
     expect(res.statusCode).toBe(201);
     expect(ticketData()).toMatchObject({
+      title: 'SIÈGE > ACCUEIL : ÉTAT DES VENTES',
       priority: 'P1',
       type: 'INCIDENT',
       urgency: 'HIGH',
@@ -285,7 +293,7 @@ describe('POST /:id/submit — affectation configurée dans Paramètres', () => 
     const res = await call('post', '/:id/submit', { params: { id: '2' }, body: { answers } });
     expect(res.statusCode).toBe(201);
     expect(ticketData()).toMatchObject({
-      priority: 'P1', teamId: null, assignedToId: null, locationId: null, locationName: null,
+      priority: 'P1', teamId: null, assignedToId: null, locationId: null, locationName: 'INDÉTERMINÉ',
     });
     expect(ticketData().assignees).toBeUndefined();
     expect(ticketData().observers).toBeUndefined();
@@ -300,6 +308,102 @@ describe('POST /:id/submit — affectation configurée dans Paramètres', () => 
     expect(ticketData()).toMatchObject({ priority: 'P3', type: 'REQUEST', teamId: null });
     expect(prisma.team.findUnique).not.toHaveBeenCalled();
   });
+
+  it('aucune équipe configurée → rattache le service dont la catégorie est le domaine', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue({ ...SIMPLE_FORM, category: 'Réseau' });
+    prisma.team.findFirst.mockResolvedValue({ id: 5, defaultObservers: [{ id: 9 }] });
+    const res = await call('post', '/:id/submit', { params: { id: '1' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.team.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { category: { equals: 'Réseau', mode: 'insensitive' } },
+    }));
+    expect(ticketData()).toMatchObject({
+      category: 'Réseau',
+      teamId: 5,
+      observers: { connect: [{ id: 9 }] },
+    });
+  });
+});
+
+describe('POST /:id/submit — lieu du demandeur (nomenclature « LIEU : ACTION »)', () => {
+  const answers = { 'OBJET DE LA DEMANDE': 'État des ventes' };
+
+  it('un seul lieu associé au demandeur → repris sur le ticket et dans le titre', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue(SIMPLE_FORM);
+    prisma.requesterLocation.findMany.mockResolvedValue([
+      { locationId: 7, location: { id: 7, name: 'Marcory', completename: 'Siège > Marcory' } },
+    ]);
+    const res = await call('post', '/:id/submit', { params: { id: '1' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(prisma.requesterLocation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email: 'super@prosuma.ci', location: { isActive: true } },
+    }));
+    expect(ticketData()).toMatchObject({
+      locationId: 7,
+      locationName: 'Marcory',
+      title: 'MARCORY : ÉTAT DES VENTES',
+    });
+  });
+
+  it('plusieurs lieux associés → ambigu, aucun lieu deviné (INDÉTERMINÉ)', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue(SIMPLE_FORM);
+    prisma.requesterLocation.findMany.mockResolvedValue([
+      { locationId: 7, location: { id: 7, name: 'Marcory', completename: 'Siège > Marcory' } },
+      { locationId: 8, location: { id: 8, name: 'Cocody', completename: 'Siège > Cocody' } },
+    ]);
+    const res = await call('post', '/:id/submit', { params: { id: '1' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(ticketData()).toMatchObject({
+      locationId: null,
+      locationName: 'INDÉTERMINÉ',
+      title: 'INDÉTERMINÉ : ÉTAT DES VENTES',
+    });
+    // Ambigu → on ne tente même pas la détection e-mail/nom.
+    expect(prisma.location.findMany).not.toHaveBeenCalled();
+  });
+
+  it('aucun lien → détection stricte e-mail/nom, puis apprentissage du lien', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue(SIMPLE_FORM);
+    prisma.location.findMany.mockResolvedValue([
+      { id: 11, name: 'Prosuma', completename: 'Prosuma' },
+    ]);
+    const res = await call('post', '/:id/submit', { params: { id: '1' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(ticketData()).toMatchObject({
+      locationId: 11,
+      locationName: 'Prosuma',
+      title: 'PROSUMA : ÉTAT DES VENTES',
+    });
+    // La détection alimente RequesterLocation pour les prochaines demandes.
+    expect(prisma.requesterLocation.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { email_locationId: { email: 'super@prosuma.ci', locationId: 11 } },
+      create: { email: 'super@prosuma.ci', locationId: 11 },
+    }));
+  });
+
+  it('le lieu configuré dans le formulaire reste prioritaire sur celui du demandeur', async () => {
+    mockAssignedLocationOnly();
+    const res = await call('post', '/:id/submit', { params: { id: '2' }, body: { answers } });
+
+    expect(res.statusCode).toBe(201);
+    expect(ticketData()).toMatchObject({
+      locationId: 3,
+      locationName: 'Siège > Accueil',
+      title: 'SIÈGE > ACCUEIL : ÉTAT DES VENTES',
+    });
+    expect(prisma.requesterLocation.findMany).not.toHaveBeenCalled();
+  });
+
+  function mockAssignedLocationOnly() {
+    prisma.formDefinition.findUnique.mockResolvedValue({
+      ...ASSIGNED_FORM, assignment: { locationId: 3 },
+    });
+    prisma.location.findUnique.mockResolvedValue({ id: 3, name: 'Siège', completename: 'Siège > Accueil' });
+  }
 });
 
 describe('POST /:id/submit — conditionnel « obligatoire si »', () => {

@@ -5,6 +5,8 @@ const { applySla } = require('../services/slaService');
 const { evaluateCondition } = require('../utils/conditions');
 const { isValidEmail, validateEmailList } = require('../utils/emails');
 const { MANAGER_KEY, CC_KEY, sendManagerApprovalEmail } = require('../services/hierarchicalApproval');
+const { resolveRequesterLocation } = require('../services/requesterLocation');
+const { formatTicketTitle, UNDETERMINED } = require('../utils/ticketTitle');
 
 const router = express.Router();
 
@@ -139,6 +141,9 @@ router.post('/:id/submit', authenticate, async (req, res) => {
     // Équipe : doit exister ; hérite de ses observateurs par défaut (comme POST /tickets).
     // Ressource supprimée depuis la configuration → on laisse la propriété vide
     // plutôt que de bloquer la soumission du demandeur (qui ne peut rien corriger).
+    // Catégorie du ticket : celle du formulaire, sinon selon la rubrique. Calculée
+    // avant l'affectation pour pouvoir rattacher l'équipe dont c'est le domaine.
+    const ticketCategory = form.category || (form.kind === 'REQUEST' ? 'Demande' : 'Demande reporting');
     const teamIdWanted = asId(assign.teamId);
     let teamId = null;
     let observerIds = [];
@@ -149,6 +154,22 @@ router.post('/:id/submit', authenticate, async (req, res) => {
       });
       if (team) { teamId = team.id; observerIds = (team.defaultObservers || []).map((o) => o.id); }
       else console.warn(`[formRequest] Affectation: équipe ${teamIdWanted} introuvable, ticket non affecté`);
+    }
+    // Aucune équipe configurée : on rattache le « service » dont la catégorie est
+    // le domaine (Team.category), sans assigner de personne ni envoyer d'e-mail.
+    if (!teamId && ticketCategory) {
+      try {
+        const teamByCategory = await prisma.team.findFirst({
+          where: { category: { equals: ticketCategory, mode: 'insensitive' } },
+          select: { id: true, defaultObservers: { select: { id: true } } },
+        });
+        if (teamByCategory) {
+          teamId = teamByCategory.id;
+          observerIds = (teamByCategory.defaultObservers || []).map((o) => o.id);
+        }
+      } catch (err) {
+        console.error('[formRequest] Équipe par catégorie introuvable:', err.message);
+      }
     }
 
     const techIdWanted = asId(assign.assignedToId);
@@ -170,6 +191,23 @@ router.post('/:id/submit', authenticate, async (req, res) => {
       if (loc) { locationId = loc.id; locationName = loc.completename || loc.name; }
       else console.warn(`[formRequest] Affectation: lieu ${locIdWanted} introuvable, ticket sans lieu`);
     }
+
+    // Aucun lieu configuré sur le formulaire (cas de tous les formulaires créés
+    // avant l'éditeur d'affectation) : on reprend la résolution STRICTE utilisée
+    // par le reste de la plateforme (lien demandeur ↔ lieu de la vue Lieux, puis
+    // e-mail + nom comparés à la table Location). Ambigu → on ne devine pas ;
+    // rien trouvé → « INDÉTERMINÉ » pour que la nomenclature « LIEU : ACTION »
+    // reste explicite et que le ticket puisse être complété.
+    if (!locationId) {
+      const resolved = await resolveRequesterLocation({ email: req.user.email, fullName: req.user.fullName });
+      if (resolved.locationId) {
+        locationId = resolved.locationId;
+        locationName = resolved.locationName;
+      } else if (resolved.ambiguous) {
+        console.warn(`[formRequest] Lieu du demandeur ambigu (${req.user.email}) → INDÉTERMINÉ`);
+      }
+    }
+    if (!locationName) locationName = UNDETERMINED;
 
     // Construire le contenu du ticket (texte structuré)
     const lines = [`Demande via formulaire : ${form.name}`, ''];
@@ -193,8 +231,10 @@ router.post('/:id/submit', authenticate, async (req, res) => {
     }
     const content = lines.join('\n');
 
-    // Titre = OBJET DE LA DEMANDE ou fallback
-    const title = (answers['OBJET DE LA DEMANDE'] || form.name || 'Demande').toString().toUpperCase().slice(0, 200);
+    // Titre = OBJET DE LA DEMANDE ou fallback, au format strict « LIEU : ACTION »
+    // (majuscules, lieu résolu en base prioritaire, INDÉTERMINÉ si aucun lieu).
+    const rawTitle = (answers['OBJET DE LA DEMANDE'] || form.name || 'Demande').toString();
+    const title = formatTicketTitle(rawTitle, locationName);
 
     const ticket = await prisma.ticket.create({
       data: {
