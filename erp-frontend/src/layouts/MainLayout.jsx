@@ -82,8 +82,7 @@ const platformItems = [
   { to: '/email-drafts', label: 'Centre de Validation', icon: MailCheck, color: 'text-amber-400', permission: 'emaildrafts.manage', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/inbox', label: 'Boîte mail', icon: Inbox, color: 'text-sky-400', permission: 'inbox.sync', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/knowledge-base', label: 'Base de connaissances', icon: BookOpen, color: 'text-purple-400', permission: null },
-  { to: '/requests', label: 'Demandes', icon: ClipboardList, color: 'text-emerald-400', permission: null },
-  { to: '/form-request', label: 'Demande reporting', icon: FileText, color: 'text-indigo-400', permission: null },
+  { to: '/demandes', label: 'Demandes', icon: ClipboardList, color: 'text-emerald-400', permission: null },
   { to: '/ticket-evolution', label: 'Évolution tickets', icon: TrendingUp, color: 'text-cyan-400', permission: 'aiweeklyreports.manage', fallbackRoles: ['ADMIN', 'TECHNICIAN', 'HOTLINE'] },
 ];
 
@@ -112,6 +111,11 @@ function getPageBreadcrumb(pathname) {
   const allItems = [...platformItems, ...orgItems, ...systemItems];
   const item = allItems.find((i) => i.to === pathname || (i.to !== '/' && pathname.startsWith(i.to)));
   if (!item) {
+    // Les deux sous-pages du menu « Demandes » (reporting / accès) partagent le
+    // même fil d'Ariane que le hub.
+    if (['/demandes', '/requests', '/form-request'].some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+      return { section: 'Plateforme', label: 'Demandes', icon: ClipboardList, color: 'text-emerald-400' };
+    }
     if (pathname.startsWith('/tickets/')) {
       return { section: 'Plateforme', label: 'Détail Ticket', icon: Ticket, color: 'text-amber-400' };
     }
@@ -896,6 +900,7 @@ const SHORTCUT_LABELS = {
   '/activity-logs': 'Journaux',
   '/technician-stats': 'Stats',
   '/settings': 'Paramètres',
+  '/demandes': 'Demandes',
 };
 const SHORTCUT_ICONS = {
   '/tickets': '🎫',
@@ -912,6 +917,7 @@ const SHORTCUT_ICONS = {
   '/activity-logs': '📋',
   '/technician-stats': '📈',
   '/settings': '⚙️',
+  '/demandes': '🗂️',
 };
 
 function PinnedShortcuts() {

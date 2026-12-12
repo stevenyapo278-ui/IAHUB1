@@ -238,9 +238,13 @@ export default function FormRequest({ kind } = {}) {
   if (!formDef && forms.length > 1) {
     return (
       <div className="p-6 max-w-3xl mx-auto space-y-6">
+        <button onClick={() => navigate('/demandes')}
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors">
+          <ChevronLeft className="w-3.5 h-3.5" /> Demandes
+        </button>
         <h1 className="text-xl font-bold text-on-surface flex items-center gap-2">
           {isRequestKind ? <ClipboardList className="w-6 h-6 text-primary" /> : <FileText className="w-6 h-6 text-primary" />}
-          {isRequestKind ? 'Demandes' : 'Formulaires de demande'}
+          {isRequestKind ? "Demande d'accès" : 'Demande de reporting'}
         </h1>
         <div className="grid gap-4">
           {forms.map((f) => (
@@ -261,8 +265,12 @@ export default function FormRequest({ kind } = {}) {
   }
 
   if (!formDef) return (
-    <div className="p-8 text-center text-sm text-on-surface-variant">
-      {isRequestKind ? 'Aucun type de demande disponible pour le moment.' : 'Aucun formulaire disponible.'}
+    <div className="p-8 text-center text-sm text-on-surface-variant space-y-3">
+      <p>{isRequestKind ? 'Aucun type de demande disponible pour le moment.' : 'Aucun formulaire disponible.'}</p>
+      <button onClick={() => navigate('/demandes')}
+        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline">
+        <ChevronLeft className="w-3.5 h-3.5" /> Retour aux demandes
+      </button>
     </div>
   );
 
@@ -270,6 +278,10 @@ export default function FormRequest({ kind } = {}) {
     <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-6">
       {/* Header */}
       <header className="space-y-3">
+        <button onClick={() => navigate('/demandes')}
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors">
+          <ChevronLeft className="w-3.5 h-3.5" /> Demandes
+        </button>
         <div className="flex items-start gap-3.5">
           <span
             className="w-11 h-11 rounded-2xl flex items-center justify-center text-xl text-white shrink-0 shadow-lg"

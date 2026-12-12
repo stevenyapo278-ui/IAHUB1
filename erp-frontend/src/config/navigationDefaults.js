@@ -17,6 +17,7 @@ const DEFAULT_VISIBILITY = {
   '/knowledge-base':     ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/requests':           ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/form-request':       ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/demandes':           ['REQUESTER', 'TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/ticket-evolution':   ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/teams':              ['ADMIN', 'SUPERADMIN'],
   '/users':              ['ADMIN', 'SUPERADMIN'],
