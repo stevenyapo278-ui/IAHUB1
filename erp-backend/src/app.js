@@ -381,6 +381,14 @@ if (isProduction) {
             },
         }));
 
+        // Un asset haché absent (build remplacé par un déploiement) doit répondre un 404
+        // franc et non caché : servir du HTML ou du JSON à la place d'un .css fait échouer
+        // le préchargement Vite (« Unable to preload CSS ») et bloque l'application.
+        app.get('/assets/*', (req, res) => {
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(404).type('text/plain').send('Asset introuvable');
+        });
+
         // Support React Router (SPA) by serving index.html for unknown routes
         app.get('*', (req, res, next) => {
             if (req.url.startsWith('/api') || req.url.includes('.')) {

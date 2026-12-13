@@ -1,6 +1,5 @@
 import { Component } from 'react';
-
-const RELOAD_FLAG = '__chunk_reload_pending';
+import { isChunkLoadError, reloadForStaleChunks } from '../utils/chunkReload';
 
 const ERROR_ILLUSTRATION = (
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" className="w-full h-full">
@@ -17,24 +16,11 @@ export default class ErrorBoundary extends Component {
   }
 
   static getDerivedStateFromError(error) {
-    const msg = String(error?.message || error || '');
-
-    // Détecter les erreurs de chunks Vite périmés → auto-reload sans afficher l'erreur
-    if (
-      msg.includes('Failed to fetch dynamically imported module') ||
-      msg.includes('Loading chunk') ||
-      msg.includes('Cannot find module') ||
-      msg.includes('is not defined') ||
-      msg.includes('is not a function')
-    ) {
-      // Anti-boucle : un seul reload par onglet
-      if (!sessionStorage.getItem(RELOAD_FLAG)) {
-        sessionStorage.setItem(RELOAD_FLAG, '1');
-        // Petit délai pour laisser le temps au flag d'être écrit
-        setTimeout(() => window.location.reload(), 100);
-        return { hasError: false, error: null, reloading: true };
-      }
-      sessionStorage.removeItem(RELOAD_FLAG);
+    // Détecter les assets Vite périmés (chunk JS ou CSS d'un build précédent) :
+    // rechargement automatique plutôt qu'un écran d'erreur bloquant.
+    // Le garde anti-boucle est partagé avec utils/chunkReload.js.
+    if (isChunkLoadError(error) && reloadForStaleChunks(error)) {
+      return { hasError: false, error: null, reloading: true };
     }
 
     return { hasError: true, error };
@@ -87,8 +73,14 @@ export default class ErrorBoundary extends Component {
             </p>
             <div className="flex items-center gap-3">
               <button
-                onClick={this.handleReset}
+                onClick={() => window.location.reload()}
                 className="px-5 py-2.5 rounded-xl btn-gradient font-semibold shadow-md shadow-primary/10 hover:shadow-lg transition-all duration-300 text-body-sm"
+              >
+                Recharger la page
+              </button>
+              <button
+                onClick={this.handleReset}
+                className="px-5 py-2.5 rounded-xl border border-outline-variant/60 text-on-surface font-semibold hover:bg-surface-container-high transition-all duration-300 text-body-sm"
               >
                 Réessayer
               </button>
