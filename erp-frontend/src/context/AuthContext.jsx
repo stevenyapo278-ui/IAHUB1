@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import api, { refreshAccessToken, clearClientSession } from '../api/client';
 import { setAccessToken } from '../api/tokenStore';
 import { saveSessionLocation, getSessionLocation, clearSessionLocation } from '../utils/sessionLocation';
+import { resetReleaseCache } from '../services/releases';
 
 const AuthContext = createContext(null);
 
@@ -60,7 +61,10 @@ export function AuthProvider({ children }) {
         // mémorisé et on laisse l'intercepteur retenter le refresh à la prochaine requête,
         // plutôt que de déconnecter tout le monde au moindre redémarrage de l'API.
         const status = err?.response?.status;
-        if (status === 401 || status === 404) persistUser(null);
+        if (status === 401 || status === 404) {
+          persistUser(null);
+          resetReleaseCache();
+        }
       } finally {
         if (!cancelled) setAuthReady(true);
       }
@@ -71,6 +75,9 @@ export function AuthProvider({ children }) {
   async function login(email, password) {
     const { data } = await api.post('/auth/login', { email, password });
     if (data?.token) setAccessToken(data.token);
+    // Nouvel utilisateur sur ce navigateur : le journal des nouveautés doit être
+    // relu pour SON compte, pas celui de la session précédente.
+    resetReleaseCache();
     persistUser(data.user);
     setAuthReady(true);
     return data.user;
@@ -91,6 +98,7 @@ export function AuthProvider({ children }) {
     // Purge le cache des réglages système : le prochain utilisateur sur ce navigateur
     // doit charger SA configuration de navigation, pas celle de l'utilisateur précédent.
     localStorage.removeItem('system_settings_cache');
+    resetReleaseCache();
     setUser(null);
   }
 

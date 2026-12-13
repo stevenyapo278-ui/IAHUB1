@@ -55,6 +55,9 @@ jobs:
       - name: Run lint (if configured)
         run: npx eslint src/ --ext .js 2>/dev/null || echo "ESLint non configuré, étape ignorée"
 
+      - name: Vérifier le versionnement et le journal des nouveautés
+        run: node scripts/release.js check
+
       - name: Run tests
         run: npm test
         env:

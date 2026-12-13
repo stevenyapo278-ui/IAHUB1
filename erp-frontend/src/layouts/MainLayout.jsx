@@ -50,6 +50,8 @@ import { useTheme } from '../context/ThemeContext';
 import { hasPermission } from '../utils/permissions';
 import ForcePasswordChange from '../components/ForcePasswordChange';
 import AccountModal from '../components/AccountModal';
+import WhatsNewModal from '../components/WhatsNewModal';
+import { useAppVersion } from '../hooks/useAppVersion';
 import { resolveAvatarUrl } from '../components/UserAvatar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GlobalSearch from '../components/GlobalSearch';
@@ -135,6 +137,9 @@ export default function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { settings: systemSettings, loading: settingsLoading } = useSystemSettings();
+
+  // Version publiée de la plateforme (journal des nouveautés)
+  const appVersion = useAppVersion();
 
   // Décoration Noël : source unique (localStorage + forçage admin)
   const xmas = useXmas();
@@ -553,7 +558,23 @@ export default function MainLayout() {
           </div>
           <div className="sidebar-user-info min-w-0 flex-1">
             <p className="text-xs font-medium text-on-surface truncate">{user?.fullName}</p>
-            <p className="text-[10px] text-on-surface-variant truncate capitalize">{user?.role?.toLowerCase()}</p>
+            <p className="flex items-center gap-1.5 text-[10px] text-on-surface-variant">
+              <span className="truncate capitalize">{user?.role?.toLowerCase()}</span>
+              {appVersion && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowUserMenu(false);
+                    navigate('/nouveautes');
+                  }}
+                  title={`Nouveautés de la version ${appVersion}`}
+                  className="shrink-0 rounded bg-surface-container px-1 py-px font-mono text-[9px] font-semibold text-on-surface-variant transition-colors hover:bg-primary/10 hover:text-primary"
+                >
+                  v{appVersion}
+                </button>
+              )}
+            </p>
           </div>
 
           {isSidebarExpanded && (
@@ -610,6 +631,13 @@ export default function MainLayout() {
               >
                 <UserCircle className="w-4 h-4" />
                 <span>Mon compte</span>
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); setShowUserMenu(false); navigate('/nouveautes'); }}
+                className="sidebar-dropdown-item flex items-center gap-2"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Nouveautés{appVersion ? ` · v${appVersion}` : ''}</span>
               </button>
               {canSeeSettings && (
                 <button
@@ -775,6 +803,9 @@ export default function MainLayout() {
       </div>
 
       {user?.mustChangePassword && <ForcePasswordChange />}
+
+      {/* « Quoi de neuf ? » — une seule fois par version et par utilisateur */}
+      <WhatsNewModal />
 
       {/* Mon compte — photo de profil, accessible à tous les utilisateurs */}
       <AccountModal

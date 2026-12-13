@@ -49,6 +49,7 @@ const FormRequest = lazy(() => import('./pages/FormRequest'));
 const RequestsHub = lazy(() => import('./pages/RequestsHub'));
 const ManagerApprovals = lazy(() => import('./pages/ManagerApprovals'));
 const ExplorerPage = lazy(() => import('./pages/ExplorerPage'));
+const WhatsNew = lazy(() => import('./pages/WhatsNew'));
 
 // Écran de chargement plein écran, centré — affiché pendant le chargement d'un chunk
 // (navigation) et le premier montage React. Même visuel que le boot loader d'index.html.
@@ -122,6 +123,8 @@ export default function App() {
             {/* URL inconnue (dont l'ancienne /network retirée) → dashboard */}
             <Route path="*" element={<Navigate to="/" replace />} />
             <Route path="portal" element={<Portal />} />
+            {/* Journal des nouveautés — accessible à tous les utilisateurs connectés */}
+            <Route path="nouveautes" element={<ProtectedRoute><WhatsNew /></ProtectedRoute>} />
             <Route path="chat" element={<ChatPage />} />
             <Route
               path="chat-monitor"

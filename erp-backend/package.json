@@ -1,6 +1,6 @@
 {
   "name": "erp-backend",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "ERP ITSM backend - Node.js/Express/Prisma/PostgreSQL",
   "main": "src/server.js",
   "type": "commonjs",
@@ -18,7 +18,11 @@
     "secrets:list": "node scripts/rotateSecrets.js list",
     "secrets:check": "node scripts/rotateSecrets.js check --max-age-days 90",
     "secrets:status": "node scripts/encryptSecrets.js status",
-    "secrets:encrypt": "node scripts/encryptSecrets.js encrypt"
+    "secrets:encrypt": "node scripts/encryptSecrets.js encrypt",
+    "release:new": "node scripts/release.js new",
+    "release:sync": "node scripts/release.js sync",
+    "release:check": "node scripts/release.js check",
+    "release:show": "node scripts/release.js show"
   },
   "dependencies": {
     "@google/genai": "^2.23.0",

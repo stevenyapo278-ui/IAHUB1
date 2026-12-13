@@ -1,0 +1,89 @@
+{
+  "currentVersion": "1.2.0",
+  "releases": [
+    {
+      "version": "1.2.0",
+      "date": "2026-12-13",
+      "title": "Demandes, validations et fiabilité",
+      "summary": "Un espace dédié aux demandes et à leur validation hiérarchique, un menu simplifié et une application qui se rétablit seule après un déploiement.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Nouvelle fenêtre « Quoi de neuf ? » à la connexion : les évolutions de la plateforme sont présentées une seule fois, avec un historique complet accessible depuis votre profil."
+        },
+        {
+          "type": "feat",
+          "text": "Nouvel espace « Validations » : les supérieurs retrouvent toutes les demandes en attente de leur décision, sans rechercher l'e-mail de notification."
+        },
+        {
+          "type": "feat",
+          "text": "Formulaires de demande : validation hiérarchique systématique, supérieur choisi parmi les comptes de la plateforme, décision réservée au destinataire connecté."
+        },
+        {
+          "type": "feat",
+          "text": "« Personnes en copie » sélectionnées dans la liste des comptes : elles reçoivent l'information sans pouvoir décider."
+        },
+        {
+          "type": "feat",
+          "text": "Les demandes créées par formulaire suivent la nomenclature « LIEU : ACTION » et sont rattachées au service du demandeur."
+        },
+        {
+          "type": "improve",
+          "text": "Menu latéral unifié « Demandes » : un seul point d'entrée vers les formulaires et les suivis."
+        },
+        {
+          "type": "improve",
+          "text": "Page de décision de validation entièrement redessinée, avec le contenu du formulaire présenté en sections lisibles."
+        },
+        {
+          "type": "improve",
+          "text": "Recherche documentaire plus pertinente : fusion des résultats vectoriels et plein texte."
+        },
+        {
+          "type": "fix",
+          "text": "Après un déploiement, l'application se recharge automatiquement au lieu d'afficher une erreur de fichier introuvable."
+        },
+        {
+          "type": "fix",
+          "text": "Les options des champs de formulaire acceptent de nouveau les espaces et les retours à la ligne."
+        }
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-01",
+      "title": "Sécurité et exploitation",
+      "summary": "Renforcement des sessions, protection des secrets stockés et outils de mesure de la recherche.",
+      "highlights": [
+        {
+          "type": "security",
+          "text": "Sessions renforcées : rotation du jeton de rafraîchissement, plafond de sessions simultanées et expiration automatique après inactivité."
+        },
+        {
+          "type": "security",
+          "text": "Chiffrement au repos des secrets techniques (clés API, identifiants des comptes de messagerie)."
+        },
+        {
+          "type": "feat",
+          "text": "Évaluation de la qualité de la recherche documentaire (hit@k, rappel, MRR, nDCG) avec comparaison à une référence."
+        }
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-11-15",
+      "title": "Mise en service de l'IA Hub",
+      "summary": "Première version exploitable de la plateforme.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Gestion des tickets, synchronisation GLPI, boîte de messagerie unifiée et assistance IA."
+        },
+        {
+          "type": "feat",
+          "text": "Rôles et permissions fines, journal d'audit et tableaux de bord."
+        }
+      ]
+    }
+  ]
+}

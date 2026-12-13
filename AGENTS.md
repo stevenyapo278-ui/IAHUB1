@@ -151,6 +151,19 @@ React, React Router, Axios (via `api/` wrapper), SWR for data fetching, Tailwind
 2. Frontend: lint (ignored if not configured) → `npm run build`
 3. MCP GLPI: `tsc --noEmit` → `npm run build`
 
+## Versionnement et nouveautés (obligatoire)
+
+Chaque modification livrable est associée à une version et à une note visible par les utilisateurs.
+
+- **Source de vérité** : `erp-backend/src/data/releases.json` (`currentVersion` + `releases`, triées de la plus récente à la plus ancienne). `CHANGELOG.md` est **généré** (ne jamais l'éditer à la main).
+- **Toute modification** (fonctionnalité, correction, changement de comportement) doit, dans le **même commit** : compléter `releases.json`, incrémenter la version SemVer (`PATCH` correction, `MINOR` fonctionnalité rétrocompatible, `MAJOR` rupture), puis lancer `npm run release:sync`. Le message de commit mentionne la version, ex. `feat(validations): espace de validation (v1.3.0)`.
+- **Types de nouveauté** : `feat`, `improve`, `fix`, `security`. Textes en français, orientés bénéfice utilisateur.
+- **CI** : `node scripts/release.js check` échoue si `releases.json` est invalide, si un `package.json` diverge ou si `CHANGELOG.md` n'est pas régénéré.
+- **Commande rapide** : `npm run release:new -- 1.3.0 "Titre"` puis compléter les `highlights` et `npm run release:sync`.
+- **Fenêtre « Quoi de neuf ? »** : `GET /api/releases/current` renvoie `unseen` (uniquement les versions postérieures à `User.lastSeenVersion` ; `null` → dernière version seulement). La fermeture appelle `POST /api/releases/seen` (persisté par utilisateur, jamais régressif, garde `localStorage`). Ne jamais notifier deux fois un utilisateur qui a déjà vu la version. La fenêtre est désactivée tant que `mustChangePassword` est vrai.
+- **Page** : `/nouveautes` (historique complet, tous rôles) ; badge de version dans la sidebar + entrée « Nouveautés » du menu utilisateur.
+- Détails : `docs/VERSIONING.md`.
+
 ## Conventions
 - Code: English identifiers, French comments and documentation
 - Backend: CommonJS (`require`/`module.exports`)
