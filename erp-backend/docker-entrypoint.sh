@@ -97,7 +97,38 @@ npx prisma migrate resolve --applied 20260908120000_add_requester_ids_array 2>/d
 set -e
 
 echo "Migration de la base de données..."
+# Pré-vol RAG : la migration 20261213090000 réécrit les tables de chunks (colonne
+# GÉNÉRÉE `searchVector`). Coût mesuré : ~110 s pour 100 000 chunks de mail, pendant
+# lesquelles les écritures/lectures de ces tables sont bloquées. On annonce le volume
+# pour que la lenteur du démarrage soit explicable dans les logs.
+COL_RAG=$(PGCONNECT_TIMEOUT=5 psql "${PG_URL}" -t -A -c "SELECT count(*) FROM information_schema.columns WHERE column_name IN ('contextHeader','searchVector') AND table_name IN ('KnowledgeChunk','EmailRagChunk')" 2>/dev/null || echo 0)
+if [ "$COL_RAG" != "4" ]; then
+  EST=$(PGCONNECT_TIMEOUT=5 psql "${PG_URL}" -t -A -c "SELECT relname || ': ' || GREATEST(reltuples,0)::bigint || ' lignes' FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND relname IN ('EmailRagChunk','KnowledgeChunk')" 2>/dev/null | tr '\n' ' ')
+  echo "Colonnes RAG absentes — réécriture des tables de chunks (${EST})…"
+fi
+
 npx prisma migrate deploy || echo "⚠️  migrate deploy a échoué (DB drift ou migration manquante), on continue avec le schéma existant"
+
+# Garde-fou : `migrate deploy` ci-dessus tolère l'échec, mais le code applicatif, lui,
+# ÉCRIT `contextHeader` et LIT `searchVector`. Sans ces colonnes, la recherche RAG
+# (chatbot, vocal, base de connaissances) échoue en SQL et l'indexation des mails
+# journalise des erreurs. On ne refuse PAS de démarrer pour autant : sur un déploiement
+# mono-conteneur sans healthcheck (Dokploy), `restart: always` transformerait un RAG
+# dégradé en plateforme totalement indisponible — alors que les tickets, eux, continuent
+# de fonctionner (l'indexation RAG est fire-and-forget). On crie donc très fort.
+COL_RAG=$(PGCONNECT_TIMEOUT=5 psql "${PG_URL}" -t -A -c "SELECT count(*) FROM information_schema.columns WHERE column_name IN ('contextHeader','searchVector') AND table_name IN ('KnowledgeChunk','EmailRagChunk')" 2>/dev/null || echo 0)
+if [ "$COL_RAG" != "4" ]; then
+  echo "############################################################"
+  echo "#  ATTENTION : COLONNES RAG MANQUANTES ($COL_RAG/4)          #"
+  echo "#  Migration 20261213090000_contextual_chunk_headers      #"
+  echo "#  NON appliquée : la recherche RAG est HORS SERVICE.      #"
+  echo "#  Tickets et mails continuent de fonctionner.            #"
+  echo "#  Correctif : npx prisma migrate deploy                  #"
+  echo "#  (si une tentative précédente a échoué :                #"
+  echo "#   npx prisma migrate resolve --rolled-back \\            #"
+  echo "#     20261213090000_contextual_chunk_headers)            #"
+  echo "############################################################"
+fi
 
 echo "Génération du client Prisma..."
 npx prisma generate 2>&1 || echo "⚠️  prisma generate a échoué, on utilise le client pré-généré"

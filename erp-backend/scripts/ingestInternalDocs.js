@@ -122,15 +122,15 @@ async function ingestDoc(doc) {
 
     if (vectorLiteral) {
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, embedding, "createdAt")
-         VALUES (DEFAULT, $1, $2, $3, $4::vector, now())`,
-        document.id, i, chunks[i], vectorLiteral,
+        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, "contextHeader", embedding, "createdAt")
+         VALUES (DEFAULT, $1, $2, $3, $4, $5::vector, now())`,
+        document.id, i, chunks[i], metaLine, vectorLiteral,
       );
     } else {
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, embedding, "createdAt")
-         VALUES (DEFAULT, $1, $2, $3, NULL, now())`,
-        document.id, i, chunks[i],
+        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, "contextHeader", embedding, "createdAt")
+         VALUES (DEFAULT, $1, $2, $3, $4, NULL, now())`,
+        document.id, i, chunks[i], metaLine,
       );
     }
   }

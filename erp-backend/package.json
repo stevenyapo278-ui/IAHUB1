@@ -9,6 +9,7 @@
     "start": "node src/server.js",
     "test": "jest",
     "eval:account-provisioning": "node scripts/evalAccountProvisioning.js",
+    "eval:rag": "node scripts/evalRag.js",
     "budibase:setup": "node scripts/setupBudibase.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

@@ -1,6 +1,12 @@
 const prisma = require('../prismaClient');
 const { generateEmbedding, toVectorLiteral } = require('../utils/embeddings');
 const { rerank, listRerankCandidates } = require('../utils/reranking');
+const { buildEmailContextHeader, buildEmbeddingText } = require('../utils/chunkContext');
+const {
+  fuseHybridResults,
+  applyRelevanceFloors,
+  retrievalCandidateLimit,
+} = require('../utils/hybridFusion');
 
 // ── Helpers ───────────────────────────────────────────────────────────
 function stripHtml(html) {
@@ -71,13 +77,24 @@ async function indexIncomingEmail(emailId) {
   if (!email) return null;
   const content = buildIncomingEmailContent(email);
   const chunks = chunkText(content);
+  // En-tête contextuel rejoué sur CHAQUE chunk : au-delà du premier, un long mail
+  // ne contient plus l'objet ni l'expéditeur, et devenait donc introuvable par
+  // mots-clés (« le mail de Jean sur la caisse »).
+  const contextHeader = buildEmailContextHeader({
+    subject: email.subject,
+    fromName: email.fromName,
+    fromEmail: email.fromEmail,
+    receivedAt: email.receivedAt,
+  });
   // Supprimer anciens chunks
   await prisma.emailRagChunk.deleteMany({ where: { sourceType: 'INCOMING_EMAIL', sourceId: emailId } });
   for (let i = 0; i < chunks.length; i++) {
     const chunkContent = chunks[i];
     let embedding = null;
     try {
-      const vector = await generateEmbedding(chunkContent);
+      // On embedde l'en-tête + le texte (Contextual Embeddings), mais on stocke le
+      // texte brut dans `content` pour ne pas polluer le prompt de génération.
+      const vector = await generateEmbedding(buildEmbeddingText(contextHeader, chunkContent));
       embedding = toVectorLiteral(vector);
     } catch (e) {
       console.warn(`[emailRag] embedding INCOMING_EMAIL ${emailId} chunk ${i} échoué:`, e.message);
@@ -98,13 +115,13 @@ async function indexIncomingEmail(emailId) {
     };
     if (embedding) {
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, embedding, metadata, "createdAt", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5::vector, $6::jsonb, now(), now())`,
-        'INCOMING_EMAIL', emailId, i, chunkContent, embedding, JSON.stringify(metadata)
+        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, "contextHeader", embedding, metadata, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6::vector, $7::jsonb, now(), now())`,
+        'INCOMING_EMAIL', emailId, i, chunkContent, contextHeader, embedding, JSON.stringify(metadata)
       );
     } else {
       await prisma.emailRagChunk.create({
-        data: { sourceType: 'INCOMING_EMAIL', sourceId: emailId, chunkIndex: i, content: chunkContent, metadata },
+        data: { sourceType: 'INCOMING_EMAIL', sourceId: emailId, chunkIndex: i, content: chunkContent, contextHeader, metadata },
       });
     }
   }
@@ -116,12 +133,17 @@ async function indexTicketMessage(messageId) {
   if (!msg) return null;
   const content = buildTicketMessageContent(msg);
   const chunks = chunkText(content);
+  const contextHeader = buildEmailContextHeader({
+    subject: msg.subject,
+    fromEmail: msg.sender,
+    receivedAt: msg.timestamp,
+  });
   await prisma.emailRagChunk.deleteMany({ where: { sourceType: 'TICKET_MESSAGE', sourceId: messageId } });
   for (let i = 0; i < chunks.length; i++) {
     const chunkContent = chunks[i];
     let embedding = null;
     try {
-      const vector = await generateEmbedding(chunkContent);
+      const vector = await generateEmbedding(buildEmbeddingText(contextHeader, chunkContent));
       embedding = toVectorLiteral(vector);
     } catch (e) {
       console.warn(`[emailRag] embedding TICKET_MESSAGE ${messageId} chunk ${i} échoué:`, e.message);
@@ -137,13 +159,13 @@ async function indexTicketMessage(messageId) {
     };
     if (embedding) {
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, embedding, metadata, "createdAt", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5::vector, $6::jsonb, now(), now())`,
-        'TICKET_MESSAGE', messageId, i, chunkContent, embedding, JSON.stringify(metadata)
+        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, "contextHeader", embedding, metadata, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6::vector, $7::jsonb, now(), now())`,
+        'TICKET_MESSAGE', messageId, i, chunkContent, contextHeader, embedding, JSON.stringify(metadata)
       );
     } else {
       await prisma.emailRagChunk.create({
-        data: { sourceType: 'TICKET_MESSAGE', sourceId: messageId, chunkIndex: i, content: chunkContent, metadata },
+        data: { sourceType: 'TICKET_MESSAGE', sourceId: messageId, chunkIndex: i, content: chunkContent, contextHeader, metadata },
       });
     }
   }
@@ -212,12 +234,14 @@ async function backfillEmailRag({ batchSize = 30 } = {}) {
   // Second lot borné (batchSize par passage) : idempotent, le passage suivant
   // prend la suite, et le compteur final reflète ce qui reste encore à réparer.
   const nullChunks = await prisma.$queryRawUnsafe(
-    `SELECT id, content FROM "EmailRagChunk" WHERE embedding IS NULL ORDER BY id LIMIT $1`,
+    `SELECT id, content, "contextHeader" FROM "EmailRagChunk" WHERE embedding IS NULL ORDER BY id LIMIT $1`,
     batchSize
   );
   for (const c of nullChunks || []) {
     try {
-      const vector = await generateEmbedding(c.content);
+      // Même texte que l'indexation d'origine (en-tête contextuel inclus), sinon le
+      // vecteur réparé ne chercherait plus la même chose que la colonne `searchVector`.
+      const vector = await generateEmbedding(buildEmbeddingText(c.contextHeader, c.content));
       await prisma.$executeRawUnsafe(
         `UPDATE "EmailRagChunk" SET embedding = $1::vector, "updatedAt" = now() WHERE id = $2 AND embedding IS NULL`,
         toVectorLiteral(vector), c.id
@@ -313,13 +337,12 @@ async function searchEmailRag(query, opts = {}) {
 
   const rerankCandidates = await listRerankCandidates();
   const hasActiveReranker = rerankCandidates.length > 0;
-  const dbLimit = hasActiveReranker ? Math.max(30, topK * 3) : Math.min(topK * 4, 30);
+  // Pool par retriever : large si un reranker affine ensuite (100), sinon ~4×topK.
+  const candidateLimit = retrievalCandidateLimit(topK, hasActiveReranker);
 
-  // Filtres metadata JSONB — construits par branche, car l'index des
-  // placeholders dépend des paramètres déjà consommés ($1/$2/$3).
-  //   hybride  : $1=embedding, $2=query,  $3=limit  → filtres $4...
-  //   vecteur  : $1=embedding,              $2=limit  → filtres $3...
-  //   FTS seul : $1=query,                  $2=limit  → filtres $3...
+  // Filtres metadata JSONB — construits une seule fois, puis rejoués à l'identique
+  // sur les DEUX retrieveurs (colonnes identiques, donc mêmes valeurs).
+  //   $1 = embedding | requête, $2 = LIMIT, filtres à partir de $3 dans tous les cas.
   const buildFilters = (startIdx) => {
     const conditions = [];
     const values = [];
@@ -406,73 +429,91 @@ async function searchEmailRag(query, opts = {}) {
     }
   }
 
+  // ── Deux retrieveurs indépendants, chacun indexable ──
+  // Vecteur : ORDER BY brut sur l'opérateur <=> pour que l'index HNSW serve.
+  // Lexical : ts_rank_cd sur la colonne GÉNÉRÉE `searchVector`, qui inclut l'en-tête
+  // contextuel (objet/expéditeur/date/fichier) — sinon les chunks 2..n d'un long mail
+  // ne contiennent ni objet ni expéditeur et échappent à toute recherche par mots-clés.
+  const vectorSql = `
+    SELECT id, "sourceType", "sourceId", "chunkIndex", content, metadata, "createdAt",
+           1 - (embedding <=> $1::vector) AS similarity
+      FROM "EmailRagChunk"
+     WHERE embedding IS NOT NULL`;
+  // L'expression tsquery est paramétrable : la requête stricte est un ET de tous les
+  // lexèmes (comportement de plainto_tsquery), la version relâchée un OU des mêmes
+  // lexèmes stemmés. Voir le repli FTS plus bas.
+  const STRICT_TEXT_QUERY = "plainto_tsquery('french', $1)";
+  const RELAXED_TEXT_QUERY = "replace(plainto_tsquery('french', $1)::text, ' & ', ' | ')::tsquery";
+  const textSqlFor = (queryExpr) => `
+    SELECT id, "sourceType", "sourceId", "chunkIndex", content, metadata, "createdAt",
+           ts_rank_cd("searchVector", ${queryExpr}) AS text_rank
+      FROM "EmailRagChunk"
+     WHERE "searchVector" @@ ${queryExpr}`;
+  const textSql = textSqlFor(STRICT_TEXT_QUERY);
+
+  // `where` porte déjà son préfixe WHERE : on le fusionne avec la condition de base.
+  const withFilters = (sql, whereClause) => (
+    whereClause ? `${sql} AND ${whereClause.replace(/^WHERE\s+/, '')}` : sql
+  );
+
   let results;
   if (embedding && useHybrid) {
-    // $1=embedding, $2=query, $3=limit, $4=minScore, filtres $5...
-    const { where, values } = buildFilters(5);
-    results = await prisma.$queryRawUnsafe(
-      `SELECT * FROM (
-         SELECT id, "sourceType", "sourceId", "chunkIndex", content, metadata, "createdAt",
-                 1 - (embedding <=> $1::vector) AS similarity,
-                 ts_rank(to_tsvector('french', content), plainto_tsquery('french', $2)) AS text_rank,
-                 (0.7 * (1 - (embedding <=> $1::vector)) + 0.3 * ts_rank(to_tsvector('french', content), plainto_tsquery('french', $2))) AS combined_score
-          FROM "EmailRagChunk"
-          ${where}
-          ORDER BY combined_score DESC
-          LIMIT $3
-       ) t WHERE t.combined_score >= $4`,
-      embedding, query, dbLimit, minScore, ...values
-    );
+    // $1 = embedding | requête, $2 = LIMIT, filtres à partir de $3.
+    const { where, values } = buildFilters(3);
+    const [vectorRows, textRows] = await Promise.all([
+      prisma.$queryRawUnsafe(
+        `${withFilters(vectorSql, where)} ORDER BY embedding <=> $1::vector LIMIT $2`,
+        embedding, candidateLimit, ...values
+      ),
+      prisma.$queryRawUnsafe(
+        `${withFilters(textSql, where)} ORDER BY text_rank DESC LIMIT $2`,
+        query, candidateLimit, ...values
+      ),
+    ]);
+    results = fuseHybridResults({
+      // La queue du vecteur (similarité très basse) est écartée AVANT la fusion :
+      // sinon un chunk hors sujet gagne un rang et parasite le classement RRF.
+      vectorRows: (vectorRows || []).filter((row) => Number(row.similarity) >= minVectorScore),
+      textRows: textRows || [],
+    });
   } else if (embedding) {
-    // $1=embedding, $2=limit, $3=minVectorScore, filtres $4...
-    const { where, values } = buildFilters(4);
-    results = await prisma.$queryRawUnsafe(
-      `SELECT * FROM (
-         SELECT id, "sourceType", "sourceId", "chunkIndex", content, metadata, "createdAt",
-                 1 - (embedding <=> $1::vector) AS similarity,
-                 0 AS text_rank,
-                 (1 - (embedding <=> $1::vector)) AS combined_score
-          FROM "EmailRagChunk"
-          ${where}
-          ORDER BY combined_score DESC
-          LIMIT $2
-       ) t WHERE t.combined_score >= $3`,
-      embedding, dbLimit, minVectorScore, ...values
+    // Vectoriel pur : un seul retriever, l'ordre RRF équivaut à l'ordre de similarité.
+    const { where, values } = buildFilters(3);
+    const vectorRows = await prisma.$queryRawUnsafe(
+      `${withFilters(vectorSql, where)} ORDER BY embedding <=> $1::vector LIMIT $2`,
+      embedding, candidateLimit, ...values
     );
+    results = fuseHybridResults({
+      vectorRows: (vectorRows || []).filter((row) => Number(row.similarity) >= minVectorScore),
+    });
   } else {
-    // Fallback FTS pur si pas d'embedding : $1=query, $2=limit, filtres $3...
+    // Fallback FTS pur si pas d'embedding : $1 = requête, $2 = LIMIT, filtres $3...
     // On filtre avec l'opérateur @@ (vrai booléen de correspondance) et NON avec
     // ts_rank > 0 : ts_rank renvoie 1e-20 (epsilon interne) au lieu de 0 pour une
     // absence de correspondance, ce qui ferait passer des chunks hors sujet.
     const { where, values } = buildFilters(3);
-    const matchPredicate = `to_tsvector('french', content) @@ plainto_tsquery('french', $1)`;
-    // `where` contient déjà le préfixe WHERE
-    const innerWhere = where ? `${where} AND ${matchPredicate}` : `WHERE ${matchPredicate}`;
-    results = await prisma.$queryRawUnsafe(
-      `SELECT id, "sourceType", "sourceId", "chunkIndex", content, metadata, "createdAt",
-              0 AS similarity,
-              ts_rank(to_tsvector('french', content), plainto_tsquery('french', $1)) AS text_rank,
-              ts_rank(to_tsvector('french', content), plainto_tsquery('french', $1)) AS combined_score
-       FROM "EmailRagChunk"
-       ${innerWhere}
-       ORDER BY text_rank DESC
-       LIMIT $2`,
-      query, dbLimit, ...values
+    let textRows = await prisma.$queryRawUnsafe(
+      `${withFilters(textSql, where)} ORDER BY text_rank DESC LIMIT $2`,
+      query, candidateLimit, ...values
     );
+    // Relâchement de requête : la forme stricte exige que TOUS les mots de la question
+    // soient dans le MÊME fragment. Sur une vraie question (« comment créer un compte
+    // pour un nouvel arrivant ») elle ne renvoie donc souvent RIEN, et le chatbot
+    // répondrait « aucun résultat » alors que le corpus contient la réponse.
+    // On retente en OU (mêmes lexèmes, opérateur remplacé) uniquement quand le strict
+    // est vide : aucun risque de dégrader les cas qui fonctionnaient déjà.
+    if (!textRows || textRows.length === 0) {
+      textRows = await prisma.$queryRawUnsafe(
+        `${withFilters(textSqlFor(RELAXED_TEXT_QUERY), where)} ORDER BY text_rank DESC LIMIT $2`,
+        query, candidateLimit, ...values
+      );
+    }
+    results = fuseHybridResults({ textRows: textRows || [] });
   }
 
-  // Coupe relative : supprime la queue longue de résultats faibles, tout en
-  // gardant le(s) meilleur(s) même si leurs scores absolus sont modestes.
-  // Indispensable car la distribution des scores varie selon le modèle d'embedding.
-  let finalResults = results;
-  if (results.length > 1 && relativeFloor > 0) {
-    const best = Math.max(...results.map((r) => Number(r.combined_score) || 0));
-    if (best > 0) {
-      const cut = best * relativeFloor;
-      const kept = results.filter((r) => (Number(r.combined_score) || 0) >= cut);
-      finalResults = kept.length > 0 ? kept : results.slice(0, 1);
-    }
-  }
+  // Seuils : plancher absolu puis coupe relative (indispensable, la distribution des
+  // scores varie selon le modèle d'embedding).
+  let finalResults = applyRelevanceFloors(results, { minScore, relativeFloor });
 
   // Reranking
   if (hasActiveReranker && finalResults.length > 0) {

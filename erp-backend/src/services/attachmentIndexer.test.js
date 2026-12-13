@@ -106,12 +106,17 @@ describe('indexTicketAttachment', () => {
       })
     );
     expect(prisma.emailRagChunk.deleteMany).toHaveBeenCalledWith({ where: { sourceType: 'ATTACHMENT', sourceId: 42 } });
-    const [sql, sourceType, sourceId, chunkIndex, content, , metadata] = prisma.$executeRawUnsafe.mock.calls[0];
+    const [sql, sourceType, sourceId, chunkIndex, content, contextHeader, , metadata] = prisma.$executeRawUnsafe.mock.calls[0];
     expect(sql).toContain('"EmailRagChunk"');
+    expect(sql).toContain('"contextHeader"');
     expect(sourceType).toBe('ATTACHMENT');
     expect(sourceId).toBe(42);
     expect(chunkIndex).toBe(0);
     expect(content).toContain('imprimante hors service');
+    // En-tête contextuel : le chunk d'une pièce jointe doit rester rattachable
+    // à son mail d'origine et à son fichier, même hors du premier fragment.
+    expect(contextHeader).toContain('Objet: Panne caisse');
+    expect(contextHeader).toContain('Fichier: rapport.pdf');
     const meta = JSON.parse(metadata);
     expect(meta).toMatchObject({ ticketId: 7, attachmentId: 42, filename: 'rapport.pdf', source: 'TicketAttachment' });
     expect(generateEmbedding).toHaveBeenCalled();

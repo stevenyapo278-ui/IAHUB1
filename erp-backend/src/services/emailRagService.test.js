@@ -205,6 +205,48 @@ describe('indexIncomingEmail', () => {
     prisma.incomingEmail.findUnique.mockResolvedValue(null);
     await expect(indexIncomingEmail(999)).resolves.toBeNull();
   });
+
+  // Contextual Retrieval : l'en-tête est préfixé pour l'embedding ET stocké pour BM25.
+  it('préfixe l’embedding de l’en-tête contextuel et le persiste sur le chunk', async () => {
+    prisma.incomingEmail.findUnique.mockResolvedValue({
+      id: 12,
+      subject: 'Panne caisse',
+      fromName: 'Jean',
+      fromEmail: 'jean@x.ci',
+      bodyPreview: 'La caisse ne démarre plus',
+      receivedAt: new Date('2026-03-04T08:00:00Z'),
+    });
+    prisma.$executeRawUnsafe.mockResolvedValue(1);
+
+    await indexIncomingEmail(12);
+
+    expect(generateEmbedding).toHaveBeenCalledWith(expect.stringContaining('Objet: Panne caisse'));
+    const call = prisma.$executeRawUnsafe.mock.calls[0];
+    expect(call[0]).toContain('"contextHeader"');
+    const contextHeader = call.slice(1)[4];
+    expect(contextHeader).toContain('Objet: Panne caisse');
+    expect(contextHeader).toContain('De: Jean <jean@x.ci>');
+    expect(contextHeader).toContain('Date: 2026-03-04');
+    // Le texte stocké reste brut : l'en-tête ne pollue pas le prompt de génération.
+    expect(call.slice(1)[3]).not.toContain('Document:');
+  });
+
+  it('applique l’en-tête à TOUS les chunks d’un mail long', async () => {
+    prisma.incomingEmail.findUnique.mockResolvedValue({
+      id: 13,
+      subject: 'Incident majeur',
+      fromEmail: 'support@x.ci',
+      bodyPreview: 'x'.repeat(4000),
+    });
+    prisma.$executeRawUnsafe.mockResolvedValue(1);
+
+    const chunks = await indexIncomingEmail(13);
+
+    expect(chunks).toBeGreaterThan(1);
+    const headers = prisma.$executeRawUnsafe.mock.calls.map((call) => call.slice(1)[4]);
+    expect(headers).toHaveLength(chunks);
+    for (const header of headers) expect(header).toContain('Objet: Incident majeur');
+  });
 });
 
 describe('searchEmailRag', () => {
@@ -266,13 +308,14 @@ describe('searchEmailRag', () => {
 
   it('repli métadonnées : le filtre fromEmail suffit et le tri suit la date de réception', async () => {
     prisma.$queryRawUnsafe
-      .mockResolvedValueOnce([]) // recherche hybride : aucun résultat sous le seuil
+      .mockResolvedValueOnce([]) // retriever vecteur : aucun résultat
+      .mockResolvedValueOnce([]) // retriever plein texte : aucun résultat
       .mockResolvedValueOnce([{ id: 42, content: 'Objet: Dernier point' }]);
 
     const res = await searchEmailRag('dernier mail', { fromEmail: 'informatique_s2p', topK: 5 });
 
     expect(res).toHaveLength(1);
-    const call = prisma.$queryRawUnsafe.mock.calls[1];
+    const call = prisma.$queryRawUnsafe.mock.calls[2];
     const sql = call[0];
     expect(sql).toContain('COALESCE(("metadata"->>\'receivedAt\')::timestamp');
     expect(sql).toContain('ORDER BY COALESCE');
@@ -282,102 +325,174 @@ describe('searchEmailRag', () => {
     expect(call.slice(1)).toEqual([5, '%informatique_s2p%']);
   });
 
-  it('mode hybride : les filtres démarrent à $5 (après embedding, query, limit, seuil)', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([]);
+  it('mode hybride : deux retrieveurs indexables, filtres démarrant à $3', async () => {
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ id: 1, similarity: 0.9 }])
+      .mockResolvedValueOnce([]);
     await searchEmailRag('caisse', { fromEmail: 'jean' });
-    const call = prisma.$queryRawUnsafe.mock.calls[0];
-    const sql = call[0];
-    const params = call.slice(1);
-    expect(sql).toContain('ILIKE $5');
-    expect(sql).toContain('LIMIT $3');
-    // $1 embedding, $2 query, $3 limit, $4 seuil, puis $5 le filtre
-    expect(params).toHaveLength(5);
-    expect(params[4]).toBe('%jean%');
+
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    const [vectorCall, textCall] = prisma.$queryRawUnsafe.mock.calls;
+
+    // Vecteur : tri brut sur <=> (index HNSW) — plus de ORDER BY sur un score calculé.
+    expect(vectorCall[0]).toContain('ORDER BY embedding <=> $1::vector');
+    expect(vectorCall[0]).toContain('embedding IS NOT NULL');
+    expect(vectorCall[0]).toContain('LIMIT $2');
+    expect(vectorCall[0]).toContain('ILIKE $3');
+
+    // Plein texte : colonne générée (en-tête contextuel inclus), tri par ts_rank_cd.
+    expect(textCall[0]).toContain('ts_rank_cd("searchVector"');
+    expect(textCall[0]).toContain('"searchVector" @@ plainto_tsquery');
+    expect(textCall[0]).toContain('ORDER BY text_rank DESC');
+    expect(textCall[0]).toContain('LIMIT $2');
+    expect(textCall[0]).toContain('ILIKE $3');
+
+    expect(vectorCall.slice(1)).toEqual(['[0.01]', 30, '%jean%']);
+    expect(textCall.slice(1)).toEqual(['caisse', 30, '%jean%']);
   });
 
   it('deux filtres et plus doivent rester numérotés séquentiellement', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ id: 1, similarity: 0.9 }])
+      .mockResolvedValueOnce([]);
     await searchEmailRag('caisse', { fromEmail: 'jean', ticketId: 7, direction: 'INBOUND' });
-    const call = prisma.$queryRawUnsafe.mock.calls[0];
-    const sql = call[0];
-    const params = call.slice(1);
-    expect(sql).toContain('ILIKE $5');
-    expect(sql).toContain("'ticketId')::int = $6");
-    expect(sql).toContain("'direction' = $7");
-    expect(params).toHaveLength(7);
-    expect(params[5]).toBe(7);
-    expect(params[6]).toBe('INBOUND');
+    const [vectorCall] = prisma.$queryRawUnsafe.mock.calls;
+    expect(vectorCall[0]).toContain('ILIKE $3');
+    expect(vectorCall[0]).toContain("'ticketId')::int = $4");
+    expect(vectorCall[0]).toContain("'direction' = $5");
+    expect(vectorCall.slice(1)).toEqual(['[0.01]', 30, '%jean%', 7, 'INBOUND']);
   });
 
   it('inclut la fin de journée pour dateTo', async () => {
     prisma.$queryRawUnsafe.mockResolvedValue([]);
     await searchEmailRag('caisse', { dateTo: '2026-09-20' });
     const params = prisma.$queryRawUnsafe.mock.calls[0].slice(1);
-    expect(params[4]).toContain('23:59:59.999');
+    expect(params[2]).toContain('23:59:59.999');
   });
 
-  it('fallback FTS quand aucun embedding : utilise @@ et pas ts_rank > 0', async () => {
+  it('fallback FTS quand aucun embedding : @@ et pas ts_rank > 0', async () => {
     generateEmbedding.mockRejectedValue(new Error('pas de fournisseur'));
-    prisma.$queryRawUnsafe.mockResolvedValue([]);
+    // 1er appel = retriever plein texte ; 2e = repli métadonnées (aucun résultat)
+    prisma.$queryRawUnsafe.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
     await searchEmailRag('caisse', {});
+
     const sql = prisma.$queryRawUnsafe.mock.calls[0][0];
     expect(sql).toContain("@@ plainto_tsquery('french', $1)");
-    expect(sql).not.toMatch(/text_rank\s*>\s*0/);  });
+    expect(sql).not.toContain('<=> $1::vector'); // aucun retriever vecteur sans embedding
+    expect(sql).not.toMatch(/text_rank\s*>\s*0/);
+  });
+
+  // plainto_tsquery est un ET : une question en langage naturel exige que TOUS ses mots
+  // soient dans le même fragment, ce qui ne renvoie souvent rien. Sans ce relâchement,
+  // une panne du fournisseur d'embedding vidait complètement les réponses du chatbot.
+  it('relâche en OU quand la forme stricte ne renvoie rien', async () => {
+    generateEmbedding.mockRejectedValue(new Error('pas de fournisseur'));
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([]) // strict : aucun fragment ne contient tous les mots
+      .mockResolvedValueOnce([{ id: 5, text_rank: 0.2 }]); // relâché : un fragment remonte
+
+    const res = await searchEmailRag('le serveur principal ne repond plus', {});
+
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    const [strictCall, relaxedCall] = prisma.$queryRawUnsafe.mock.calls;
+    expect(strictCall[0]).toContain("@@ plainto_tsquery('french', $1)");
+    // Mêmes lexèmes stemmés, opérateur ET remplacé par OU.
+    expect(relaxedCall[0]).toContain("replace(plainto_tsquery('french', $1)::text, ' & ', ' | ')::tsquery");
+    expect(relaxedCall[1]).toBe('le serveur principal ne repond plus');
+    expect(res.map((r) => r.id)).toEqual([5]);
+  });
+
+  it('ne relâche pas quand la forme stricte a déjà trouvé des fragments', async () => {
+    generateEmbedding.mockRejectedValue(new Error('pas de fournisseur'));
+    prisma.$queryRawUnsafe.mockResolvedValueOnce([{ id: 1, text_rank: 0.3 }]);
+
+    await searchEmailRag('panne serveur', {});
+
+    expect(prisma.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRawUnsafe.mock.calls[0][0]).not.toContain("' & ', ' | '");
+  });
+
+  it('fusionne les deux classements et déduplique les fragments communs', async () => {
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ id: 1, similarity: 0.8 }, { id: 3, similarity: 0.7 }])
+      .mockResolvedValueOnce([{ id: 2, text_rank: 0.9 }, { id: 1, text_rank: 0.3 }]);
+
+    const res = await searchEmailRag('caisse', { topK: 3 });
+
+    expect(res.map((r) => r.id)).toEqual([1, 2, 3]);
+    expect(res[0].matched_by).toBe('both');
+    expect(res[0].rrf_score).toBeGreaterThan(res[1].rrf_score);
+  });
 
   it('applique la coupe relative : écarte la queue de résultats faibles', async () => {
-    const rows = [
-      { id: 1, content: 'a', combined_score: 0.5 },
-      { id: 2, content: 'b', combined_score: 0.05 },
-      { id: 3, content: 'c', combined_score: 0.02 },
-    ];
-    prisma.$queryRawUnsafe.mockResolvedValue(rows);
-    const res = await searchEmailRag('caisse', { topK: 5 });
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([
+        { id: 1, similarity: 0.5 },
+        { id: 2, similarity: 0.05 },
+        { id: 3, similarity: 0.02 },
+      ])
+      .mockResolvedValueOnce([]);
+    const res = await searchEmailRag('caisse', { topK: 5, minVectorScore: 0 });
     expect(res.map((r) => r.id)).toEqual([1]);
   });
 
   it('conserve au moins le meilleur résultat même si son score est modeste', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([{ id: 9, content: 'x', combined_score: 0.13 }]);
-    const res = await searchEmailRag('caisse', { topK: 5 });
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ id: 9, similarity: 0.13 }])
+      .mockResolvedValueOnce([]);
+    const res = await searchEmailRag('caisse', { topK: 5, minVectorScore: 0 });
     expect(res).toHaveLength(1);
   });
 
   it('respecte topK', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([
-      { id: 1, content: 'a', combined_score: 0.9 },
-      { id: 2, content: 'b', combined_score: 0.85 },
-      { id: 3, content: 'c', combined_score: 0.8 },
-    ]);
-    const res = await searchEmailRag('caisse', { topK: 2 });
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([
+        { id: 1, similarity: 0.9 },
+        { id: 2, similarity: 0.85 },
+        { id: 3, similarity: 0.8 },
+      ])
+      .mockResolvedValueOnce([]);
+    const res = await searchEmailRag('caisse', { topK: 2, minVectorScore: 0 });
     expect(res).toHaveLength(2);
+  });
+
+  it('écarte la queue vectorielle sous minVectorScore', async () => {
+    prisma.$queryRawUnsafe
+      .mockResolvedValueOnce([{ id: 1, similarity: 0.7 }, { id: 2, similarity: 0.1 }])
+      .mockResolvedValueOnce([]);
+    const res = await searchEmailRag('caisse', { topK: 5 });
+    expect(res.map((r) => r.id)).toEqual([1]);
   });
 
   // ── Cloisonnement : le SQL doit être restreint AVANT tout filtre optionnel ──
   it('requester : ajoute la sous-requête de périmètre en premier filtre', async () => {
     prisma.$queryRawUnsafe.mockResolvedValue([]);
     await searchEmailRag('caisse', { viewer: { sub: 7, role: 'REQUESTER' } });
-    const call = prisma.$queryRawUnsafe.mock.calls[0];
-    const sql = call[0];
-    // le périmètre occupe $5 (après embedding, query, limit, seuil)
-    expect(sql).toContain('"requesterId" = $5');
-    expect(sql).toContain('"_TicketObservers"');
-    expect(sql).toContain('(metadata->>\'ticketId\')::int');
-    expect(call.slice(1)[4]).toBe(7);
+    const [vectorCall, textCall] = prisma.$queryRawUnsafe.mock.calls;
+    // le périmètre occupe $3 (après vecteur|requête et LIMIT)
+    for (const call of [vectorCall, textCall]) {
+      expect(call[0]).toContain('"requesterId" = $3');
+      expect(call[0]).toContain('"_TicketObservers"');
+      expect(call[0]).toContain('(metadata->>\'ticketId\')::int');
+      expect(call.slice(1)[2]).toBe(7);
+    }
   });
 
   it('technicien : inclut aussi les tickets qui lui sont assignés', async () => {
     prisma.$queryRawUnsafe.mockResolvedValue([]);
     await searchEmailRag('caisse', { viewer: { sub: 7, role: 'TECHNICIAN' } });
     const sql = prisma.$queryRawUnsafe.mock.calls[0][0];
-    expect(sql).toContain('"assignedToId" = $5');
+    expect(sql).toContain('"assignedToId" = $3');
   });
 
   it('le périmètre décale correctement les filtres suivants', async () => {
     prisma.$queryRawUnsafe.mockResolvedValue([]);
     await searchEmailRag('caisse', { viewer: { sub: 7, role: 'REQUESTER' }, fromEmail: 'jean' });
     const call = prisma.$queryRawUnsafe.mock.calls[0];
-    expect(call[0]).toContain('"requesterId" = $5');
-    expect(call[0]).toContain('ILIKE $6'); // fromEmail vient après le périmètre
-    expect(call.slice(1)[5]).toBe('%jean%');
+    expect(call[0]).toContain('"requesterId" = $3');
+    expect(call[0]).toContain('ILIKE $4'); // fromEmail vient après le périmètre
+    expect(call.slice(1)[3]).toBe('%jean%');
   });
 
   it('fail-closed : sans identifiant, la requête ne peut rien retourner', async () => {

@@ -8,6 +8,7 @@ const { requirePermission } = require('../middleware/permissions');
 const { extractText } = require('../utils/documentExtract');
 const { chunkText } = require('../utils/chunking');
 const { generateEmbedding, toVectorLiteral } = require('../utils/embeddings');
+const { buildKnowledgeContextHeader, buildEmbeddingText } = require('../utils/chunkContext');
 const { searchKnowledge } = require('../services/knowledgeSearch');
 const { auditLog } = require('../services/auditLogService');
 const { validateUpload } = require('../utils/security');
@@ -144,22 +145,20 @@ router.post('/documents', requirePermission('knowledge.manage', ['ADMIN', 'TECHN
 
     const docTitle = document.title;
     const docCategory = category || '';
-    const docTags = parsedTags.join(', ');
+
+    // En-tête contextuel identique pour l'embedding ET pour BM25 (colonne générée
+    // `searchVector`) : titre, catégorie et tags sortent le chunk de son isolement.
+    const contextHeader = buildKnowledgeContextHeader({ title: docTitle, category: docCategory, tags: parsedTags });
 
     for (let i = 0; i < chunks.length; i++) {
-      // Build enriched text for vector embedding logic
-      let enrichedText = `Document: ${docTitle}`;
-      if (docCategory) enrichedText += ` | Catégorie: ${docCategory}`;
-      if (docTags) enrichedText += ` | Tags: ${docTags}`;
-      enrichedText += `\nContenu: ${chunks[i]}`;
-
-      const embedding = await generateEmbedding(enrichedText);
+      const embedding = await generateEmbedding(buildEmbeddingText(contextHeader, chunks[i]));
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, embedding, "createdAt")
-         VALUES (DEFAULT, $1, $2, $3, $4::vector, now())`,
+        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, "contextHeader", embedding, "createdAt")
+         VALUES (DEFAULT, $1, $2, $3, $4, $5::vector, now())`,
         document.id,
         i,
         chunks[i],
+        contextHeader,
         toVectorLiteral(embedding)
       );
     }
@@ -239,22 +238,17 @@ router.put('/documents/:id/replace', requirePermission('knowledge.manage', ['ADM
     await prisma.knowledgeChunk.deleteMany({ where: { documentId: document.id } });
 
     const docCategory = document.category || '';
-    const docTags = (document.tags || []).join(', ');
+    const contextHeader = buildKnowledgeContextHeader({ title: newTitle, category: docCategory, tags: document.tags || [] });
 
     for (let i = 0; i < chunks.length; i++) {
-      // Build enriched text for vector embedding logic
-      let enrichedText = `Document: ${newTitle}`;
-      if (docCategory) enrichedText += ` | Catégorie: ${docCategory}`;
-      if (docTags) enrichedText += ` | Tags: ${docTags}`;
-      enrichedText += `\nContenu: ${chunks[i]}`;
-
-      const embedding = await generateEmbedding(enrichedText);
+      const embedding = await generateEmbedding(buildEmbeddingText(contextHeader, chunks[i]));
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, embedding, "createdAt")
-         VALUES (DEFAULT, $1, $2, $3, $4::vector, now())`,
+        `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, "contextHeader", embedding, "createdAt")
+         VALUES (DEFAULT, $1, $2, $3, $4, $5::vector, now())`,
         document.id,
         i,
         chunks[i],
+        contextHeader,
         toVectorLiteral(embedding)
       );
     }
@@ -424,15 +418,20 @@ Mots-clés : ${draft.keywords.join(', ')}`;
   });
 
   // Créer un chunk unique avec le contenu complet
-  const { generateEmbedding, toVectorLiteral } = require('../utils/embeddings');
+  const contextHeader = buildKnowledgeContextHeader({
+    title: draft.title,
+    category: draft.category,
+    tags: draft.tags || [],
+  });
   try {
-    const embedding = await generateEmbedding(articleContent);
+    const embedding = await generateEmbedding(buildEmbeddingText(contextHeader, articleContent));
     await prisma.$executeRawUnsafe(
-      `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, embedding, "createdAt")
-       VALUES (DEFAULT, $1, $2, $3, $4::vector, now())`,
+      `INSERT INTO "KnowledgeChunk" (id, "documentId", "chunkIndex", content, "contextHeader", embedding, "createdAt")
+       VALUES (DEFAULT, $1, $2, $3, $4, $5::vector, now())`,
       document.id,
       0,
       articleContent,
+      contextHeader,
       toVectorLiteral(embedding)
     );
   } catch {

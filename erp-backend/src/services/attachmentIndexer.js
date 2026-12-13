@@ -3,6 +3,7 @@ const path = require('path');
 const prisma = require('../prismaClient');
 const { extractText, isTextExtractable, MAX_EXTRACT_CHARS } = require('../utils/documentExtract');
 const { generateEmbedding, toVectorLiteral } = require('../utils/embeddings');
+const { buildEmailContextHeader, buildEmbeddingText } = require('../utils/chunkContext');
 const { chunkText } = require('./emailRagService');
 const { analyzeImageAttachments, getActiveProviders } = require('./mailAnalyzer');
 
@@ -131,9 +132,18 @@ async function indexAttachmentChunks(attachment, email, kind) {
 
   for (let i = 0; i < chunks.length; i++) {
     const chunkContent = chunks[i];
+    // En-tête contextuel : sans lui, un chunk de pièce jointe ne dit plus de quel
+    // mail (ni de quel fichier) il provient — invisible en recherche par mots-clés.
+    const contextHeader = buildEmailContextHeader({
+      subject: metadata.subject,
+      fromName: metadata.fromName,
+      fromEmail: metadata.fromEmail,
+      filename: metadata.filename,
+      receivedAt: metadata.receivedAt,
+    });
     let embedding = null;
     try {
-      const vector = await generateEmbedding(chunkContent);
+      const vector = await generateEmbedding(buildEmbeddingText(contextHeader, chunkContent));
       embedding = toVectorLiteral(vector);
     } catch (e) {
       // Sans embedding le chunk reste interrogeable en plein texte (comme le RAG mail).
@@ -141,13 +151,13 @@ async function indexAttachmentChunks(attachment, email, kind) {
     }
     if (embedding) {
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, embedding, metadata, "createdAt", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5::vector, $6::jsonb, now(), now())`,
-        'ATTACHMENT', attachment.id, i, chunkContent, embedding, JSON.stringify(metadata)
+        `INSERT INTO "EmailRagChunk" ("sourceType", "sourceId", "chunkIndex", content, "contextHeader", embedding, metadata, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6::vector, $7::jsonb, now(), now())`,
+        'ATTACHMENT', attachment.id, i, chunkContent, contextHeader, embedding, JSON.stringify(metadata)
       );
     } else {
       await prisma.emailRagChunk.create({
-        data: { sourceType: 'ATTACHMENT', sourceId: attachment.id, chunkIndex: i, content: chunkContent, metadata },
+        data: { sourceType: 'ATTACHMENT', sourceId: attachment.id, chunkIndex: i, content: chunkContent, contextHeader, metadata },
       });
     }
   }

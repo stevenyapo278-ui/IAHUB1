@@ -105,6 +105,15 @@ Every sync is wrapped in `withHealthTracking` — 3 consecutive failures trigger
 - Socket.IO initialized in `server.js`, used for instant notifications
 - Voice WebSocket on port 4001 (`setupVoiceLive`): authenticated with a single-use ticket (`?ticket=`, 60 s) obtained from `POST /api/voice-live/ticket`, or a `Bearer` header for non-browser clients
 
+### RAG (knowledge base + mail/ticket corpus)
+- Two independent first-stage retrievers, each index-backed, fused by **RRF** (`src/utils/hybridFusion.js`): pgvector ANN (`ORDER BY embedding <=> $1`, uses HNSW) and PostgreSQL BM25 (`"searchVector" @@ plainto_tsquery('french', …)`, uses GIN). Never `ORDER BY 0.7*cos + 0.3*ts_rank`: `ts_rank` lives on a 0.01–0.1 scale and a computed ORDER BY disables HNSW.
+- Candidate pool: 100 per retriever when a `RERANK` model is active, else `max(4×topK, 30)`. `combined_score` (0..1, normalized per retriever) only feeds `minScore` / `relativeFloor`; ranking comes from `rrf_score`.
+- **Contextual Retrieval**: every chunk stores `contextHeader` (document title/category/tags; mail subject/sender/date/file) built in `src/utils/chunkContext.js`. It is prepended to the embedding text and included in the generated `searchVector`; `content` stays raw for generation.
+- `searchVector` is a **generated** `tsvector` column (`to_tsvector('french', contextHeader || ' ' || content)`), indexed in GIN and never written by the app — migration `20261213090000_contextual_chunk_headers`. The `'french'` config must match between index and query.
+- Search entry points: `services/knowledgeSearch.js` (KnowledgeChunk) and `services/emailRagService.js#searchEmailRag` (EmailRagChunk: mails, ticket messages, attachments). Both keep the same returned fields (`similarity`, `text_rank`, `combined_score`) plus `rrf_score` / `matched_by`.
+- FTS-only degraded mode (`searchEmailRag` without an embedding provider): the strict `plainto_tsquery` is an AND of every word, so natural-language questions return nothing; the text retriever is re-run once in OR (`replace(plainto_tsquery(...)::text, ' & ', ' | ')::tsquery`) **only when the strict pass is empty**.
+- Evaluation harness: `npm run eval:rag` (`scripts/evalRag.js`) scores hit@k / recall@k / MRR / nDCG@k on an annotated question set, supports `--baseline` comparison (exit 1 on regression) and `--seed` to draft a set from the DB. Pure metrics live in `src/utils/retrievalEval.js` (Jest-covered). See `docs/RAG_EVAL.md`.
+
 ## Frontend
 
 ### Entrypoint

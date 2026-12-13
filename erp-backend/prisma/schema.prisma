@@ -1479,7 +1479,14 @@ model KnowledgeChunk {
   documentId Int
   chunkIndex Int
   content    String
+  // En-tête contextuel (« Document: … | Catégorie: … | Tags: … ») préfixé au texte
+  // pour l'embedding ET pour BM25 — cf. Contextual Retrieval (Anthropic).
+  // `content` reste le texte brut, seul utilisé pour la génération.
+  contextHeader String?
   embedding  Unsupported("vector(768)")?
+  // Colonne générée : to_tsvector('french', contextHeader || ' ' || content).
+  // Jamais écrite par l'application (GENERATED ALWAYS), indexée en GIN.
+  searchVector Unsupported("tsvector")?
   createdAt  DateTime                    @default(now())
 
   @@index([documentId])
@@ -1493,7 +1500,13 @@ model EmailRagChunk {
   sourceId   Int
   chunkIndex Int      @default(0)
   content    String   @db.Text
+  // En-tête contextuel (objet/expéditeur/date, ou fichier pour une pièce jointe)
+  // préfixé pour BM25 : les chunks 2..n d'un long mail n'ont pas l'objet dans
+  // leur propre texte, ce qui les rendait introuvables par mots-clés.
+  contextHeader String?
   embedding  Unsupported("vector(768)")?
+  // Colonne générée : to_tsvector('french', contextHeader || ' ' || content).
+  searchVector Unsupported("tsvector")?
   metadata   Json? // {ticketId, conversationId, fromEmail, subject, receivedAt, direction, erpTicketId}
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

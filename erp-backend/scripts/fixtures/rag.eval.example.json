@@ -1,0 +1,74 @@
+{
+  "_comment": "EXEMPLE de jeu d'évaluation du retrieval — copiez-le en scripts/fixtures/rag.eval.json (ou générez un brouillon avec `node scripts/evalRag.js --seed`) puis remplacez les cas par de VRAIES questions utilisateurs de votre périmètre. Les identifiants (documentIds/chunkIds/sources/ticketIds) dépendent de votre base : ils sont propres à l'environnement où le jeu a été construit. Pour un jeu portable, n'utilisez que `mustMatch` (toutes les chaînes doivent apparaître dans le texte du fragment). Les cas `knowledge` exigent un fournisseur d'embedding actif ; les cas `email` restent évaluables en repli plein texte.",
+  "version": 1,
+  "k": 5,
+  "cases": [
+    {
+      "id": "mail-impression-bloquee",
+      "corpus": "email",
+      "query": "l'impression ne fonctionne plus sur mon poste",
+      "expected": { "mustMatch": ["impression"] },
+      "note": "Question reformulée : ne reprend pas le titre exact (« Impression bloquée »)."
+    },
+    {
+      "id": "mail-panne-serveur",
+      "corpus": "email",
+      "query": "le serveur principal est tombé, qui s'en occupe ?",
+      "expected": { "mustMatch": ["panne serveur"] },
+      "note": "Le libellé n'est présent que dans l'objet : sans en-tête contextuel, les chunks 2..n n'y ont pas accès."
+    },
+    {
+      "id": "mail-sync-glpi",
+      "corpus": "email",
+      "query": "erreur pendant la synchronisation de GLPI",
+      "expected": { "mustMatch": ["synchronisation", "glpi"] }
+    },
+    {
+      "id": "mail-facture-septembre",
+      "corpus": "email",
+      "query": "où est passée la facture du mois dernier ?",
+      "expected": { "mustMatch": ["facture"] },
+      "note": "« mois dernier » n'a aucun mot-clé commun avec « septembre » : c'est le vecteur qui doit faire le lien, le plein texte seul échoue."
+    },
+    {
+      "id": "mail-maintenance-weekend",
+      "corpus": "email",
+      "query": "y a-t-il une maintenance prévue ce week-end ?",
+      "expected": { "mustMatch": ["maintenance"] }
+    },
+    {
+      "id": "mail-candidature",
+      "corpus": "email",
+      "query": "candidature pour un poste de développeur",
+      "expected": { "mustMatch": ["candidature", "developpeur"] },
+      "note": "Accents ignorés des deux côtés (normalisation NFD)."
+    },
+    {
+      "id": "mail-via-ticket",
+      "corpus": "email",
+      "query": "panne serveur principal",
+      "expected": { "ticketIds": [101] },
+      "note": "Exemple de cible UNIQUE par ticket (recall = hit/miss). À adapter à votre base."
+    },
+    {
+      "id": "kb-creation-compte",
+      "corpus": "knowledge",
+      "query": "Comment créer un compte utilisateur pour un nouvel arrivant ?",
+      "expected": { "mustMatch": ["compte"] },
+      "note": "Question reformulée : ne reprend AUCUN mot du titre du document. C'est le cas qui révèle un embedding médiocre."
+    },
+    {
+      "id": "kb-mot-de-passe-temporaire",
+      "corpus": "knowledge",
+      "query": "Quel mot de passe est envoyé quand on crée un compte ?",
+      "expected": { "mustMatch": ["mot de passe"] }
+    },
+    {
+      "id": "kb-doc-complet",
+      "corpus": "knowledge",
+      "query": "processus interne de gestion des comptes",
+      "expected": { "documentIds": [1] },
+      "note": "Cible par identifiant (recall énumérable). À adapter à votre base."
+    }
+  ]
+}
