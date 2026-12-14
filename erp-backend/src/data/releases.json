@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.3.0",
+  "currentVersion": "1.3.1",
   "releases": [
+    {
+      "version": "1.3.1",
+      "date": "2026-12-14",
+      "title": "Listes déroulantes plus fiables",
+      "summary": "Les menus de sélection des formulaires restent visibles, s'ouvrent du bon côté et défilent quand la liste est longue.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Les listes déroulantes des formulaires ne dépassent plus du bas de l'écran : elles s'ouvrent vers le haut quand la place manque en dessous et gardent une marge avec les bords de la fenêtre."
+        },
+        {
+          "type": "fix",
+          "text": "Les listes longues (fonctions, équipes, utilisateurs…) défilent maintenant dans le menu, avec le champ de recherche toujours visible et un défilement automatique pendant la navigation au clavier."
+        },
+        {
+          "type": "improve",
+          "text": "La ligne survolée ou sélectionnée est désormais réellement mise en évidence, la rendant plus facile à repérer dans une longue liste."
+        }
+      ]
+    },
     {
       "version": "1.3.0",
       "date": "2026-12-14",

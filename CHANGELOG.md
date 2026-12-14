@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.3.1 — 2026-12-14
+
+**Listes déroulantes plus fiables**
+
+Les menus de sélection des formulaires restent visibles, s'ouvrent du bon côté et défilent quand la liste est longue.
+
+### Améliorations
+
+- La ligne survolée ou sélectionnée est désormais réellement mise en évidence, la rendant plus facile à repérer dans une longue liste.
+
+### Corrections
+
+- Les listes déroulantes des formulaires ne dépassent plus du bas de l'écran : elles s'ouvrent vers le haut quand la place manque en dessous et gardent une marge avec les bords de la fenêtre.
+- Les listes longues (fonctions, équipes, utilisateurs…) défilent maintenant dans le menu, avec le champ de recherche toujours visible et un défilement automatique pendant la navigation au clavier.
+
 ## 1.3.0 — 2026-12-14
 
 **Journal des nouveautés repensé**

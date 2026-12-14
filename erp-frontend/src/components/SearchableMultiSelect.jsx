@@ -62,25 +62,31 @@ export default function SearchableMultiSelect({
   }, [open]);
 
   // Positionnement en fixed dans un portail : le panneau n'est jamais rogné par
-  // les overflow:hidden des cartes (bento-card) et s'ouvre vers le haut si besoin.
+  // les overflow:hidden des cartes (bento-card), reste dans le viewport (marge
+  // de 12 px) et s'ouvre vers le haut quand la place manque en dessous.
   function updateMenuPosition() {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
-    const menuHeight = Math.min(340, visibleOptions.length * 42 + 72);
-    const openUp = spaceBelow < menuHeight + 12 && spaceAbove > spaceBelow;
-    const width = Math.min(rect.width, window.innerWidth - 24);
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const GAP = 6;
+    const EDGE = 12;
+    const MAX_HEIGHT = 340;
+    const spaceBelow = window.innerHeight - rect.bottom - GAP - EDGE;
+    const spaceAbove = rect.top - GAP - EDGE;
+    const desiredHeight = Math.min(MAX_HEIGHT, visibleOptions.length * 44 + 74);
+    const openUp = spaceBelow < Math.min(desiredHeight, 200) && spaceAbove > spaceBelow;
+    const available = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(140, Math.min(desiredHeight, available));
+    const width = Math.min(rect.width, window.innerWidth - 2 * EDGE);
+    const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - width - EDGE));
 
     setMenuStyle({
       position: 'fixed',
       left,
       width,
-      maxWidth: 'calc(100vw - 24px)',
+      maxHeight,
       ...(openUp
-        ? { bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(160, Math.min(spaceAbove - 12, 340)) }
-        : { top: rect.bottom + 6, maxHeight: Math.max(160, Math.min(spaceBelow - 12, 340)) })
+        ? { bottom: window.innerHeight - rect.top + GAP }
+        : { top: rect.bottom + GAP })
     });
   }
 
@@ -129,7 +135,7 @@ export default function SearchableMultiSelect({
                 selectedOptions.map((opt) => (
                   <span
                     key={opt[valueKey]}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-primary/15 text-primary"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-surface-container text-primary"
                   >
                     <User className="w-3 h-3" />
                     {opt[labelKey]}
@@ -210,7 +216,7 @@ export default function SearchableMultiSelect({
                     onClick={() => toggle(opt[valueKey])}
                     className={`w-full px-3 py-2 rounded-lg text-xs text-left transition-colors flex items-center justify-between gap-2 ${
                       isSelected
-                        ? 'bg-primary/10 text-primary font-bold'
+                        ? 'bg-surface-container text-primary font-bold'
                         : 'hover:bg-surface-container text-on-surface'
                     }`}
                   >

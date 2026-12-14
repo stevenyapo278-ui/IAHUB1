@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X, ChevronDown, Check, Loader2 } from 'lucide-react';
 
@@ -110,26 +110,34 @@ export default function SearchableSelect({
   function updateMenuPosition() {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const menuHeight = Math.min(340, visibleOptions.length * 48 + 80);
-    const openUp = spaceBelow < menuHeight && rect.top > spaceBelow;
+    const GAP = 6;
+    const EDGE = 12;
+    const MAX_HEIGHT = 340;
+    const spaceBelow = window.innerHeight - rect.bottom - GAP - EDGE;
+    const spaceAbove = rect.top - GAP - EDGE;
+    // Hauteur souhaitée : la liste complète, plafonnée à une hauteur confortable
+    const desiredHeight = Math.min(MAX_HEIGHT, visibleOptions.length * 38 + 72);
+    // On ouvre vers le haut seulement si le dessous est trop juste et le dessus plus grand
+    const openUp = spaceBelow < Math.min(desiredHeight, 200) && spaceAbove > spaceBelow;
+    const available = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.min(desiredHeight, Math.max(available, 140), window.innerHeight - 2 * EDGE);
 
-    const targetWidth = Math.max(rect.width, Math.min(window.innerWidth - 32, 420));
-    const leftPos = Math.max(12, Math.min(rect.left, window.innerWidth - targetWidth - 16));
+    const minWidth = Math.min(window.innerWidth - 2 * EDGE, 420);
+    const targetWidth = Math.min(Math.max(rect.width, minWidth), window.innerWidth - 2 * EDGE);
+    const leftPos = Math.max(EDGE, Math.min(rect.left, window.innerWidth - targetWidth - EDGE));
 
     setMenuStyle({
       position: 'fixed',
       left: leftPos,
       width: targetWidth,
-      maxWidth: 'calc(100vw - 24px)',
+      maxHeight,
       ...(openUp
-        ? { bottom: window.innerHeight - rect.top + 6, maxHeight: Math.min(rect.top - 12, 340) }
-        : { top: rect.bottom + 6, maxHeight: Math.min(spaceBelow - 12, 340) }
-      ),
+        ? { bottom: window.innerHeight - rect.top + GAP }
+        : { top: rect.bottom + GAP }),
     });
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     updateMenuPosition();
     const onScroll = () => updateMenuPosition();
@@ -141,6 +149,13 @@ export default function SearchableSelect({
       window.removeEventListener('resize', onResize);
     };
   }, [open, visibleOptions.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Garde l'option surlignée dans la zone visible pendant la navigation clavier
+  useEffect(() => {
+    if (!open || highlighted < 0) return;
+    const node = menuRef.current?.querySelectorAll('[role="option"]')?.[highlighted];
+    node?.scrollIntoView({ block: 'nearest' });
+  }, [open, highlighted]);
 
   useEffect(() => {
     if (!open) return;
@@ -161,12 +176,12 @@ export default function SearchableSelect({
       ref={menuRef}
       role="listbox"
       aria-label={ariaLabel || placeholder}
-      className="z-[9999] overflow-hidden rounded-xl border border-border bg-surface shadow-xl animate-fadeIn"
+      className="z-[9999] flex flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xl animate-fadeIn"
       style={menuStyle}
     >
-      <div className="p-1.5 flex flex-col" style={{ maxHeight: '100%' }}>
-        {/* Search input */}
-        <div className="relative shrink-0 mb-1">
+      {/* Champ de recherche — toujours visible, ne défile pas avec la liste */}
+      <div className="shrink-0 border-b border-border p-1.5">
+        <div className="relative">
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             ref={searchRef}
@@ -186,55 +201,59 @@ export default function SearchableSelect({
             </button>
           )}
         </div>
+      </div>
 
-        {/* Options list */}
-        <div className="overflow-y-auto" style={{ maxHeight: 'calc(100% - 48px)' }}>
-          {loading ? (
-            <div className="px-2.5 py-3 text-sm text-muted-foreground flex items-center gap-2 justify-center">
-              <Loader2 className="w-4 h-4 animate-spin" /> Chargement...
-            </div>
-          ) : filteredOptions.length === 0 ? (
-            <div className="px-2.5 py-2 text-sm text-muted-foreground">Aucun résultat trouvé</div>
-          ) : (
-            visibleOptions.map((opt, idx) => {
-              const optVal = String(opt[valueKey]);
-              const isSelected = String(value) === optVal;
-              const isHighlighted = idx === highlighted;
-              return (
-                <button
-                  key={optVal}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={() => selectOption(opt)}
-                  onMouseEnter={() => setHighlighted(idx)}
-                  className={`w-full px-2.5 py-2 rounded-lg text-sm text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                    isSelected ? 'bg-primary/10 font-medium text-primary' : isHighlighted ? 'bg-surface-muted text-foreground' : 'text-foreground'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-xs leading-relaxed text-left break-words" title={opt[labelKey]}>
-                      {opt[labelKey]}
+      {/* Liste des options — défile quand elle est longue */}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-py-1.5 p-1.5">
+        {loading ? (
+          <div className="px-2.5 py-3 text-sm text-muted-foreground flex items-center gap-2 justify-center">
+            <Loader2 className="w-4 h-4 animate-spin" /> Chargement...
+          </div>
+        ) : filteredOptions.length === 0 ? (
+          <div className="px-2.5 py-2 text-sm text-muted-foreground">Aucun résultat trouvé</div>
+        ) : (
+          visibleOptions.map((opt, idx) => {
+            const optVal = String(opt[valueKey]);
+            const isSelected = String(value) === optVal;
+            const isHighlighted = idx === highlighted;
+            return (
+              <button
+                key={optVal}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={() => selectOption(opt)}
+                onMouseEnter={() => setHighlighted(idx)}
+                className={`w-full px-2.5 py-2 rounded-lg text-sm text-left transition-colors flex items-start justify-between gap-2 cursor-pointer ${
+                  isSelected
+                    ? 'bg-surface-container font-semibold text-primary'
+                    : isHighlighted
+                      ? 'bg-surface-container-low text-foreground'
+                      : 'text-foreground'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-xs leading-relaxed text-left break-words" title={opt[labelKey]}>
+                    {opt[labelKey]}
+                  </p>
+                  {subLabelKey && opt[subLabelKey] && (
+                    <p className="text-[11px] text-muted-foreground leading-snug break-words mt-0.5" title={opt[subLabelKey]}>
+                      {opt[subLabelKey]}
                     </p>
-                    {subLabelKey && opt[subLabelKey] && (
-                      <p className="text-[11px] text-muted-foreground leading-snug break-words mt-0.5" title={opt[subLabelKey]}>
-                        {opt[subLabelKey]}
-                      </p>
-                    )}
-                  </div>
-                  {isSelected && <Check className="w-4 h-4 text-primary shrink-0" />}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {isTruncated && (
-          <p className="shrink-0 text-center text-xs text-muted-foreground py-1 border-t border-border mt-1">
-            {filteredOptions.length - MAX_RENDERED} autre(s) résultat(s)
-          </p>
+                  )}
+                </div>
+                {isSelected && <Check className="w-4 h-4 text-primary shrink-0" />}
+              </button>
+            );
+          })
         )}
       </div>
+
+      {isTruncated && (
+        <p className="shrink-0 border-t border-border px-2 py-1 text-center text-xs text-muted-foreground">
+          {filteredOptions.length - MAX_RENDERED} autre(s) résultat(s) — affinez la recherche
+        </p>
+      )}
     </div>,
     document.body
   ) : null;
