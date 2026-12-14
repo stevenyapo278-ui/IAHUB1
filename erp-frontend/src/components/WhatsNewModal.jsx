@@ -138,10 +138,10 @@ export default function WhatsNewModal() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.99 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-outline-variant/60 bg-surface-container-lowest shadow-2xl shadow-black/25"
+            className="relative w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-outline-variant bg-surface-container-lowest shadow-2xl shadow-black/25"
           >
             {/* En-tête */}
-            <div className="relative shrink-0 overflow-hidden border-b border-outline-variant/40 px-5 sm:px-7 pt-6 pb-5">
+            <div className="relative shrink-0 overflow-hidden border-b border-outline-variant px-5 sm:px-7 pt-6 pb-5">
               <div
                 className="pointer-events-none absolute inset-0 opacity-70"
                 style={{
@@ -161,7 +161,7 @@ export default function WhatsNewModal() {
               </button>
 
               <div className="relative flex items-start gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-indigo-500/25 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300">
                   <PartyPopper className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
@@ -185,7 +185,7 @@ export default function WhatsNewModal() {
               <div className="flex flex-col gap-7">
                 {unseen.map((release, index) => (
                   <div key={release.version}>
-                    {index > 0 && <div className="mb-7 h-px bg-outline-variant/40" aria-hidden="true" />}
+                    {index > 0 && <div className="mb-7 h-px bg-outline-variant" aria-hidden="true" />}
                     <ReleaseBlock release={release} />
                   </div>
                 ))}
@@ -199,7 +199,7 @@ export default function WhatsNewModal() {
             </div>
 
             {/* Pied */}
-            <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-outline-variant/40 bg-surface-container-low/60 px-5 sm:px-7 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-outline-variant bg-surface-container-low px-5 sm:px-7 py-4 sm:flex-row sm:items-center sm:justify-between">
               <Link
                 to="/nouveautes"
                 onClick={acknowledge}
@@ -213,7 +213,7 @@ export default function WhatsNewModal() {
                 type="button"
                 onClick={acknowledge}
                 disabled={acknowledging}
-                className="btn-gradient inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold shadow-md shadow-primary/15 transition-all hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-70"
+                className="btn-gradient inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold shadow-md transition-all hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-70"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
                 J'ai compris

@@ -41,6 +41,19 @@ export function formatReleaseDate(date) {
   return new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).format(parsed);
 }
 
+/** Découpe une date de release pour l'affichage « chronologie » (jour / mois / année). */
+export function getDateParts(date) {
+  const parsed = new Date(`${date}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return { day: '—', month: '', year: '' };
+  }
+  return {
+    day: new Intl.DateTimeFormat('fr-FR', { day: '2-digit' }).format(parsed),
+    month: new Intl.DateTimeFormat('fr-FR', { month: 'short' }).format(parsed).replace('.', ''),
+    year: new Intl.DateTimeFormat('fr-FR', { year: 'numeric' }).format(parsed),
+  };
+}
+
 function HighlightLine({ type, text }) {
   const meta = HIGHLIGHT_META[type] || HIGHLIGHT_META.feat;
   const Icon = meta.icon;
@@ -56,10 +69,14 @@ function HighlightLine({ type, text }) {
 
 /**
  * Bloc d'une release.
- * @param {{ release: object, grouped?: boolean, showSummary?: boolean }} props
+ * @param {{ release: object, grouped?: boolean, showSummary?: boolean, hideHeader?: boolean, columns?: 1|2 }} props
  */
-export function ReleaseBlock({ release, grouped = false, showSummary = true }) {
+export function ReleaseBlock({ release, grouped = false, showSummary = true, hideHeader = false, columns = 1 }) {
   if (!release) return null;
+
+  const listClass = `flex flex-col gap-2.5 ${
+    columns === 2 ? 'lg:grid lg:grid-cols-2 lg:gap-x-8 lg:gap-y-2.5' : ''
+  }`;
 
   const groups = grouped
     ? TYPE_ORDER
@@ -73,15 +90,17 @@ export function ReleaseBlock({ release, grouped = false, showSummary = true }) {
 
   return (
     <article className="flex flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-primary">
-          <Sparkles className="h-3 w-3" aria-hidden="true" />
-          v{release.version}
-        </span>
-        <span className="text-[11px] font-medium uppercase tracking-wider text-on-surface-variant">
-          {formatReleaseDate(release.date)}
-        </span>
-      </header>
+      {!hideHeader && (
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-indigo-600 dark:text-indigo-300">
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            v{release.version}
+          </span>
+          <span className="text-[11px] font-medium uppercase tracking-wider text-on-surface-variant">
+            {formatReleaseDate(release.date)}
+          </span>
+        </header>
+      )}
 
       <div className="flex flex-col gap-1">
         <h3 className="text-base font-semibold tracking-tight text-on-surface">{release.title}</h3>
@@ -94,10 +113,10 @@ export function ReleaseBlock({ release, grouped = false, showSummary = true }) {
         <div className="flex flex-col gap-4">
           {groups.map((group) => (
             <div key={group.type} className="flex flex-col gap-2">
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-on-surface-variant/80">
+              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-on-surface-variant">
                 {group.meta.sectionLabel}
               </p>
-              <ul className="flex flex-col gap-2.5">
+              <ul className={listClass}>
                 {group.items.map((highlight, index) => (
                   <HighlightLine key={`${group.type}-${index}`} {...highlight} />
                 ))}
@@ -106,7 +125,7 @@ export function ReleaseBlock({ release, grouped = false, showSummary = true }) {
           ))}
         </div>
       ) : (
-        <ul className="flex flex-col gap-2.5">
+        <ul className={listClass}>
           {(release.highlights || []).map((highlight, index) => (
             <HighlightLine key={`${highlight.type}-${index}`} {...highlight} />
           ))}

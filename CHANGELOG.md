@@ -3,6 +3,17 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.3.0 — 2026-12-14
+
+**Journal des nouveautés repensé**
+
+Une chronologie pleine largeur, des filtres par type et un sommaire pour parcourir les évolutions de la plateforme.
+
+### Améliorations
+
+- Page « Nouveautés » entièrement repensée : chronologie pleine largeur, dates alignées à gauche, filtres par type (nouveautés, améliorations, corrections, sécurité) et sommaire des versions.
+- Navigation plus claire dans l'historique : la version en cours de lecture est mise en évidence et les versions non encore consultées sont signalées.
+
 ## 1.2.0 — 2026-12-13
 
 **Demandes, validations et fiabilité**

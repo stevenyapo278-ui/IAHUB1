@@ -569,7 +569,7 @@ export default function MainLayout() {
                     navigate('/nouveautes');
                   }}
                   title={`Nouveautés de la version ${appVersion}`}
-                  className="shrink-0 rounded bg-surface-container px-1 py-px font-mono text-[9px] font-semibold text-on-surface-variant transition-colors hover:bg-primary/10 hover:text-primary"
+                  className="shrink-0 rounded bg-surface-container px-1 py-px font-mono text-[9px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-primary"
                 >
                   v{appVersion}
                 </button>
