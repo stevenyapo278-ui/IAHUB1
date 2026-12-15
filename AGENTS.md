@@ -114,6 +114,13 @@ Every sync is wrapped in `withHealthTracking` — 3 consecutive failures trigger
 - FTS-only degraded mode (`searchEmailRag` without an embedding provider): the strict `plainto_tsquery` is an AND of every word, so natural-language questions return nothing; the text retriever is re-run once in OR (`replace(plainto_tsquery(...)::text, ' & ', ' | ')::tsquery`) **only when the strict pass is empty**.
 - Evaluation harness: `npm run eval:rag` (`scripts/evalRag.js`) scores hit@k / recall@k / MRR / nDCG@k on an annotated question set, supports `--baseline` comparison (exit 1 on regression) and `--seed` to draft a set from the DB. Pure metrics live in `src/utils/retrievalEval.js` (Jest-covered). See `docs/RAG_EVAL.md`.
 
+### Sorties (planification de tournées)
+- `Location.latitude` / `Location.longitude` (migration `20261215120000_route_planning`) : saisies dans la vue **Lieux** (coller ou cliquer sur la carte), consommées par `/api/routes`.
+- `RoutePlan` / `RouteStop` : la feuille de route est dénormalisée (titre, lieu, coordonnées) pour rester lisible si un ticket ou un lieu change.
+- `POST /api/routes/optimize` ordonne les arrêts via `src/utils/routeOptimizer.js` (Haversine + plus proche voisin + 2-opt, aucun service externe). Les totaux enregistrés sont toujours recalculés serveur.
+- Front : page `/sorties` (carte Leaflet + tuiles CARTO/OSM, thème clair/sombre) et `components/LocationPickerMap.jsx` pour le point GPS d'un lieu.
+- Démo locale : `npm run seed:demo-trips -- --tickets` (depuis `erp-backend/`) crée 11 lieux d'Abidjan géolocalisés + un ticket par lieu ; `npm run seed:demo-trips -- --clean` supprime ces données.
+
 ## Frontend
 
 ### Entrypoint

@@ -1,6 +1,6 @@
 {
   "name": "erp-backend",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "ERP ITSM backend - Node.js/Express/Prisma/PostgreSQL",
   "main": "src/server.js",
   "type": "commonjs",
@@ -22,7 +22,8 @@
     "release:new": "node scripts/release.js new",
     "release:sync": "node scripts/release.js sync",
     "release:check": "node scripts/release.js check",
-    "release:show": "node scripts/release.js show"
+    "release:show": "node scripts/release.js show",
+    "seed:demo-trips": "node scripts/seedDemoTrips.js"
   },
   "dependencies": {
     "@google/genai": "^2.23.0",

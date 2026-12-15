@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
+import L from 'leaflet';
+import { MapContainer, TileLayer, Polyline, Marker, Popup, useMap } from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
   Route as RouteIcon, MapPin, Navigation, Clock, CalendarDays, Search, RefreshCw, Loader2,
   Sparkles, Play, CheckCircle2, XCircle, Trash2, ChevronRight, ChevronUp, ChevronDown,
@@ -10,6 +13,7 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { hasPermission } from '../utils/permissions';
 import FormDrawer from '../components/FormDrawer';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -175,57 +179,98 @@ function buildItinerary(order, { start, roundTrip, avgSpeedKmh, serviceMinutes }
   };
 }
 
-// ── Carte d'itinéraire (SVG, sans dépendance) ───────────────────────────────
-function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56' }) {
-  const model = useMemo(() => {
-    const points = [];
-    if (start && hasGps(start)) {
-      points.push({ latitude: toNumber(start.latitude), longitude: toNumber(start.longitude), kind: 'start', label: start.label || 'Départ' });
-    }
-    stops.forEach((stop, index) => {
-      if (!hasGps(stop)) return;
-      points.push({
-        latitude: toNumber(stop.latitude ?? stop.location?.latitude),
-        longitude: toNumber(stop.longitude ?? stop.location?.longitude),
-        kind: 'stop',
-        position: stop.position || index + 1,
-        label: stop.label || stop.locationName || stop.title,
-      });
+// ── Carte d'itinéraire (Leaflet + fond OpenStreetMap/CARTO) ─────────────────
+// Les tuiles sont chargées en direct (aucune clé d'API). En cas de coupure
+// réseau, les marqueurs et le tracé restent visibles sur le fond neutre.
+const MAP_DEFAULT_CENTER = [5.348, -4.018]; // Abidjan
+const MAP_TILES = {
+  light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+};
+
+function normalizeMapPoints(stops, start) {
+  const points = [];
+  if (start && hasGps(start)) {
+    points.push({
+      latitude: toNumber(start.latitude),
+      longitude: toNumber(start.longitude),
+      kind: 'start',
+      position: 0,
+      label: start.label || 'Départ',
     });
-    if (points.length === 0) return null;
+  }
+  stops.forEach((stop, index) => {
+    if (!hasGps(stop)) return;
+    points.push({
+      latitude: toNumber(stop.latitude ?? stop.location?.latitude),
+      longitude: toNumber(stop.longitude ?? stop.location?.longitude),
+      kind: 'stop',
+      position: stop.position || index + 1,
+      label: stop.label || stop.locationName || stop.title,
+      title: stop.title || stop.label || '',
+    });
+  });
+  return points;
+}
 
-    const meanLat = points.reduce((sum, p) => sum + p.latitude, 0) / points.length;
-    const k = Math.max(0.01, Math.cos((meanLat * Math.PI) / 180));
-    const W = 100;
-    const H = 62;
-    const PAD = 10;
-    const xs = points.map((p) => p.longitude * k);
-    const ys = points.map((p) => p.latitude);
+// Pictogrammes HTML : évite les icônes PNG de Leaflet (chemins cassés par Vite)
+// et garde des marqueurs lisibles dans les deux thèmes.
+function mapMarkerIcon(point) {
+  if (point.kind === 'start') {
+    return L.divIcon({
+      className: 'trip-map-pin',
+      html: '<span class="trip-map-pin-start">D</span>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      popupAnchor: [0, -14],
+    });
+  }
+  return L.divIcon({
+    className: 'trip-map-pin',
+    html: `<span class="trip-map-pin-stop">${Number(point.position) || 0}</span>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -13],
+  });
+}
 
-    let minX = Math.min(...xs);
-    let maxX = Math.max(...xs);
-    let minY = Math.min(...ys);
-    let maxY = Math.max(...ys);
-    const MIN_SPAN = 0.008;
-    if (maxX - minX < MIN_SPAN) { minX -= MIN_SPAN / 2; maxX += MIN_SPAN / 2; }
-    if (maxY - minY < MIN_SPAN) { minY -= MIN_SPAN / 2; maxY += MIN_SPAN / 2; }
-    const spanX = maxX - minX;
-    const spanY = maxY - minY;
-    const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
-    const offX = (W - spanX * scale) / 2;
-    const offY = (H - spanY * scale) / 2;
+// Recentre automatiquement la vue sur l'itinéraire affiché.
+function MapViewport({ points, roundTrip }) {
+  const map = useMap();
+  const signature = useMemo(
+    () => `${points.map((point) => `${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}`).join('|')}${roundTrip ? '|R' : ''}`,
+    [points, roundTrip]
+  );
 
-    const projected = points.map((point) => ({
-      ...point,
-      x: offX + (point.longitude * k - minX) * scale,
-      y: H - (offY + (point.latitude - minY) * scale),
-    }));
-    const path = roundTrip && projected.length > 1 ? [...projected, projected[0]] : projected;
+  useEffect(() => {
+    if (points.length === 0) return;
+    const latLngs = points.map((point) => [point.latitude, point.longitude]);
+    if (latLngs.length === 1) {
+      map.setView(latLngs[0], 14, { animate: false });
+      return;
+    }
+    map.fitBounds(L.latLngBounds(latLngs), { padding: [34, 34], maxZoom: 15, animate: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, map]);
 
-    return { projected, path };
-  }, [stops, start, roundTrip]);
+  // Le tiroir (FormDrawer) s'ouvre avec une animation : Leaflet doit recalculer
+  // sa taille une fois la largeur stabilisée, sinon la carte reste grise.
+  useEffect(() => {
+    const container = map.getContainer();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => map.invalidateSize({ animate: false }));
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [map]);
 
-  if (!model) {
+  return null;
+}
+
+function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56' }) {
+  const { theme } = useTheme();
+  const points = useMemo(() => normalizeMapPoints(stops, start), [stops, start]);
+
+  if (points.length === 0) {
     return (
       <div className={`relative ${className} rounded-2xl border border-dashed border-outline-variant/60 bg-surface-container/40 flex flex-col items-center justify-center gap-2 text-center px-6`}>
         <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
@@ -239,60 +284,53 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
     );
   }
 
+  const polylinePositions = points.map((point) => [point.latitude, point.longitude]);
+  if (roundTrip && polylinePositions.length > 1) polylinePositions.push(polylinePositions[0]);
+  const isDark = theme === 'dark';
+
   return (
-    <div className={`relative ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}
-      style={{ background: 'radial-gradient(120% 120% at 10% 0%, rgba(16,185,129,0.14), rgba(56,189,248,0.08) 45%, transparent 75%)' }}>
-      <svg viewBox="0 0 100 62" preserveAspectRatio="xMidYMid meet" className="w-full h-full">
-        <defs>
-          <linearGradient id="tripRouteLine" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#34d399" />
-            <stop offset="100%" stopColor="#38bdf8" />
-          </linearGradient>
-          <filter id="tripDotGlow" x="-60%" y="-60%" width="220%" height="220%">
-            <feGaussianBlur stdDeviation="1.2" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
-
-        {/* Grille discrète, adaptée aux deux thèmes */}
-        <g stroke="currentColor" className="text-on-surface" strokeWidth="0.15" opacity="0.12">
-          {[20, 40, 60, 80].map((x) => <line key={`x${x}`} x1={x} y1="0" x2={x} y2="62" />)}
-          {[15, 31, 47].map((y) => <line key={`y${y}`} x1="0" y1={y} x2="100" y2={y} />)}
-        </g>
-
-        <polyline
-          points={model.path.map((p) => `${p.x},${p.y}`).join(' ')}
-          fill="none"
-          stroke="url(#tripRouteLine)"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          filter="url(#tripDotGlow)"
+    <div className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
+      <MapContainer
+        center={MAP_DEFAULT_CENTER}
+        zoom={12}
+        scrollWheelZoom={false}
+        doubleClickZoom
+        className="h-full w-full"
+      >
+        <TileLayer
+          key={isDark ? 'dark' : 'light'}
+          url={isDark ? MAP_TILES.dark : MAP_TILES.light}
+          subdomains={['a', 'b', 'c', 'd']}
+          maxZoom={20}
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>'
         />
-
-        {model.projected.map((point, index) => (
-          point.kind === 'start' ? (
-            <g key={`start-${index}`}>
-              <title>{`Départ — ${point.label}`}</title>
-              <rect x={point.x - 3} y={point.y - 3} width="6" height="6" rx="1.4" fill="#f59e0b" stroke="#fff" strokeWidth="0.8" />
-              <text x={point.x} y={point.y + 1.1} textAnchor="middle" fontSize="3.2" fontWeight="700" fill="#fff">D</text>
-            </g>
-          ) : (
-            <g key={`stop-${index}`}>
-              <title>{`${point.position}. ${point.label}`}</title>
-              <circle cx={point.x} cy={point.y} r="3.4" fill="#0ea5e9" stroke="#fff" strokeWidth="0.8" />
-              <text x={point.x} y={point.y + 1.15} textAnchor="middle" fontSize="3.1" fontWeight="700" fill="#fff">
-                {point.position}
-              </text>
-            </g>
-          )
+        <MapViewport points={points} roundTrip={roundTrip} />
+        <Polyline
+          positions={polylinePositions}
+          pathOptions={{ color: '#10b981', weight: 4, opacity: 0.9, lineJoin: 'round', lineCap: 'round' }}
+        />
+        {points.map((point, index) => (
+          <Marker
+            key={`${point.kind}-${point.position}-${index}`}
+            position={[point.latitude, point.longitude]}
+            icon={mapMarkerIcon(point)}
+          >
+            <Popup>
+              <div className="text-xs">
+                <p className="font-bold text-on-surface">
+                  {point.kind === 'start' ? 'Départ' : `Arrêt ${point.position}`}
+                </p>
+                <p className="text-on-surface-variant">{point.title || point.label}</p>
+                {point.title && point.label && point.label !== point.title && (
+                  <p className="text-on-surface-variant/70">{point.label}</p>
+                )}
+              </div>
+            </Popup>
+          </Marker>
         ))}
-      </svg>
+      </MapContainer>
 
-      <div className="absolute top-2.5 left-3 flex items-center gap-2 text-[10px] font-semibold text-on-surface-variant">
+      <div className="absolute bottom-2.5 left-3 z-[500] flex items-center gap-2 rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-amber-500" /> Départ</span>
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sky-500" /> Arrêts</span>
         {roundTrip && <span className="flex items-center gap-1"><RotateCw className="w-3 h-3" /> Aller-retour</span>}

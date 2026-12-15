@@ -11,6 +11,7 @@ import DataGrid from '../components/DataGrid';
 import FormDrawer from '../components/FormDrawer';
 import PaginationButtons from '../components/PaginationButtons';
 import LinkedTicketsDrawer from '../components/LinkedTicketsDrawer';
+import LocationPickerMap from '../components/LocationPickerMap';
 import exportFile from '../utils/exportFile';
 
 const emptyForm = { name: '', completename: '', address: '', postcode: '', town: '', country: '', building: '', room: '', tag: '', latitude: '', longitude: '' };
@@ -106,8 +107,17 @@ function LocationModal({ open, onClose, onSave, form, setForm, title, saving, is
             </div>
             <p className="text-[10px] leading-relaxed text-on-surface-variant/70">
               Clic droit sur le point dans Google Maps → copier les coordonnées, puis collez la latitude et la longitude.
-              Les lieux géolocalisés alimentent le planificateur de sorties.
+              Vous pouvez aussi cliquer directement sur la carte ci-dessous pour placer le repère.
             </p>
+            <LocationPickerMap
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onChange={(lat, lng) => setForm((current) => ({
+                ...current,
+                latitude: lat.toFixed(6),
+                longitude: lng.toFixed(6),
+              }))}
+            />
           </div>
           <label className="field-label">
             <span>Code postal</span>

@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.7.0 — 2026-12-15
+
+**Carte interactive pour les sorties**
+
+La planification de sortie s'appuie désormais sur une vraie carte OpenStreetMap : trajet, arrêts numérotés et point de départ sont visualisés, et les coordonnées d'un lieu se placent directement au clic.
+
+### Nouveautés
+
+- Vue Sorties : l'itinéraire optimisé s'affiche sur une carte interactive (OpenStreetMap via CARTO) avec le tracé, les arrêts numérotés, le point de départ et une bulle d'information au clic sur chaque étape.
+- La carte s'adapte automatiquement à la zone du trajet, propose le zoom et le déplacement, et bascule sur un fond sombre quand l'interface est en thème sombre.
+- Fiche Lieu : un aperçu cartographique permet de positionner le lieu d'un simple clic ou en faisant glisser le repère ; latitude et longitude se remplissent automatiquement.
+
+### Améliorations
+
+- Un jeu de données de démonstration (lieux et tickets d'Abidjan) peut être injecté en local pour tester immédiatement la planification de tournée, puis supprimé proprement.
+
 ## 1.6.0 — 2026-12-15
 
 **Sorties optimisées pour les chauffeurs**
