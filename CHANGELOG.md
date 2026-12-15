@@ -3,6 +3,31 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.9.3 — 2026-12-15
+
+**SLA : seules les vraies réponses valident le délai**
+
+Assigner un ticket ou écrire une note interne ne valide plus la première réponse. Seuls un suivi public ou un email d'un technicien, de la hotline ou d'un administrateur comptent.
+
+### Corrections
+
+- Assigner un ticket (y compris automatiquement) ne valide plus la première réponse : le délai de réponse SLA continue de courir tant que le demandeur n'a reçu aucun suivi public ni email du support.
+- Un suivi privé (note interne visible seulement par l'équipe) ne valide plus la première réponse, envoyé depuis l'interface ou depuis l'assistant.
+
+## 1.9.2 — 2026-12-15
+
+**SLA : la première réponse est un suivi ou un mail du support**
+
+Le délai de première réponse s'arrête dès qu'un technicien, la hotline ou un administrateur répond par un suivi ou par un email. Un ticket déjà répondu n'est plus signalé en dépassement SLA.
+
+### Améliorations
+
+- Les emails envoyés au demandeur depuis l'ERP (brouillons approuvés) et les emails reçus d'un technicien ou d'un administrateur dans le fil du ticket comptent désormais comme première réponse, au même titre qu'un suivi. Les messages des demandeurs ne comptent pas.
+
+### Corrections
+
+- Un ticket qui a reçu une première réponse (suivi ou email d'un technicien, de la hotline ou d'un administrateur) n'est plus marqué « Délai de réponse dépassé » et son badge SLA disparaît.
+
 ## 1.9.1 — 2026-12-15
 
 **Cartes : correctif d'affichage des tuiles**

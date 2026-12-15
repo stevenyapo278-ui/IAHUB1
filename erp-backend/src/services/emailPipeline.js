@@ -3,7 +3,7 @@ const { getIO } = require('../utils/socket');
 const { pollAllAccounts } = require('./emailPoller');
 const { analyzeEmail } = require('./mailAnalyzer');
 const { createTicketFromEmail } = require('./ticketCreator');
-const { applySla } = require('./slaService');
+const { applySla, recordFirstResponse } = require('./slaService');
 const { findExistingTicket } = require('./conversationMatcher');
 const { findSimilarOpenTicket, attachSiteToTicket, saveTicketEmbedding } = require('./similarIncidentDetector');
 const { analyzeIntent, applyIntentActions } = require('./intentAnalyzer');
@@ -481,6 +481,16 @@ async function processMessage(message, account) {
       }
 
       await logEvent(match.ticketId, 'EMAIL_RECEIVED', fromEmail, { subject, method: match.method });
+
+      // Première réponse : un email venant d'un technicien, hotline ou admin (tout rôle autre
+      // que demandeur) compte comme réponse au même titre qu'un suivi dans l'ERP.
+      if (sender?.known && sender.role && sender.role !== 'REQUESTER') {
+        try {
+          await recordFirstResponse(match.ticketId, sender.userId);
+        } catch (err) {
+          console.error('[emailPipeline] Enregistrement première réponse échoué:', err.message);
+        }
+      }
 
       // Récupère les derniers échanges du fil — messages email ET suivis internes ERP
       // (commentaires/notes de l'équipe, tri chronologique) : sans les suivis, un "ok merci"

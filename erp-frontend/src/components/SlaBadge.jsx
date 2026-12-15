@@ -6,6 +6,8 @@ import { Clock } from 'lucide-react';
 // - ok : délai respecté (badge vert, masqué si trop de temps restant)
 export function getSlaState(ticket) {
   if (!ticket) return null;
+  // Première réponse déjà donnée (suivi ou email d'un technicien/admin) : plus de badge SLA.
+  if (ticket.firstResponseAt) return null;
   if (ticket.slaBreachedAt) return { state: 'breach', label: 'SLA dépassé' };
 
   const due = ticket.slaResponseDueAt ? new Date(ticket.slaResponseDueAt) : null;

@@ -54,7 +54,7 @@ jest.mock('./mailAnalyzer', () => ({
   analyzeImageAttachments: jest.fn().mockResolvedValue(null),
 }));
 jest.mock('./ticketCreator', () => ({ createTicketFromEmail: jest.fn() }));
-jest.mock('./slaService', () => ({ applySla: jest.fn() }));
+jest.mock('./slaService', () => ({ applySla: jest.fn(), recordFirstResponse: jest.fn() }));
 
 const mockFindExistingTicket = jest.fn();
 jest.mock('./conversationMatcher', () => ({

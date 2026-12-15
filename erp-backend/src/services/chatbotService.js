@@ -3298,7 +3298,8 @@ async function addTicketFollowup(ticketId, content, isPrivate, user) {
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
 
-  if (['ADMIN', 'TECHNICIAN', 'HOTLINE', 'SUPERADMIN'].includes(user.role)) {
+  // Seul un suivi public d'un technicien/hotline/admin compte comme première réponse.
+  if (['ADMIN', 'TECHNICIAN', 'HOTLINE', 'SUPERADMIN'].includes(user.role) && !isPrivate) {
     try {
       await recordFirstResponse(id, user.sub || user.id);
     } catch (err) {

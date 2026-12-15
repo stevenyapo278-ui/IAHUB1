@@ -3,6 +3,7 @@ const { body, validationResult } = require('express-validator');
 const prisma = require('../prismaClient');
 const { sendEmail, sendAiDraftEmail } = require('../services/emailSender');
 const { getSystemSettings } = require('../services/systemSettings');
+const { recordFirstResponse } = require('../services/slaService');
 
 const router = express.Router();
 
@@ -72,6 +73,13 @@ router.post('/:token/approve', [body('recipientEmail').optional().isEmail()], as
     });
   } catch (err) {
     return res.status(502).json({ error: `Envoi échoué : ${err.message}` });
+  }
+
+  // Un email approuvé et envoyé par un responsable vaut première réponse au ticket.
+  if (draft.ticketId) {
+    await recordFirstResponse(draft.ticketId, draft.reviewedById || null).catch((err) =>
+      console.error('[draftapproval] Enregistrement première réponse échoué:', err.message)
+    );
   }
 
   await prisma.$transaction([

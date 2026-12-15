@@ -80,6 +80,8 @@ async function applySla(ticket) {
   const deadlines = start
     ? computeSlaDeadlines({ start, priority: ticket.priority, slaHours: settings?.slaHours })
     : { slaResponseDueAt: null, slaResolutionDueAt: null };
+  // Première réponse déjà donnée : l'échéance de réponse n'a plus lieu d'être.
+  if (ticket.firstResponseAt) deadlines.slaResponseDueAt = null;
 
   const changed =
     (ticket.slaResponseDueAt?.getTime() || null) !== (deadlines.slaResponseDueAt?.getTime() || null) ||
@@ -106,14 +108,15 @@ async function applySla(ticket) {
   return updated;
 }
 
-// Enregistre le temps de première réponse : fixé au premier followup d'un technicien
-// (ou à l'assignation), jamais écrasé ensuite.
+// Enregistre le temps de première réponse : fixé au premier suivi ou email d'un technicien,
+// hotline ou admin (tout rôle autre que demandeur), ou à l'assignation ; jamais écrasé ensuite.
+// La première réponse donnée, l'échéance de réponse et un éventuel dépassement sont neutralisés.
 async function recordFirstResponse(ticketId, actorId) {
   const ticket = await prisma.ticket.findUnique({ where: { id: ticketId }, select: { firstResponseAt: true, id: true } });
   if (!ticket || ticket.firstResponseAt) return ticket;
   return prisma.ticket.update({
     where: { id: ticket.id },
-    data: { firstResponseAt: new Date() },
+    data: { firstResponseAt: new Date(), slaResponseDueAt: null, slaBreachedAt: null },
   });
 }
 
@@ -131,6 +134,9 @@ async function runSlaMonitor() {
       // Le SLA ne court que sur un ticket approuvé (garde de sécurité : les échéances
       // des tickets non approuvées sont normalement nulles).
       approvalStatus: { notIn: ['PENDING', 'REJECTED', 'SUPERSEDED'] },
+      // Un ticket qui a déjà reçu une première réponse (suivi ou email d'un technicien/admin)
+      // ne peut plus être en dépassement de délai de réponse.
+      firstResponseAt: null,
       slaResponseDueAt: { not: null, lt: now },
       slaBreachedAt: null,
     },
@@ -197,7 +203,7 @@ async function realignSlaWithApproval() {
     },
     select: {
       id: true, approvalStatus: true, approvedAt: true, createdAt: true, priority: true,
-      slaResponseDueAt: true, slaResolutionDueAt: true, slaBreachedAt: true,
+      slaResponseDueAt: true, slaResolutionDueAt: true, slaBreachedAt: true, firstResponseAt: true,
     },
   });
 
@@ -207,12 +213,15 @@ async function realignSlaWithApproval() {
     const deadlines = start
       ? computeSlaDeadlines({ start, priority: t.priority, slaHours: settings?.slaHours })
       : { slaResponseDueAt: null, slaResolutionDueAt: null };
+    // Première réponse déjà donnée : plus d'échéance de réponse ni de dépassement valable.
+    if (t.firstResponseAt) deadlines.slaResponseDueAt = null;
 
     const changed =
       (t.slaResponseDueAt?.getTime() || null) !== (deadlines.slaResponseDueAt?.getTime() || null) ||
       (t.slaResolutionDueAt?.getTime() || null) !== (deadlines.slaResolutionDueAt?.getTime() || null);
     const breachStale = !!t.slaBreachedAt && (
       !start ||
+      !!t.firstResponseAt ||
       (deadlines.slaResponseDueAt && deadlines.slaResponseDueAt > now)
     );
     if (!changed && !breachStale) continue;

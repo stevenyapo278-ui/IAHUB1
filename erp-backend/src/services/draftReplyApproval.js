@@ -1,5 +1,6 @@
 const prisma = require('../prismaClient');
 const { sendEmail, sendAiDraftEmail } = require('./emailSender');
+const { recordFirstResponse } = require('./slaService');
 
 // Mots-clés reconnus dans une réponse email au mail de relance — volontairement larges
 // (variantes FR/EN courtes), car l'humain tape vite depuis son téléphone, hors bureau.
@@ -52,6 +53,12 @@ async function tryHandleReminderReply({ inReplyTo, bodyPreview }) {
     } catch (err) {
       console.error(`[draftReplyApproval] Échec envoi après approbation par réponse email (brouillon ${draft.id}):`, err.message);
       return true;
+    }
+    // Un email envoyé après approbation par un responsable vaut première réponse au ticket.
+    if (draft.ticketId) {
+      await recordFirstResponse(draft.ticketId, null).catch((err) =>
+        console.error('[draftReplyApproval] Enregistrement première réponse échoué:', err.message)
+      );
     }
     await prisma.$transaction([
       prisma.aiEmailDraft.update({

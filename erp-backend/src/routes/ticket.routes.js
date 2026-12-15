@@ -2359,14 +2359,8 @@ router.patch('/:id', allowTechnicianStatusOnly, requireTicketAssignOrTechnicianS
       }
     }
 
-    // Le temps de première réponse est fixé à la première assignation
-    if (data.assignedToId !== undefined && data.assignedToId) {
-      try {
-        await recordFirstResponse(id, req.user?.sub || null);
-      } catch (err) {
-        console.error('[ticket.routes] Enregistrement première réponse échoué:', err.message);
-      }
-    }
+    // L'assignation ne compte pas comme première réponse : seuls un suivi public ou un email
+    // d'un technicien/admin valident le délai de réponse.
 
     // Enregistrer les corrections de champs par la Hotline/Technicien
     const trackFields = [
@@ -3228,8 +3222,9 @@ router.post('/:id/followups', followupUpload.array('images', 10), [body('content
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
 
-  // Le temps de première réponse est fixé au premier suivi d'un technicien/hotline/admin
-  if (['ADMIN', 'TECHNICIAN', 'HOTLINE', 'SUPERADMIN'].includes(req.user.role)) {
+  // Le temps de première réponse est fixé au premier suivi PUBLIC d'un technicien/hotline/admin.
+  // Un suivi privé (note interne) reste invisible pour le demandeur : il ne compte pas.
+  if (['ADMIN', 'TECHNICIAN', 'HOTLINE', 'SUPERADMIN'].includes(req.user.role) && !followup.isPrivate) {
     try {
       await recordFirstResponse(ticketId, req.user.sub);
     } catch (err) {

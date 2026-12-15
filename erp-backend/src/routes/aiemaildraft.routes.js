@@ -4,6 +4,7 @@ const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permissions');
 const { sendEmail, sendAiDraftEmail } = require('../services/emailSender');
+const { recordFirstResponse } = require('../services/slaService');
 
 
 // Convertit le HTML en texte simple pour le followup GLPI (champ texte, pas de rendu HTML)
@@ -131,6 +132,13 @@ router.post('/:id/approve', requirePermission('emaildrafts.manage', ['ADMIN', 'T
     });
   } catch (err) {
     return res.status(502).json({ error: `Envoi échoué : ${err.message}` });
+  }
+
+  // Un email envoyé par un technicien/admin vaut première réponse au ticket.
+  if (draft.ticketId) {
+    await recordFirstResponse(draft.ticketId, req.user.sub).catch((err) =>
+      console.error('[aiemaildraft] Enregistrement première réponse échoué:', err.message)
+    );
   }
 
   const updated = await prisma.aiEmailDraft.update({

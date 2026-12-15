@@ -223,7 +223,7 @@ describe('recordFirstResponse — temps de première réponse', () => {
 
     expect(prisma.ticket.update).toHaveBeenCalledWith({
       where: { id: 7 },
-      data: { firstResponseAt: expect.any(Date) },
+      data: { firstResponseAt: expect.any(Date), slaResponseDueAt: null, slaBreachedAt: null },
     });
   });
 
@@ -287,6 +287,7 @@ describe('runSlaMonitor — détection des dépassements', () => {
       where: {
         status: { in: ['NEW', 'OPEN', 'PLANNED', 'PENDING'] },
         approvalStatus: { notIn: ['PENDING', 'REJECTED', 'SUPERSEDED'] },
+        firstResponseAt: null,
         slaResponseDueAt: { not: null, lt: expect.any(Date) },
         slaBreachedAt: null,
       },
