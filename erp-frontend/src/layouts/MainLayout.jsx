@@ -42,6 +42,7 @@ import {
   Coins,
   ClipboardList,
   ClipboardCheck,
+  Route as RouteIcon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'sonner';
@@ -97,6 +98,7 @@ const orgItems = [
   { to: '/skills', label: 'Compétences', icon: BrainCircuit, color: 'text-teal-400', permission: 'settings.ai', fallbackRoles: ['ADMIN'] },
   { to: '/categories', label: 'Catégories', icon: Tag, color: 'text-gold-400', permission: 'tickets.manage', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/locations', label: 'Lieux', icon: MapPin, color: 'text-amber-400', permission: 'locations.manage', fallbackRoles: ['ADMIN', 'HOTLINE'] },
+  { to: '/sorties', label: 'Sorties', icon: RouteIcon, color: 'text-emerald-400', permission: null, fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/assets', label: 'Inventaire', icon: Boxes, color: 'text-blue-400', permission: null },
 ];
 
@@ -930,6 +932,7 @@ const SHORTCUT_LABELS = {
   '/teams': 'Équipes',
   '/categories': 'Catégories',
   '/locations': 'Lieux',
+  '/sorties': 'Sorties',
   '/activity-logs': 'Journaux',
   '/technician-stats': 'Stats',
   '/settings': 'Paramètres',
@@ -947,6 +950,7 @@ const SHORTCUT_ICONS = {
   '/teams': '🏢',
   '/categories': '📁',
   '/locations': '📍',
+  '/sorties': '🧭',
   '/activity-logs': '📋',
   '/technician-stats': '📈',
   '/settings': '⚙️',

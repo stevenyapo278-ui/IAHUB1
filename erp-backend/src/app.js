@@ -344,6 +344,9 @@ app.get('/api/glpi/categories', (req, res) => res.json([]));
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/triage-rules', apiCache(30), triageRuleRoutes);
 app.use('/api/locations', apiCache(60), locationRoutes);
+// Planification des sorties : aucune mise en cache — les statuts d'arrêt changent
+// pendant la tournée et la page est rafraîchie en direct.
+app.use('/api/routes', require('./routes/route.routes'));
 app.use('/api/categories', apiCache(30), categoriesRoutes);
 app.use('/api/problems', problemRoutes);
 app.use('/api/graph', graphRoutes);

@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MapPin, Plus, X, Search, RefreshCw, Trash2, Globe, Building2, Mail, Check, ChevronLeft, ChevronRight, ChevronDown, Pencil, Users, ArrowRightLeft, UserMinus, UserPlus, Clock, CheckCircle2, Ticket, FileSpreadsheet, FileDown, Loader2, Tag as TagIcon } from 'lucide-react';
+import { MapPin, Plus, X, Search, RefreshCw, Trash2, Globe, Building2, Mail, Check, ChevronLeft, ChevronRight, ChevronDown, Pencil, Users, ArrowRightLeft, UserMinus, UserPlus, Clock, CheckCircle2, Ticket, FileSpreadsheet, FileDown, Loader2, Tag as TagIcon, LocateFixed } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission } from '../utils/permissions';
@@ -13,7 +13,19 @@ import PaginationButtons from '../components/PaginationButtons';
 import LinkedTicketsDrawer from '../components/LinkedTicketsDrawer';
 import exportFile from '../utils/exportFile';
 
-const emptyForm = { name: '', completename: '', address: '', postcode: '', town: '', country: '', building: '', room: '', tag: '' };
+const emptyForm = { name: '', completename: '', address: '', postcode: '', town: '', country: '', building: '', room: '', tag: '', latitude: '', longitude: '' };
+
+// Un lieu est exploitable par le planificateur quand les deux coordonnées sont
+// renseignées et dans les bornes. Accepte la virgule décimale (saisie mobile).
+function isGpsReady({ latitude, longitude }) {
+  const rawLat = String(latitude ?? '').trim();
+  const rawLng = String(longitude ?? '').trim();
+  if (!rawLat || !rawLng) return false;
+  const lat = Number(rawLat.replace(',', '.'));
+  const lng = Number(rawLng.replace(',', '.'));
+  return Number.isFinite(lat) && Math.abs(lat) <= 90
+    && Number.isFinite(lng) && Math.abs(lng) <= 180;
+}
 
 const inputCls = 'px-3.5 py-2 rounded-xl border border-outline-variant/60 bg-surface text-sm text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all';
 
@@ -67,6 +79,36 @@ function LocationModal({ open, onClose, onSave, form, setForm, title, saving, is
             <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })}
               placeholder="Adresse" className="input-katalyst" />
           </label>
+          <div className="sm:col-span-2 rounded-xl border border-outline-variant/50 bg-surface-container/50 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-on-surface-variant">
+                <LocateFixed className="w-3.5 h-3.5 text-emerald-500" /> Coordonnées GPS
+              </span>
+              {isGpsReady(form) ? (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+                  Utilisable en sortie
+                </span>
+              ) : (
+                <span className="text-[10px] font-semibold text-on-surface-variant/60">Optionnel</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="field-label">
+                <span>Latitude</span>
+                <input value={form.latitude} onChange={(e) => setForm({ ...form, latitude: e.target.value })}
+                  inputMode="decimal" placeholder="ex: 5.359951" className="input-katalyst" />
+              </label>
+              <label className="field-label">
+                <span>Longitude</span>
+                <input value={form.longitude} onChange={(e) => setForm({ ...form, longitude: e.target.value })}
+                  inputMode="decimal" placeholder="ex: -4.008256" className="input-katalyst" />
+              </label>
+            </div>
+            <p className="text-[10px] leading-relaxed text-on-surface-variant/70">
+              Clic droit sur le point dans Google Maps → copier les coordonnées, puis collez la latitude et la longitude.
+              Les lieux géolocalisés alimentent le planificateur de sorties.
+            </p>
+          </div>
           <label className="field-label">
             <span>Code postal</span>
             <input value={form.postcode} onChange={(e) => setForm({ ...form, postcode: e.target.value })}
@@ -567,11 +609,19 @@ export default function Locations() {
       town: loc.town || '', country: loc.country || '',
       building: loc.building || '', room: loc.room || '',
       tag: loc.tag || '',
+      latitude: loc.latitude != null ? String(loc.latitude) : '',
+      longitude: loc.longitude != null ? String(loc.longitude) : '',
     });
     setModalOpen(true);
   }
 
   async function handleSave() {
+    const hasLat = String(form.latitude ?? '').trim() !== '';
+    const hasLng = String(form.longitude ?? '').trim() !== '';
+    if (hasLat !== hasLng) {
+      toast.error('Renseignez la latitude et la longitude ensemble');
+      return;
+    }
     setSaving(true);
     try {
       let highlightId = null;
@@ -692,6 +742,21 @@ export default function Locations() {
         )),
       },
       {
+        field: 'gps', headerName: 'GPS', width: 120,
+        valueGetter: (params) => (isGpsReady(params.data) ? 'Localisé' : 'Non renseigné'),
+        cellRenderer: (params) => (isGpsReady(params.data) ? (
+          <span
+            title={`${Number(params.data.latitude)}, ${Number(params.data.longitude)}`}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
+          >
+            <LocateFixed className="w-3 h-3" />
+            Localisé
+          </span>
+        ) : (
+          <span className="text-xs text-on-surface-variant">—</span>
+        )),
+      },
+      {
         field: 'ticketCount', headerName: 'Tickets', width: 110,
         valueGetter: (params) => ticketCounts[params.data.id] ?? 0,
         comparator: (a, b) => a - b,
@@ -760,11 +825,12 @@ export default function Locations() {
       </div>
 
       {/* ── STATS ──────────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-4 sm:px-6 py-3 shrink-0">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 px-4 sm:px-6 py-3 shrink-0">
         {[
           { label: 'Total', value: total, color: 'text-on-surface' },
           { label: 'Villes', value: new Set(locations.map((l) => l.town).filter(Boolean)).size, color: 'text-blue-600 dark:text-blue-400' },
           { label: 'Bâtiments', value: new Set(locations.map((l) => l.building).filter(Boolean)).size, color: 'text-purple-600 dark:text-purple-400' },
+          { label: 'Géolocalisés', value: locations.filter(isGpsReady).length, color: 'text-amber-600 dark:text-amber-400' },
           { label: 'Actifs', value: locations.filter((l) => l.isActive !== false).length, color: 'text-emerald-600 dark:text-emerald-400' },
         ].map((s) => (
           <div key={s.label} className="bg-surface-container rounded-xl p-3 text-center">

@@ -19,6 +19,25 @@ function invalidateLocationsCache() {
   cacheStore.clear('GET /api/locations');
 }
 
+// Coordonnées GPS d'un lieu : accepte les nombres et les chaînes décimales (virgule
+// tolérée, saisie courante sur mobile), vide → null. Hors bornes → undefined pour que
+// l'appelant renvoie une 400 au lieu d'enregistrer une position aberrante.
+function parseCoordinate(value, min, max) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const number = Number(String(value).replace(',', '.'));
+  if (!Number.isFinite(number) || number < min || number > max) return NaN;
+  return number;
+}
+
+// Une seule coordonnée renseignée donne un point inutilisable : on refuse la
+// saisie partielle plutôt que de stocker un lieu à moitié localisé.
+function isPartialCoordinate(latitude, longitude) {
+  const latFilled = latitude !== null && latitude !== undefined;
+  const lngFilled = longitude !== null && longitude !== undefined;
+  return latFilled !== lngFilled;
+}
+
 // Liste tous les lieux
 router.get('/', async (req, res) => {
   const { active, search } = req.query;
@@ -82,6 +101,8 @@ router.get('/export', async (req, res) => {
     townBuilding: [l.town, l.building].filter(Boolean).join(' · '),
     country: l.country || '',
     tag: l.tag || '',
+    latitude: l.latitude ?? '',
+    longitude: l.longitude ?? '',
     tickets: countByLocation.get(l.id) ?? 0,
     requesters: l._count?.requesterLinks ?? 0,
   }));
@@ -93,6 +114,8 @@ router.get('/export', async (req, res) => {
       { header: 'Ville / Bâtiment', key: 'townBuilding', width: 24 },
       { header: 'Pays', key: 'country', width: 16 },
       { header: 'Tag', key: 'tag', width: 18 },
+      { header: 'Latitude', key: 'latitude', width: 14 },
+      { header: 'Longitude', key: 'longitude', width: 14 },
       { header: 'Tickets', key: 'tickets', width: 10 },
       { header: 'Demandeurs', key: 'requesters', width: 12 },
     ],
@@ -208,6 +231,15 @@ router.post(
     });
     if (existing) return res.status(409).json({ error: 'Un lieu avec ce nom existe déjà' });
 
+    const latitude = parseCoordinate(req.body.latitude, -90, 90);
+    const longitude = parseCoordinate(req.body.longitude, -180, 180);
+    if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
+      return res.status(400).json({ error: 'Coordonnées GPS invalides (latitude -90..90, longitude -180..180)' });
+    }
+    if (isPartialCoordinate(latitude, longitude)) {
+      return res.status(400).json({ error: 'Renseignez la latitude et la longitude ensemble' });
+    }
+
     const location = await prisma.location.create({
       data: {
         name,
@@ -220,6 +252,8 @@ router.post(
         building: building || null,
         room: room || null,
         tag: tag?.trim() || null,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
       },
     });
 
@@ -251,6 +285,17 @@ router.patch(
     if (room !== undefined) data.room = room;
     if (isActive !== undefined) data.isActive = isActive;
     if (tag !== undefined) data.tag = typeof tag === 'string' ? (tag.trim() || null) : tag;
+
+    const latitude = parseCoordinate(req.body.latitude, -90, 90);
+    const longitude = parseCoordinate(req.body.longitude, -180, 180);
+    if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
+      return res.status(400).json({ error: 'Coordonnées GPS invalides (latitude -90..90, longitude -180..180)' });
+    }
+    if (isPartialCoordinate(latitude, longitude)) {
+      return res.status(400).json({ error: 'Renseignez la latitude et la longitude ensemble' });
+    }
+    if (latitude !== undefined) data.latitude = latitude;
+    if (longitude !== undefined) data.longitude = longitude;
 
     const location = await prisma.location.update({ where: { id }, data });
     res.json(location);

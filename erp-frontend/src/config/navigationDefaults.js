@@ -26,6 +26,7 @@ const DEFAULT_VISIBILITY = {
   '/skills':             ['ADMIN', 'SUPERADMIN'],
   '/categories':         ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/locations':          ['HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/sorties':            ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/assets':             ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/ai-weekly-reports':  ['HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/prompts':            ['ADMIN', 'SUPERADMIN'],

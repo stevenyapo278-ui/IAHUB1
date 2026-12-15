@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.6.0 — 2026-12-15
+
+**Sorties optimisées pour les chauffeurs**
+
+Nouvelle vue « Sorties » : sélectionnez les tickets à visiter, la plateforme calcule l'itinéraire le plus court, puis enregistrez la tournée et suivez son avancement arrêt par arrêt.
+
+### Nouveautés
+
+- Vue « Sorties » : cochez les tickets ouverts, choisissez un point de départ et la plateforme ordonne automatiquement les visites pour minimiser la distance parcourue (optimisation par plus proche voisin + 2-opt, calcul local sans service externe).
+- Chaque itinéraire affiche la distance totale, le temps de conduite, le temps passé sur chaque arrêt et l'heure d'arrivée estimée sur une carte schématique — utilisable même sans connexion à un service de cartographie.
+- Lieu : les coordonnées GPS (latitude / longitude) sont désormais saisissables dans la vue Lieux, avec un indicateur « Localisé » et un compteur de lieux géolocalisés. Les lieux sans coordonnées sont signalés et renvoient directement vers la fiche à compléter.
+- Les sorties enregistrées apparaissent dans un historique : chauffeur, date, distance, durée, avancement, démarrage, clôture ou annulation de la tournée, et validation de chaque arrêt (fait, ignoré ou à refaire).
+
+### Améliorations
+
+- Le trajet peut être ajusté manuellement (monter/descendre un arrêt) ou recalculé à tout moment ; un retour au point de départ, la vitesse moyenne et le temps par arrêt sont paramétrables.
+
 ## 1.5.0 — 2026-12-15
 
 **Cases à cocher avec précision**

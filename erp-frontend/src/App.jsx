@@ -36,6 +36,7 @@ const AuditLogs = lazy(() => import('./pages/AuditLogs'));
 const LogsHub = lazy(() => import('./pages/LogsHub'));
 const AiWeeklyReports = lazy(() => import('./pages/AiWeeklyReports'));
 const Locations = lazy(() => import('./pages/Locations'));
+const Trips = lazy(() => import('./pages/Trips'));
 const Categories = lazy(() => import('./pages/Categories'));
 const Assets = lazy(() => import('./pages/Assets'));
 const Portal = lazy(() => import('./pages/Portal'));
@@ -238,6 +239,14 @@ export default function App() {
               element={
                 <ProtectedRoute roles={['ADMIN', 'HOTLINE', 'TECHNICIAN']}>
                   <Locations />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="sorties"
+              element={
+                <ProtectedRoute roles={['ADMIN', 'HOTLINE', 'TECHNICIAN']}>
+                  <Trips />
                 </ProtectedRoute>
               }
             />

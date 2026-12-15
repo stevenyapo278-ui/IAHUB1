@@ -353,6 +353,10 @@ model Location {
   country      String?
   building     String?
   room         String?
+  // Coordonnées GPS du lieu, saisies dans la vue Lieux. Elles alimentent le
+  // planificateur de sorties (optimisation de l'ordre des visites).
+  latitude     Float?
+  longitude    Float?
   // Tag libre posé manuellement (ex. « Technique », « Commercial ») : regroupement
   // et filtrage des lieux dans la grille et l'export — indépendant du référentiel GLPI.
   tag          String?
@@ -2174,4 +2178,52 @@ model ApplicationCandidate {
 
   @@index([status])
   @@index([lastSeenAt])
+}
+
+// ── Planification des sorties (tournées de techniciens) ─────────────────────
+// Une sortie regroupe des tickets à visiter dans un ordre optimisé. Les arrêts
+// sont dénormalisés (titre, lieu, coordonnées) : un ticket supprimé plus tard ne
+// casse pas la feuille de route déjà imprimée. Comme Ticket.locationId, ticketId
+// reste un entier simple, sans clé étrangère.
+model RoutePlan {
+  id               Int         @id @default(autoincrement())
+  title            String
+  scheduledFor     DateTime
+  status           String      @default("PLANNED") // PLANNED | IN_PROGRESS | DONE | CANCELLED
+  driverId         Int?
+  driverName       String?
+  startLabel       String?
+  startLatitude    Float?
+  startLongitude   Float?
+  roundTrip        Boolean     @default(false)
+  totalDistanceKm  Float       @default(0)
+  totalDurationMin Int         @default(0)
+  notes            String?
+  createdById      Int?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  stops RouteStop[]
+
+  @@index([scheduledFor])
+  @@index([status])
+}
+
+model RouteStop {
+  id           Int        @id @default(autoincrement())
+  routeId      Int
+  route        RoutePlan  @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  ticketId     Int
+  position     Int
+  title        String
+  locationName String?
+  address      String?
+  latitude     Float
+  longitude    Float
+  status       String     @default("PENDING") // PENDING | DONE | SKIPPED
+  completedAt  DateTime?
+  notes        String?
+
+  @@index([routeId, position])
+  @@index([ticketId])
 }
