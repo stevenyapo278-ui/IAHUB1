@@ -1,6 +1,62 @@
 {
-  "currentVersion": "1.7.0",
+  "currentVersion": "1.9.1",
   "releases": [
+    {
+      "version": "1.9.1",
+      "date": "2026-12-15",
+      "title": "Cartes : correctif d'affichage des tuiles",
+      "summary": "Les cartes Sorties et Lieux s'affichent à nouveau avec tous les fournisseurs de fond de carte, y compris OpenStreetMap.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Correction de l'erreur « Cannot read properties of undefined (reading 'length') » qui empêchait la carte de s'afficher lorsque le fournisseur choisi ne définit pas de sous-domaines (OpenStreetMap, MapTiler)."
+        },
+        {
+          "type": "fix",
+          "text": "Les tuiles OpenStreetMap ne sont plus bloquées (erreur 403 « Access blocked ») : l'application transmet désormais son origine aux serveurs de tuiles."
+        },
+        {
+          "type": "improve",
+          "text": "Si un fournisseur de tuiles ne répond pas, la carte bascule automatiquement sur le fond CARTO pour rester lisible."
+        }
+      ]
+    },
+    {
+      "version": "1.9.0",
+      "date": "2026-12-15",
+      "title": "La centrale comme point de départ des sorties",
+      "summary": "Vous choisissez un lieu comme « centrale » dans la page Lieux ; le planificateur de sorties l'utilise automatiquement comme point de départ.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Page Lieux : une case « Centrale » dans la fiche d'un lieu (et un badge dans le tableau) permet de désigner le point de départ des tournées. Un seul lieu peut être la centrale à la fois."
+        },
+        {
+          "type": "feat",
+          "text": "Vue Sorties : si la centrale est géolocalisée, elle est présélectionnée comme point de départ du trajet et apparaît sur la carte comme point « Départ » ; vous pouvez toujours choisir un autre départ ou repartir du premier arrêt."
+        }
+      ]
+    },
+    {
+      "version": "1.8.0",
+      "date": "2026-12-15",
+      "title": "Fond de carte au choix et plein écran",
+      "summary": "Le fond des cartes (Sorties et Lieux) se choisit dans les paramètres, et chaque carte s'affiche en plein écran d'un clic.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Paramètres > Autres intégrations : choisissez le fournisseur de tuiles des cartes (CARTO par défaut, OpenStreetMap, MapTiler ou votre propre serveur), saisissez une clé API si le fournisseur en demande une et testez le rendu avant d'enregistrer."
+        },
+        {
+          "type": "feat",
+          "text": "Bouton « Plein écran » sur les cartes des Sorties et des Lieux : la carte occupe tout l'écran pour mieux lire l'itinéraire ; un second clic (ou Échap) revient à la vue normale."
+        },
+        {
+          "type": "improve",
+          "text": "Si le fournisseur choisi exige une clé absente, la carte bascule automatiquement sur CARTO pour rester utilisable."
+        }
+      ]
+    },
     {
       "version": "1.7.0",
       "date": "2026-12-15",

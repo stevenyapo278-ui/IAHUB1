@@ -82,6 +82,11 @@ app.use(auditLogger);
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 
+  // Le défaut d'Helmet (no-referrer) prive les fournisseurs de tuiles du Referer :
+  // OpenStreetMap bloque alors l'application (403 « Access blocked »).
+  // strict-origin-when-cross-origin n'expose que l'origine, pas le chemin.
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+
   // Helmet v8 ajoute upgrade-insecure-requests par défaut dans la CSP.
   // Cela force le navigateur à charger tous les assets en HTTPS,
   // ce qui provoque ERR_CONNECTION_CLOSED quand l'app tourne en HTTP pur (IP locale).

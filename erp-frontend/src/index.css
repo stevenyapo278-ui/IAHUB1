@@ -3875,6 +3875,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 
 /* ── Carte des sorties (Leaflet + tuiles CARTO/OSM) ───────────────────────── */
+/* Plein écran : le conteneur occupe tout l'écran, sans coins arrondis. */
+.trip-map:fullscreen {
+  width: 100vw !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+}
 .trip-map .leaflet-container {
   background: var(--color-surface-container);
   font-family: inherit;

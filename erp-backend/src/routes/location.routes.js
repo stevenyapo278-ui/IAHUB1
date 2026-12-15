@@ -224,7 +224,7 @@ router.post(
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
-    const { name, completename, address, postcode, town, country, building, room, tag } = req.body;
+    const { name, completename, address, postcode, town, country, building, room, tag, isCentral } = req.body;
 
     const existing = await prisma.location.findFirst({
       where: { name: { equals: name, mode: 'insensitive' } },
@@ -238,6 +238,11 @@ router.post(
     }
     if (isPartialCoordinate(latitude, longitude)) {
       return res.status(400).json({ error: 'Renseignez la latitude et la longitude ensemble' });
+    }
+
+    // Un seul lieu « centrale » à la fois : le nouveau marqueur remplace l'ancien.
+    if (isCentral === true) {
+      await prisma.location.updateMany({ where: { isCentral: true }, data: { isCentral: false } });
     }
 
     const location = await prisma.location.create({
@@ -254,6 +259,7 @@ router.post(
         tag: tag?.trim() || null,
         latitude: latitude ?? null,
         longitude: longitude ?? null,
+        isCentral: isCentral === true,
       },
     });
 
@@ -269,7 +275,7 @@ router.patch(
   requirePermission('locations.manage', ['ADMIN', 'HOTLINE']),
   async (req, res) => {
     const id = Number(req.params.id);
-    const { name, completename, address, postcode, town, country, building, room, isActive, tag } = req.body;
+    const { name, completename, address, postcode, town, country, building, room, isActive, tag, isCentral } = req.body;
 
     const existing = await prisma.location.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Lieu introuvable' });
@@ -285,6 +291,7 @@ router.patch(
     if (room !== undefined) data.room = room;
     if (isActive !== undefined) data.isActive = isActive;
     if (tag !== undefined) data.tag = typeof tag === 'string' ? (tag.trim() || null) : tag;
+    if (isCentral !== undefined) data.isCentral = isCentral === true;
 
     const latitude = parseCoordinate(req.body.latitude, -90, 90);
     const longitude = parseCoordinate(req.body.longitude, -180, 180);
@@ -296,6 +303,11 @@ router.patch(
     }
     if (latitude !== undefined) data.latitude = latitude;
     if (longitude !== undefined) data.longitude = longitude;
+
+    // Un seul lieu « centrale » à la fois : le nouveau marqueur remplace l'ancien.
+    if (data.isCentral === true) {
+      await prisma.location.updateMany({ where: { isCentral: true, id: { not: id } }, data: { isCentral: false } });
+    }
 
     const location = await prisma.location.update({ where: { id }, data });
     res.json(location);

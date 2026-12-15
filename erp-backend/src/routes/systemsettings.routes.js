@@ -9,6 +9,13 @@ const { requirePermission, requireSuperAdmin } = require('../middleware/permissi
 const { sendDailySummary } = require('../services/dailySummary');
 const { runSolvedAutoCloseScheduler } = require('../services/solvedAutoCloseScheduler');
 const { resolveBackendUrl, resolveFrontendUrl } = require('../services/systemSettings');
+const {
+  PROVIDER_IDS,
+  isValidTileUrl,
+  listMapProviders,
+  normalizeProvider,
+  resolveMapTiles,
+} = require('../services/mapTiles');
 const { auditLog } = require('../services/auditLogService');
 const { validateUpload } = require('../utils/security');
 const cacheStore = require('../services/cacheStore');
@@ -362,6 +369,84 @@ router.patch(
     auditLog('SYSTEM_SETTINGS_UPDATED', { actor: req.user, targetType: 'SystemSettings', targetId: 1, targetLabel: 'Réglages automatisation', metadata: { changedFields: Object.keys(data) } }).catch(() => {});
 
     return res.json(updated);
+  }
+);
+
+// ── Fond de carte des vues Sorties / Lieux ─────────────────────────────────
+// GET ouvert à tout utilisateur authentifié : le navigateur a besoin des URL de
+// tuiles pour dessiner la carte (une clé de tuilage est publique par nature).
+// PATCH réservé à la permission « Paramètres : Autres intégrations ».
+router.get('/map-tiles', async (req, res) => {
+  const settings = await getOrCreateSettings();
+  return res.json({
+    ...resolveMapTiles(settings),
+    settings: {
+      provider: normalizeProvider(settings.mapTileProvider),
+      url: settings.mapTileUrl || '',
+      urlDark: settings.mapTileUrlDark || '',
+      apiKey: settings.mapTileApiKey || '',
+      attribution: settings.mapTileAttribution || '',
+    },
+    providers: listMapProviders(),
+  });
+});
+
+router.patch(
+  '/map-tiles',
+  requirePermission('settings.integrations', ['ADMIN']),
+  [
+    body('provider').optional().isIn(PROVIDER_IDS),
+    body('url').optional({ nullable: true }).isString().isLength({ max: 500 }),
+    body('urlDark').optional({ nullable: true }).isString().isLength({ max: 500 }),
+    body('apiKey').optional({ nullable: true }).isString().isLength({ max: 300 }),
+    body('attribution').optional({ nullable: true }).isString().isLength({ max: 300 }),
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    // Une URL de tuiles doit contenir {z}, {x} et {y} : sans ces marqueurs Leaflet
+    // ne peut pas construire les requêtes et la carte reste vide.
+    for (const field of ['url', 'urlDark']) {
+      const value = req.body[field];
+      if (value && !isValidTileUrl(value)) {
+        return res.status(400).json({
+          error: `URL de tuiles invalide (${field === 'url' ? 'mode clair' : 'mode sombre'}) : elle doit commencer par http(s):// et contenir {z}, {x} et {y}.`,
+        });
+      }
+    }
+
+    await getOrCreateSettings();
+    const data = {};
+    if (req.body.provider !== undefined) data.mapTileProvider = normalizeProvider(req.body.provider);
+    if (req.body.url !== undefined) data.mapTileUrl = req.body.url ? String(req.body.url).trim() : null;
+    if (req.body.urlDark !== undefined) data.mapTileUrlDark = req.body.urlDark ? String(req.body.urlDark).trim() : null;
+    if (req.body.apiKey !== undefined) data.mapTileApiKey = req.body.apiKey ? String(req.body.apiKey).trim() : null;
+    if (req.body.attribution !== undefined) data.mapTileAttribution = req.body.attribution ? String(req.body.attribution).trim() : null;
+
+    const updated = await prisma.systemSettings.update({ where: { id: 1 }, data });
+    cacheStore.clear();
+
+    auditLog('MAP_TILES_UPDATED', {
+      actor: req.user,
+      targetType: 'SystemSettings',
+      targetId: 1,
+      targetLabel: 'Fond de carte',
+      // La clé elle-même n'est jamais journalisée : seulement sa présence.
+      metadata: { provider: updated.mapTileProvider, hasKey: Boolean(updated.mapTileApiKey) },
+    }).catch(() => {});
+
+    return res.json({
+      ...resolveMapTiles(updated),
+      settings: {
+        provider: normalizeProvider(updated.mapTileProvider),
+        url: updated.mapTileUrl || '',
+        urlDark: updated.mapTileUrlDark || '',
+        apiKey: updated.mapTileApiKey || '',
+        attribution: updated.mapTileAttribution || '',
+      },
+      providers: listMapProviders(),
+    });
   }
 );
 

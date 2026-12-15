@@ -172,7 +172,7 @@ router.get('/candidates', async (req, res) => {
     }),
     prisma.location.findMany({
       where: { isActive: true, latitude: { not: null }, longitude: { not: null } },
-      select: { id: true, name: true, completename: true, town: true, address: true, latitude: true, longitude: true },
+      select: { id: true, name: true, completename: true, town: true, address: true, latitude: true, longitude: true, isCentral: true },
       orderBy: [{ completename: 'asc' }, { name: 'asc' }],
     }),
   ]);

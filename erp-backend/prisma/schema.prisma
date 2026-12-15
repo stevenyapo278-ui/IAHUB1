@@ -360,6 +360,9 @@ model Location {
   // Tag libre posé manuellement (ex. « Technique », « Commercial ») : regroupement
   // et filtrage des lieux dans la grille et l'export — indépendant du référentiel GLPI.
   tag          String?
+  // Lieu marqué « centrale » : sert de point de départ par défaut aux sorties
+  // (tournées). Un seul lieu peut porter ce marqueur.
+  isCentral    Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -942,6 +945,18 @@ model SystemSettings {
   // pour TOUS les utilisateurs, indépendamment de leurs préférences personnelles.
   // Configurable par l'admin via Paramètres > Apparence.
   xmasForceEnabled Boolean @default(false)
+
+  // ── Fond de carte des vues Sorties / Lieux (Paramètres > Autres intégrations) ──
+  // "carto" (défaut) et "osm" n'exigent AUCUNE clé : les tuiles OpenStreetMap et
+  // CARTO sont libres d'accès. Les fournisseurs commerciaux (MapTiler, Stadia,
+  // Thunderforest…) demandent une clé, saisie ici et substituée au marqueur {key}
+  // présent dans les modèles d'URL. Ces valeurs finissent dans le navigateur par
+  // nature (une URL de tuile est publique), elles ne sont donc pas chiffrées au repos.
+  mapTileProvider    String  @default("carto") // carto | osm | maptiler | custom
+  mapTileUrl         String? @db.Text // modèle clair — ex. https://…/{z}/{x}/{y}.png?key={key}
+  mapTileUrlDark     String? @db.Text // modèle sombre (facultatif : reprend le modèle clair)
+  mapTileApiKey      String? @db.Text // clé du fournisseur, substituée à {key}
+  mapTileAttribution String? @db.Text // mention légale affichée en bas de la carte
 
   updatedAt DateTime @updatedAt
 }

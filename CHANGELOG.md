@@ -3,6 +3,47 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.9.1 — 2026-12-15
+
+**Cartes : correctif d'affichage des tuiles**
+
+Les cartes Sorties et Lieux s'affichent à nouveau avec tous les fournisseurs de fond de carte, y compris OpenStreetMap.
+
+### Améliorations
+
+- Si un fournisseur de tuiles ne répond pas, la carte bascule automatiquement sur le fond CARTO pour rester lisible.
+
+### Corrections
+
+- Correction de l'erreur « Cannot read properties of undefined (reading 'length') » qui empêchait la carte de s'afficher lorsque le fournisseur choisi ne définit pas de sous-domaines (OpenStreetMap, MapTiler).
+- Les tuiles OpenStreetMap ne sont plus bloquées (erreur 403 « Access blocked ») : l'application transmet désormais son origine aux serveurs de tuiles.
+
+## 1.9.0 — 2026-12-15
+
+**La centrale comme point de départ des sorties**
+
+Vous choisissez un lieu comme « centrale » dans la page Lieux ; le planificateur de sorties l'utilise automatiquement comme point de départ.
+
+### Nouveautés
+
+- Page Lieux : une case « Centrale » dans la fiche d'un lieu (et un badge dans le tableau) permet de désigner le point de départ des tournées. Un seul lieu peut être la centrale à la fois.
+- Vue Sorties : si la centrale est géolocalisée, elle est présélectionnée comme point de départ du trajet et apparaît sur la carte comme point « Départ » ; vous pouvez toujours choisir un autre départ ou repartir du premier arrêt.
+
+## 1.8.0 — 2026-12-15
+
+**Fond de carte au choix et plein écran**
+
+Le fond des cartes (Sorties et Lieux) se choisit dans les paramètres, et chaque carte s'affiche en plein écran d'un clic.
+
+### Nouveautés
+
+- Paramètres > Autres intégrations : choisissez le fournisseur de tuiles des cartes (CARTO par défaut, OpenStreetMap, MapTiler ou votre propre serveur), saisissez une clé API si le fournisseur en demande une et testez le rendu avant d'enregistrer.
+- Bouton « Plein écran » sur les cartes des Sorties et des Lieux : la carte occupe tout l'écran pour mieux lire l'itinéraire ; un second clic (ou Échap) revient à la vue normale.
+
+### Améliorations
+
+- Si le fournisseur choisi exige une clé absente, la carte bascule automatiquement sur CARTO pour rester utilisable.
+
 ## 1.7.0 — 2026-12-15
 
 **Carte interactive pour les sorties**

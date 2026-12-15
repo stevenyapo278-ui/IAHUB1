@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import api from '../../api/client';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import BudibaseConfigCard from './BudibaseConfigCard';
+import MapTilesCard from './MapTilesCard';
 
 const inputClass =
   'bg-surface border border-outline-variant/60 rounded-xl px-3.5 py-2 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-300';
@@ -194,6 +195,11 @@ export default function OtherApisTab() {
         config={configs.find((c) => c.serviceName === 'budibase') || null}
         onReload={load}
       />
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* SECTION 0 bis : FOND DE CARTE (vues Sorties / Lieux) */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      <MapTilesCard />
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {/* SECTION 1 : SERVICES & APIS */}

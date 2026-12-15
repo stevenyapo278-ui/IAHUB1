@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import useMapTiles, { FALLBACK_MAP_TILES } from '../hooks/useMapTiles';
 import { useTheme } from '../context/ThemeContext';
 import { hasPermission } from '../utils/permissions';
 import FormDrawer from '../components/FormDrawer';
 import ConfirmDialog from '../components/ConfirmDialog';
+import MapFullscreenButton from '../components/MapFullscreenButton';
 
 // ── Libellés / couleurs ─────────────────────────────────────────────────────
 const PRIORITY_META = {
@@ -179,14 +181,11 @@ function buildItinerary(order, { start, roundTrip, avgSpeedKmh, serviceMinutes }
   };
 }
 
-// ── Carte d'itinéraire (Leaflet + fond OpenStreetMap/CARTO) ─────────────────
-// Les tuiles sont chargées en direct (aucune clé d'API). En cas de coupure
-// réseau, les marqueurs et le tracé restent visibles sur le fond neutre.
+// ── Carte d'itinéraire (Leaflet + fond cartographique configurable) ─────────
+// Les tuiles viennent de Paramètres > Autres intégrations (CARTO/OSM sans clé,
+// ou un fournisseur avec clé API). En cas de coupure réseau, les marqueurs et
+// le tracé restent visibles sur le fond neutre.
 const MAP_DEFAULT_CENTER = [5.348, -4.018]; // Abidjan
-const MAP_TILES = {
-  light: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-};
 
 function normalizeMapPoints(stops, start) {
   const points = [];
@@ -268,6 +267,10 @@ function MapViewport({ points, roundTrip }) {
 
 function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56' }) {
   const { theme } = useTheme();
+  const tiles = useMapTiles();
+  const [tileFailed, setTileFailed] = useState(false);
+  const effectiveTiles = tileFailed ? FALLBACK_MAP_TILES : tiles;
+  const mapWrapperRef = useRef(null);
   const points = useMemo(() => normalizeMapPoints(stops, start), [stops, start]);
 
   if (points.length === 0) {
@@ -287,9 +290,11 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
   const polylinePositions = points.map((point) => [point.latitude, point.longitude]);
   if (roundTrip && polylinePositions.length > 1) polylinePositions.push(polylinePositions[0]);
   const isDark = theme === 'dark';
+  const tileUrl = isDark ? (effectiveTiles.dark || effectiveTiles.light) : effectiveTiles.light;
 
   return (
-    <div className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
+    <div ref={mapWrapperRef} className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
+      <MapFullscreenButton targetRef={mapWrapperRef} />
       <MapContainer
         center={MAP_DEFAULT_CENTER}
         zoom={12}
@@ -298,11 +303,12 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
         className="h-full w-full"
       >
         <TileLayer
-          key={isDark ? 'dark' : 'light'}
-          url={isDark ? MAP_TILES.dark : MAP_TILES.light}
-          subdomains={['a', 'b', 'c', 'd']}
-          maxZoom={20}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>'
+          key={`${tileUrl}-${tileFailed ? 'fallback' : 'primary'}`}
+          url={tileUrl}
+          subdomains={effectiveTiles.subdomains?.length ? effectiveTiles.subdomains : 'abc'}
+          maxZoom={effectiveTiles.maxZoom}
+          attribution={effectiveTiles.attribution}
+          eventHandlers={{ tileerror: () => setTileFailed(true) }}
         />
         <MapViewport points={points} roundTrip={roundTrip} />
         <Polyline
@@ -443,6 +449,19 @@ export default function Trips() {
   useEffect(() => {
     if (tab === 'routes') loadRoutes(routeStatusFilter);
   }, [tab, routeStatusFilter, loadRoutes]);
+
+  // La centrale (lieu marqué dans la page Lieux) devient le point de départ par
+  // défaut dès qu'elle est géolocalisée ; l'utilisateur reste libre de changer
+  // (une seule application au chargement pour ne pas écraser son choix).
+  const centralAppliedRef = useRef(false);
+  useEffect(() => {
+    if (centralAppliedRef.current) return;
+    const central = pool.locations.find((location) => location.isCentral && hasGps(location));
+    if (central) {
+      centralAppliedRef.current = true;
+      setStartId(String(central.id));
+    }
+  }, [pool.locations]);
 
   // Point de départ éventuel (lieu géolocalisé)
   const startLocation = useMemo(
@@ -918,7 +937,9 @@ export default function Trips() {
                         >
                           <option value="">Depuis le 1ᵉʳ arrêt</option>
                           {pool.locations.map((location) => (
-                            <option key={location.id} value={location.id}>{location.name}</option>
+                            <option key={location.id} value={location.id}>
+                              {location.name}{location.isCentral ? ' (centrale)' : ''}
+                            </option>
                           ))}
                         </select>
                       </label>

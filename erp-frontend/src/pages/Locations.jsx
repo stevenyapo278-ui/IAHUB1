@@ -14,7 +14,7 @@ import LinkedTicketsDrawer from '../components/LinkedTicketsDrawer';
 import LocationPickerMap from '../components/LocationPickerMap';
 import exportFile from '../utils/exportFile';
 
-const emptyForm = { name: '', completename: '', address: '', postcode: '', town: '', country: '', building: '', room: '', tag: '', latitude: '', longitude: '' };
+const emptyForm = { name: '', completename: '', address: '', postcode: '', town: '', country: '', building: '', room: '', tag: '', latitude: '', longitude: '', isCentral: false };
 
 // Un lieu est exploitable par le planificateur quand les deux coordonnées sont
 // renseignées et dans les bornes. Accepte la virgule décimale (saisie mobile).
@@ -138,6 +138,20 @@ function LocationModal({ open, onClose, onSave, form, setForm, title, saving, is
             <span>Tag</span>
             <input value={form.tag} onChange={(e) => setForm({ ...form, tag: e.target.value })}
               placeholder="ex: Technique, Commercial, Logistique" className="input-katalyst" />
+          </label>
+          <label className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-outline-variant/50 bg-surface-container/50 px-3 py-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={!!form.isCentral}
+              onChange={(e) => setForm({ ...form, isCentral: e.target.checked })}
+              className="mt-0.5 w-4 h-4 rounded accent-amber-500 cursor-pointer"
+            />
+            <span>
+              <span className="block text-xs font-semibold text-on-surface">Centrale (point de départ des sorties)</span>
+              <span className="block text-[10px] text-on-surface-variant mt-0.5">
+                Ce lieu est sélectionné par défaut comme point de départ dans le planificateur de sorties. Un seul lieu peut être la centrale.
+              </span>
+            </span>
           </label>
         </div>
       </form>
@@ -621,6 +635,7 @@ export default function Locations() {
       tag: loc.tag || '',
       latitude: loc.latitude != null ? String(loc.latitude) : '',
       longitude: loc.longitude != null ? String(loc.longitude) : '',
+      isCentral: !!loc.isCentral,
     });
     setModalOpen(true);
   }
@@ -723,7 +738,14 @@ export default function Locations() {
               <MapPin className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <span className="text-sm font-semibold text-on-surface truncate block">{params.value}</span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span className="text-sm font-semibold text-on-surface truncate">{params.value}</span>
+                {params.data.isCentral && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 shrink-0">
+                    Centrale
+                  </span>
+                )}
+              </span>
               {params.data.completename && (
                 <span className="text-[10px] text-on-surface-variant truncate block">{params.data.completename}</span>
               )}
