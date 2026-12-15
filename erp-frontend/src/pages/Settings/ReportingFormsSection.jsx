@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import {
   Plus, Check, Pencil, ChevronDown, ChevronUp, Trash2, ClipboardList, Save, Copy, UserCog, UserCheck,
   ArrowLeft, GripVertical, Star, AlignLeft, Type as TypeIcon, List, ListChecks, CheckSquare, Calendar,
-  User, Layers, Sparkles, Info, Eye, MousePointerClick, Settings2, X,
+  User, Layers, Sparkles, Info, Eye, MousePointerClick, Settings2, X, TextCursorInput,
 } from 'lucide-react';
 import api from '../../api/client';
 import Toggle from '../../components/Toggle';
@@ -27,6 +27,7 @@ const FIELD_TYPES = [
   { value: 'select', label: 'Liste déroulante', icon: List, hint: 'Un choix parmi la liste' },
   { value: 'multiselect', label: 'Liste multiple', icon: ListChecks, hint: 'Plusieurs choix' },
   { value: 'checkboxes', label: 'Case à cocher', icon: CheckSquare, hint: 'Oui / non' },
+  { value: 'checkboxtext', label: 'Case + texte', icon: TextCursorInput, hint: 'Case cochée + précision' },
   { value: 'date', label: 'Date', icon: Calendar, hint: 'Sélecteur de date' },
 ];
 // Types réellement alimentés par une liste d'options (le type « checkboxes »
@@ -477,9 +478,9 @@ function QuestionCard({
         <div className="mt-3 space-y-3 border-t border-outline-variant pt-3">
           <Field
             label="Texte d'aide"
-            hint={q.fieldtype === 'text' || q.fieldtype === 'textarea'
+            hint={(q.fieldtype === 'text' || q.fieldtype === 'textarea' || q.fieldtype === 'checkboxtext')
               ? 'Affiché dans le champ tant qu\'il est vide (placeholder).'
-              : 'Utilisé uniquement par les champs Texte court et Texte long.'}
+              : 'Utilisé uniquement par les champs Texte et Case + texte.'}
           >
             <input
               value={q.description || ''}
@@ -502,6 +503,13 @@ function QuestionCard({
             <p className="flex items-start gap-1.5 rounded-xl border border-outline-variant bg-surface-container px-2.5 py-2 text-[11px] leading-snug text-on-surface-variant">
               <CheckSquare className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               Case à cocher simple : le demandeur coche pour répondre « OUI ». Aucune option à saisir.
+            </p>
+          )}
+
+          {q.fieldtype === 'checkboxtext' && (
+            <p className="flex items-start gap-1.5 rounded-xl border border-outline-variant bg-surface-container px-2.5 py-2 text-[11px] leading-snug text-on-surface-variant">
+              <TextCursorInput className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Case à cocher avec précision : dès que le demandeur coche, un champ texte apparaît à côté (le « Texte d'aide » ci-dessus sert d'exemple). La réponse est enregistrée « OUI — précision ».
             </p>
           )}
 
@@ -554,6 +562,20 @@ function PreviewControl({ q }) {
       <span className="flex items-center gap-2 text-[11px] text-on-surface">
         <span className="flex h-3.5 w-3.5 items-center justify-center rounded border border-outline-variant" />
         {q.name || 'Case à cocher'}
+      </span>
+    );
+  }
+  if (q.fieldtype === 'checkboxtext') {
+    return (
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-outline-variant bg-surface px-2.5 text-[11px] font-medium text-on-surface">
+          <span className="flex h-3.5 w-3.5 items-center justify-center rounded border border-outline-variant" />
+          {q.name || 'Case à cocher'}
+        </span>
+        <span className="flex h-8 min-w-[5rem] flex-1 items-center gap-1.5 rounded-lg border border-dashed border-outline-variant bg-surface-container-low px-2 text-[11px] italic text-on-surface-variant">
+          <TextCursorInput className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{q.description || 'Précision…'}</span>
+        </span>
       </span>
     );
   }

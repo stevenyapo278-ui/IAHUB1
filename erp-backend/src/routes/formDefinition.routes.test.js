@@ -240,6 +240,23 @@ describe('PATCH /:id', () => {
     expect(res.body.fieldCount).toBe(1);
   });
 
+  it('champ « case + texte » (checkboxtext) accepté et conservé', async () => {
+    prisma.formDefinition.findUnique.mockResolvedValue({ id: 1 });
+    prisma.formDefinition.update.mockImplementation(async ({ data }) => ({ id: 1, name: 'X', ...data }));
+    const sectionsOk = [{
+      name: 'Accès',
+      questions: [
+        { name: 'CYRUS', fieldtype: 'checkboxtext', description: 'Identifiant Cyrus' },
+      ],
+    }];
+    const res = await call('patch', '/:id', { ...superadmin, params: { id: '1' }, body: { sections: sectionsOk } });
+    expect(res.statusCode).toBe(200);
+    const sent = prisma.formDefinition.update.mock.calls[0][0].data;
+    expect(sent.sections[0].questions[0]).toMatchObject({
+      name: 'CYRUS', fieldtype: 'checkboxtext', description: 'Identifiant Cyrus', required: false,
+    });
+  });
+
   it('nom vidé → 400', async () => {
     prisma.formDefinition.findUnique.mockResolvedValue({ id: 1 });
     const res = await call('patch', '/:id', { ...superadmin, params: { id: '1' }, body: { name: '  ' } });

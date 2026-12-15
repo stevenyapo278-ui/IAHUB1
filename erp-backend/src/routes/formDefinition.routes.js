@@ -33,7 +33,7 @@ function normalizeKind(raw) {
 // se configure dans le bloc « Affectation » de l'éditeur (colonne assignment) et
 // n'est jamais visible par le demandeur.
 const FIELD_TYPES = [
-  'text', 'textarea', 'actor', 'select', 'multiselect', 'checkboxes', 'date',
+  'text', 'textarea', 'actor', 'select', 'multiselect', 'checkboxes', 'checkboxtext', 'date',
 ];
 
 // Clés et valeurs autorisées du bloc d'affectation (mêmes listes que POST /tickets)

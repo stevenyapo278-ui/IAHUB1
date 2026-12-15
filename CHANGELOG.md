@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.5.0 — 2026-12-15
+
+**Cases à cocher avec précision**
+
+Nouveau type de champ « Case + texte » : quand le demandeur coche, il peut saisir une précision (identifiant, version, motif…) reprise dans le ticket.
+
+### Nouveautés
+
+- Nouveau type de champ « Case + texte » dans l'éditeur de formulaires : une case à cocher accompagnée d'un champ de saisie libre, à choisir champ par champ.
+- Côté demandeur, le champ texte apparaît dès que la case est cochée (et disparaît si on la décoche) : il est directement prêt à la saisie, avec le « Texte d'aide » du champ comme exemple.
+
+### Améliorations
+
+- La réponse est enregistrée sous la forme « OUI — précision » et s'affiche telle quelle dans le contenu du ticket et le suivi de la demande, sans changer les cases à cocher simples existantes.
+- L'aperçu de l'éditeur montre la case et son champ de précision, et le résumé du champ rappelle le format enregistré.
+
 ## 1.4.0 — 2026-12-15
 
 **Types de demande : éditeur repensé**

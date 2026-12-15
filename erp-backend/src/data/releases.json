@@ -1,6 +1,30 @@
 {
-  "currentVersion": "1.4.0",
+  "currentVersion": "1.5.0",
   "releases": [
+    {
+      "version": "1.5.0",
+      "date": "2026-12-15",
+      "title": "Cases à cocher avec précision",
+      "summary": "Nouveau type de champ « Case + texte » : quand le demandeur coche, il peut saisir une précision (identifiant, version, motif…) reprise dans le ticket.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Nouveau type de champ « Case + texte » dans l'éditeur de formulaires : une case à cocher accompagnée d'un champ de saisie libre, à choisir champ par champ."
+        },
+        {
+          "type": "feat",
+          "text": "Côté demandeur, le champ texte apparaît dès que la case est cochée (et disparaît si on la décoche) : il est directement prêt à la saisie, avec le « Texte d'aide » du champ comme exemple."
+        },
+        {
+          "type": "improve",
+          "text": "La réponse est enregistrée sous la forme « OUI — précision » et s'affiche telle quelle dans le contenu du ticket et le suivi de la demande, sans changer les cases à cocher simples existantes."
+        },
+        {
+          "type": "improve",
+          "text": "L'aperçu de l'éditeur montre la case et son champ de précision, et le résumé du champ rappelle le format enregistré."
+        }
+      ]
+    },
     {
       "version": "1.4.0",
       "date": "2026-12-15",

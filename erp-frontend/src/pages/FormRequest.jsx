@@ -49,6 +49,8 @@ function FieldRenderer({ question, value, onChange, allAnswers }) {
   const required = question.required || requiredIfMet(question, allAnswers);
   const isMulti = question.fieldtype === 'multiselect';
   const isCheck = question.fieldtype === 'checkboxes';
+  // Case à cocher + précision libre : réponse « OUI » ou « OUI — <texte> ».
+  const isCheckText = question.fieldtype === 'checkboxtext';
   const isSelect = question.fieldtype === 'select';
   const isActor = question.fieldtype === 'actor';
   const isDate = question.fieldtype === 'date';
@@ -66,6 +68,36 @@ function FieldRenderer({ question, value, onChange, allAnswers }) {
         </label>
         <input type="text" value={value || ''} onChange={(e) => onChange(e.target.value)} placeholder={question.name}
           className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none" />
+      </div>
+    );
+  }
+  if (isCheckText) {
+    const raw = typeof value === 'string' ? value : '';
+    const checked = raw === 'OUI' || raw.startsWith('OUI — ');
+    const text = raw.startsWith('OUI — ') ? raw.slice(6) : '';
+    const compose = (chk, txt) => (chk ? (txt ? `OUI — ${txt}` : 'OUI') : '');
+    return (
+      <div className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className={`flex w-fit max-w-full cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors ${
+            checked
+              ? 'border-indigo-500/40 bg-indigo-500/10'
+              : 'border-outline-variant bg-surface hover:border-indigo-500/40 hover:bg-indigo-500/5'
+          }`}>
+            <input type="checkbox" checked={checked}
+              onChange={(e) => onChange(compose(e.target.checked, text))}
+              className="h-4 w-4 shrink-0 rounded accent-primary" />
+            <span className="text-sm font-medium text-on-surface">{question.name}</span>
+            {required && <span className="text-error -ml-0.5 text-xs font-bold">*</span>}
+          </label>
+          {checked && (
+            <input type="text" value={text} autoFocus
+              onChange={(e) => onChange(compose(true, e.target.value))}
+              placeholder={question.description || 'Précisez…'}
+              aria-label={`${question.name} — précision`}
+              className="min-w-[10rem] flex-1 rounded-xl border border-outline-variant bg-surface px-3 py-2 text-sm outline-none transition-colors focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+          )}
+        </div>
       </div>
     );
   }
