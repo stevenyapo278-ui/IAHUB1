@@ -3,6 +3,27 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.4.0 — 2026-12-15
+
+**Types de demande : éditeur repensé**
+
+Créer un type de demande devient simple et visuel : champs en cartes compactes, options en pastilles, aperçu en direct côté demandeur et réorganisation au glisser-déposer.
+
+### Nouveautés
+
+- L'éditeur de types de demande est entièrement repensé : chaque champ devient une carte compacte où le type se choisit dans une palette illustrée (texte, liste, date, acteur…) et où « obligatoire » se bascule d'un clic.
+- Un aperçu « côté demandeur » accompagne la saisie : sections, champs, options et astérisques se mettent à jour en direct, avec un résumé du nombre de sections, de champs et de champs requis.
+
+### Améliorations
+
+- Les options des listes déroulantes et listes multiples s'ajoutent en pastilles (Entrée ou virgule) et se retirent d'un clic sur la croix.
+- Sections et champs se réordonnent au glisser-déposer ou avec les flèches, se dupliquent et se replient ; renommer un champ met à jour automatiquement les conditions « obligatoire si… » et la validation supérieure qui le ciblent.
+- Éditeur confortable sur mobile et tablette (barre d'actions collante, commandes accessibles au tactile), avec Ctrl+S pour enregistrer et une confirmation avant d'abandonner des modifications.
+
+### Corrections
+
+- Le choix du type de champ ne sort plus de l'écran : la palette s'ouvre vers le haut quand la place manque au-dessous et défile si besoin.
+
 ## 1.3.1 — 2026-12-14
 
 **Listes déroulantes plus fiables**
