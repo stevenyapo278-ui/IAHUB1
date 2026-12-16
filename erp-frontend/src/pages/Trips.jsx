@@ -478,7 +478,7 @@ function placesIcon(location, active = false) {
   const tone = count === 0 ? 'is-empty' : count <= 2 ? 'is-low' : count <= 5 ? 'is-mid' : 'is-high';
   const name = location.name || location.completename || 'Lieu';
   return L.divIcon({
-    className: 'trip-map-marker',
+    className: 'trip-map-marker trip-map-places-icon',
     html: `<div class="trip-map-marker-inner ${active ? 'is-active' : ''}">`
       + `<span class="trip-map-count ${tone} ${active ? 'is-active' : ''}">${count}</span>`
       + `<span class="trip-map-pin-label" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`
@@ -489,12 +489,30 @@ function placesIcon(location, active = false) {
   });
 }
 
+// Recentre la carte sur un lieu choisi dans la liste et ouvre sa bulle : indispensable
+// quand plusieurs lieux sont trop proches pour être cliqués séparément.
+function PlacesFocus({ target, markersRef }) {
+  const map = useMap();
+  const lastTickRef = useRef(0);
+  useEffect(() => {
+    if (!target || target.tick === lastTickRef.current) return;
+    lastTickRef.current = target.tick;
+    map.setView([target.latitude, target.longitude], Math.max(map.getZoom(), 15), { animate: true });
+    const marker = markersRef.current.get(target.id);
+    if (marker) marker.openPopup();
+  }, [target, map, markersRef]);
+  return null;
+}
+
 function PlacesMap({ locations = [], ticketsByLocation = new Map(), onSelectTickets = null, className = 'h-[520px]' }) {
   const { theme } = useTheme();
   const tiles = useMapTiles();
   const [tileFailed, setTileFailed] = useState(false);
   const effectiveTiles = tileFailed ? FALLBACK_MAP_TILES : tiles;
   const [activeId, setActiveId] = useState(null);
+  const [focusTarget, setFocusTarget] = useState(null);
+  const focusTickRef = useRef(0);
+  const markersRef = useRef(new Map());
   const mapWrapperRef = useRef(null);
 
   const points = useMemo(() => locations.filter(hasGps).map((location) => ({
@@ -502,6 +520,22 @@ function PlacesMap({ locations = [], ticketsByLocation = new Map(), onSelectTick
     latitude: toNumber(location.latitude),
     longitude: toNumber(location.longitude),
   })), [locations]);
+
+  function countFor(location) {
+    const tickets = ticketsByLocation.get(location.id) || [];
+    return Number(location.ticketCount ?? tickets.length) || 0;
+  }
+
+  function focusLocation(location) {
+    focusTickRef.current += 1;
+    setActiveId(location.id);
+    setFocusTarget({
+      id: location.id,
+      latitude: location.latitude,
+      longitude: location.longitude,
+      tick: focusTickRef.current,
+    });
+  }
 
   if (points.length === 0) {
     return (
@@ -522,32 +556,38 @@ function PlacesMap({ locations = [], ticketsByLocation = new Map(), onSelectTick
   const tileUrl = isDark ? (effectiveTiles.dark || effectiveTiles.light) : effectiveTiles.light;
 
   return (
-    <div ref={mapWrapperRef} className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
-      <MapFullscreenButton targetRef={mapWrapperRef} />
-      <MapContainer center={MAP_DEFAULT_CENTER} zoom={11} scrollWheelZoom={false} doubleClickZoom className="h-full w-full">
-        <TileLayer
-          key={`${tileUrl}-${tileFailed ? 'fallback' : 'primary'}`}
-          url={tileUrl}
-          subdomains={effectiveTiles.subdomains?.length ? effectiveTiles.subdomains : 'abc'}
-          maxZoom={effectiveTiles.maxZoom}
-          attribution={effectiveTiles.attribution}
-          eventHandlers={{ tileerror: () => setTileFailed(true) }}
-        />
-        <MapViewport points={points} focusPoint={activePoint} />
-        {points.map((location) => {
-          const tickets = ticketsByLocation.get(location.id) || [];
-          const count = Number(location.ticketCount ?? tickets.length) || 0;
-          const isActive = String(location.id) === String(activeId);
-          return (
-            <Marker
-              key={location.id}
-              position={[location.latitude, location.longitude]}
-              icon={placesIcon({ ...location, ticketCount: count }, isActive)}
-              eventHandlers={{
-                mouseover: () => setActiveId(location.id),
-                mouseout: () => setActiveId(null),
-              }}
-            >
+    <div className="space-y-2.5">
+      <div ref={mapWrapperRef} className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
+        <MapFullscreenButton targetRef={mapWrapperRef} />
+        <MapContainer center={MAP_DEFAULT_CENTER} zoom={11} scrollWheelZoom={false} doubleClickZoom className="h-full w-full">
+          <TileLayer
+            key={`${tileUrl}-${tileFailed ? 'fallback' : 'primary'}`}
+            url={tileUrl}
+            subdomains={effectiveTiles.subdomains?.length ? effectiveTiles.subdomains : 'abc'}
+            maxZoom={effectiveTiles.maxZoom}
+            attribution={effectiveTiles.attribution}
+            eventHandlers={{ tileerror: () => setTileFailed(true) }}
+          />
+          <MapViewport points={points} focusPoint={activePoint} />
+          <PlacesFocus target={focusTarget} markersRef={markersRef} />
+          {points.map((location) => {
+            const tickets = ticketsByLocation.get(location.id) || [];
+            const count = countFor(location);
+            const isActive = String(location.id) === String(activeId);
+            return (
+              <Marker
+                key={location.id}
+                ref={(marker) => {
+                  if (marker) markersRef.current.set(location.id, marker);
+                  else markersRef.current.delete(location.id);
+                }}
+                position={[location.latitude, location.longitude]}
+                icon={placesIcon({ ...location, ticketCount: count }, isActive)}
+                eventHandlers={{
+                  mouseover: () => setActiveId(location.id),
+                  mouseout: () => setActiveId(null),
+                }}
+              >
               <Popup>
                 <div className="text-xs space-y-1 min-w-[170px]">
                   <p className="font-bold text-on-surface">{location.name}</p>
@@ -577,16 +617,49 @@ function PlacesMap({ locations = [], ticketsByLocation = new Map(), onSelectTick
                 </div>
               </Popup>
             </Marker>
-          );
-        })}
-      </MapContainer>
+            );
+          })}
+        </MapContainer>
 
-      <div className="absolute bottom-2.5 left-3 z-[500] flex flex-wrap items-center gap-2 max-w-[calc(100%-1.5rem)] rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> 0</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500" /> 1–2</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> 3–5</span>
-        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> 6+</span>
-        <span className="text-on-surface-variant/80">tickets ouverts par lieu</span>
+        <div className="absolute bottom-2.5 left-3 z-[500] flex flex-wrap items-center gap-2 max-w-[calc(100%-1.5rem)] rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> 0</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500" /> 1–2</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> 3–5</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> 6+</span>
+          <span className="text-on-surface-variant/80">tickets ouverts par lieu</span>
+        </div>
+      </div>
+
+      {/* Liste des lieux : chaque nom est associé à son point. Un clic zoome sur le lieu
+          et ouvre sa bulle, même quand plusieurs lieux sont superposés. */}
+      <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest/60 px-3 py-2.5">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-on-surface-variant mb-2">
+          Lieux sur la carte — cliquez pour zoomer et ouvrir le lieu
+        </p>
+        <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+          {points.map((location) => {
+            const count = countFor(location);
+            const isActive = String(location.id) === String(activeId);
+            const tone = count === 0 ? 'is-empty' : count <= 2 ? 'is-low' : count <= 5 ? 'is-mid' : 'is-high';
+            return (
+              <button
+                key={location.id}
+                type="button"
+                onClick={() => focusLocation(location)}
+                onMouseEnter={() => setActiveId(location.id)}
+                onMouseLeave={() => setActiveId(null)}
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                  isActive
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : 'border-outline-variant/50 bg-surface text-on-surface hover:border-emerald-500/40'
+                }`}
+              >
+                <span className={`trip-map-count ${tone} !min-w-[20px] !h-5 !text-[10px] !border-0 !shadow-none ${isActive ? 'is-active' : ''}`}>{count}</span>
+                <span className="max-w-[180px] truncate">{location.name}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

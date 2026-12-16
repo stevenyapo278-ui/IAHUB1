@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.17.0",
+  "currentVersion": "1.17.1",
   "releases": [
+    {
+      "version": "1.17.1",
+      "date": "2026-12-16",
+      "title": "Cartes : un clic ouvre le bon lieu",
+      "summary": "Sur la carte des lieux et les cartes d'itinéraire, un clic ouvre désormais toujours le marqueur visé. Une liste des lieux sous la carte permet de zoomer sur un lieu précis, même quand plusieurs lieux sont proches.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Carte des lieux : un clic sur un marqueur ouvre sa propre bulle. Avant, deux lieux proches (ex. Abidjan) pouvaient se recouvrir et le clic ouvrait le lieu voisin."
+        },
+        {
+          "type": "fix",
+          "text": "Le nom d'un lieu n'apparaît qu'au survol ou quand il est sélectionné : fini les étiquettes mélangées quand plusieurs lieux sont au même endroit. Seule la pastille du marqueur est cliquable."
+        },
+        {
+          "type": "feat",
+          "text": "Liste des lieux géolocalisés sous la carte : un clic sur un nom zoome sur son point et ouvre sa fiche (tickets à planifier)."
+        }
+      ]
+    },
     {
       "version": "1.17.0",
       "date": "2026-12-16",

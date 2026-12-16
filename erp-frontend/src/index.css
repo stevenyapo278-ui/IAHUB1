@@ -3952,7 +3952,12 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .trip-map-pin-stop { border-radius: 9999px; background: #0ea5e9; }
 
 /* Étiquette + pastille : numéro d'arrêt coloré par priorité/état, nom du magasin à côté */
-.trip-map-marker { background: transparent; border: 0; }
+/* Seule la pastille capte les clics : sans cela, l'étiquette d'un marqueur recouvre
+   un marqueur voisin et un clic ouvre le lieu d'à côté. */
+.trip-map-marker { background: transparent; border: 0; pointer-events: none; }
+.trip-map-pin-start,
+.trip-map-pin-dot,
+.trip-map-count { pointer-events: auto; cursor: pointer; }
 .trip-map-marker-inner {
   display: inline-flex;
   align-items: center;
@@ -4002,6 +4007,11 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .dark .trip-map-pin-label { background: rgba(17, 24, 39, 0.94); color: #e5e7eb; border-color: rgba(148, 163, 184, 0.4); }
 .trip-map-marker-inner.is-active .trip-map-pin-label { border-color: #10b981; }
 .trip-map-marker-inner.is-skipped .trip-map-pin-label { text-decoration: line-through; opacity: 0.8; }
+/* Carte des lieux : le nom n'apparaît qu'au survol ou quand le lieu est sélectionné,
+   pour éviter les étiquettes qui se chevauchent quand plusieurs lieux sont proches. */
+.trip-map-places-icon .trip-map-pin-label { display: none; }
+.trip-map-places-icon:hover .trip-map-pin-label,
+.trip-map-places-icon .trip-map-marker-inner.is-active .trip-map-pin-label { display: inline-block; }
 
 /* Pastille du nombre de tickets sur la carte des lieux */
 .trip-map-count {

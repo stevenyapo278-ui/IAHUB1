@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.17.1 — 2026-12-16
+
+**Cartes : un clic ouvre le bon lieu**
+
+Sur la carte des lieux et les cartes d'itinéraire, un clic ouvre désormais toujours le marqueur visé. Une liste des lieux sous la carte permet de zoomer sur un lieu précis, même quand plusieurs lieux sont proches.
+
+### Nouveautés
+
+- Liste des lieux géolocalisés sous la carte : un clic sur un nom zoome sur son point et ouvre sa fiche (tickets à planifier).
+
+### Corrections
+
+- Carte des lieux : un clic sur un marqueur ouvre sa propre bulle. Avant, deux lieux proches (ex. Abidjan) pouvaient se recouvrir et le clic ouvrait le lieu voisin.
+- Le nom d'un lieu n'apparaît qu'au survol ou quand il est sélectionné : fini les étiquettes mélangées quand plusieurs lieux sont au même endroit. Seule la pastille du marqueur est cliquable.
+
 ## 1.17.0 — 2026-12-16
 
 **Validation hiérarchique : adresse en copie et suivi dans un seul fil**
