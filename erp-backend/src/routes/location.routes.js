@@ -8,6 +8,7 @@ const { statusToCondition } = require('../services/ticketQueryService');
 const { TICKET_EXPORT_SELECT, sendTicketsExport } = require('../services/ticketReportService');
 const { sendTableExport } = require('../services/tableExportService');
 const cacheStore = require('../services/cacheStore');
+const { suggestLocationCoordinates } = require('../services/locationGeocoder');
 
 const router = express.Router();
 router.use(authenticate);
@@ -455,6 +456,43 @@ router.get('/:id/requesters', async (req, res) => {
   });
   res.json({ location, requesters: links });
 });
+
+// ── Aide à la localisation d'un lieu (IA + recherche web + OpenStreetMap) ──
+// Ne modifie jamais le lieu : renvoie une proposition (coordonnées, confiance,
+// explication) que l'administrateur valide ensuite dans la vue Lieux. Les lieux
+// incertains (confiance basse) sont marqués « à vérifier » et laissés aux admins.
+router.post(
+  '/:id/geocode-suggest',
+  requirePermission('locations.manage', ['ADMIN', 'HOTLINE']),
+  async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Identifiant invalide' });
+
+    const location = await prisma.location.findUnique({ where: { id } });
+    if (!location) return res.status(404).json({ error: 'Lieu introuvable' });
+
+    try {
+      const result = await suggestLocationCoordinates(location);
+      auditLog('LOCATION_GEOCODE_SUGGESTED', {
+        actor: req.user,
+        targetType: 'GlpiLocation',
+        targetId: id,
+        targetLabel: location.name,
+        metadata: {
+          hasProposal: Boolean(result.proposal),
+          certain: result.proposal?.certain || false,
+          confidence: result.proposal?.confidence ?? null,
+          aiUsed: result.aiUsed,
+          usedWebSearch: result.usedWebSearch,
+        },
+      }).catch(() => {});
+      res.json({ locationId: id, ...result });
+    } catch (err) {
+      console.error(`[locations] Aide à la localisation échouée pour le lieu ${id}:`, err.message);
+      res.status(502).json({ error: 'La recherche de localisation a échoué. Réessayez ou renseignez les coordonnées manuellement.' });
+    }
+  }
+);
 
 // Détail d'un lieu (fiche d'info ouverte depuis la vue Tickets en cliquant sur
 // le nom du lieu). Placée APRÈS toutes les routes littérales à un segment

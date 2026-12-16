@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MapPin, Plus, X, Search, RefreshCw, Trash2, Globe, Building2, Mail, Check, ChevronLeft, ChevronRight, ChevronDown, Pencil, Users, ArrowRightLeft, UserMinus, UserPlus, Clock, CheckCircle2, Ticket, FileSpreadsheet, FileDown, Loader2, Tag as TagIcon, LocateFixed } from 'lucide-react';
+import { MapPin, Plus, X, Search, RefreshCw, Trash2, Globe, Building2, Mail, Check, ChevronLeft, ChevronRight, ChevronDown, Pencil, Users, ArrowRightLeft, UserMinus, UserPlus, Clock, CheckCircle2, Ticket, FileSpreadsheet, FileDown, Loader2, Tag as TagIcon, LocateFixed, Sparkles, AlertTriangle, ExternalLink } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { hasPermission } from '../utils/permissions';
@@ -515,6 +515,274 @@ function ReassignModal({ open, onClose, onConfirm, sourceLocation, locations, lo
   );
 }
 
+// ── Assistant de localisation (IA + recherche web + OpenStreetMap) ────
+// Analyse les lieux actifs sans coordonnées GPS et propose une position pour
+// chacun. Rien n'est enregistré sans validation : les propositions sûres sont
+// présélectionnées ; les incertaines restent à vérifier par un administrateur.
+function GeocodeAssistantModal({ open, onClose, locations, onApplied, onEditLocation }) {
+  const missing = useMemo(
+    () => locations.filter((l) => l.isActive !== false && !isGpsReady(l)),
+    [locations]
+  );
+  const [results, setResults] = useState([]);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [applying, setApplying] = useState(false);
+  const stopRef = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      setResults([]);
+      setRunning(false);
+      setProgress({ done: 0, total: 0 });
+      stopRef.current = false;
+    }
+    return () => { stopRef.current = true; };
+  }, [open]);
+
+  async function runAnalysis() {
+    if (missing.length === 0) return;
+    setRunning(true);
+    stopRef.current = false;
+    setResults(missing.map((l) => ({ locationId: l.id, name: l.name, town: l.town, loading: true, selected: false })));
+    setProgress({ done: 0, total: missing.length });
+    for (let i = 0; i < missing.length; i += 1) {
+      if (stopRef.current) break;
+      const loc = missing[i];
+      try {
+        const { data } = await api.post(`/locations/${loc.id}/geocode-suggest`, {});
+        setResults((list) => list.map((item) => (item.locationId === loc.id
+          ? {
+              ...item,
+              loading: false,
+              proposal: data.proposal,
+              aiUsed: data.aiUsed,
+              usedWebSearch: data.usedWebSearch,
+              webSearchConfigured: data.webSearchConfigured,
+              selected: Boolean(data.proposal?.certain),
+            }
+          : item)));
+      } catch (err) {
+        const message = err.response?.data?.error || 'Recherche impossible';
+        setResults((list) => list.map((item) => (item.locationId === loc.id ? { ...item, loading: false, error: message } : item)));
+      }
+      setProgress({ done: i + 1, total: missing.length });
+    }
+    setRunning(false);
+  }
+
+  function toggleResult(locationId) {
+    setResults((list) => list.map((item) => (item.locationId === locationId ? { ...item, selected: !item.selected } : item)));
+  }
+
+  const applicable = results.filter((item) => item.selected && item.proposal && item.proposal.latitude != null && item.proposal.longitude != null);
+
+  async function applySelected() {
+    if (applicable.length === 0) return;
+    setApplying(true);
+    let applied = 0;
+    for (const item of applicable) {
+      try {
+        await api.patch(`/locations/${item.locationId}`, {
+          latitude: item.proposal.latitude,
+          longitude: item.proposal.longitude,
+        });
+        applied += 1;
+      } catch (err) {
+        toast.error(err.response?.data?.error || `Échec pour « ${item.name} »`);
+      }
+    }
+    setApplying(false);
+    if (applied > 0) {
+      toast.success(`${applied} lieu(x) géolocalisé(s)`);
+      onApplied?.();
+      onClose?.();
+    }
+  }
+
+  if (!open) return null;
+
+  const analyzed = results.filter((item) => !item.loading);
+  const certainCount = analyzed.filter((item) => item.proposal?.certain).length;
+  const uncertainCount = analyzed.filter((item) => item.proposal && !item.proposal.certain).length;
+
+  return (
+    <AnimatePresence>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} />
+        <motion.div initial={{ opacity: 0, scale: 0.95, y: 16 }} animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.95, y: 16 }} transition={{ type: 'spring', duration: 0.35, bounce: 0.15 }}
+          className="relative bg-surface-container-lowest border border-outline-variant/60 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant/20">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-violet-500/10 rounded-xl">
+                <Sparkles className="w-5 h-5 text-violet-500" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-on-surface">Aide à la localisation</h2>
+                <p className="text-[11px] text-on-surface-variant">
+                  IA + recherche web + OpenStreetMap — validation par un administrateur
+                </p>
+              </div>
+            </div>
+            <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface/40 hover:text-on-surface cursor-pointer transition-colors">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+            {results.length === 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs text-on-surface leading-relaxed">
+                  L’assistant analyse les lieux actifs qui n’ont pas de coordonnées GPS en croisant l’IA,
+                  la recherche web (si une clé est configurée) et le géocodage OpenStreetMap.
+                </p>
+                <div className="rounded-xl border border-outline-variant/40 bg-surface-container/40 px-3 py-2 text-[11px] text-on-surface-variant leading-relaxed">
+                  <strong className="text-on-surface">Rien n’est enregistré sans votre validation.</strong> Les propositions
+                  jugées sûres sont présélectionnées ; les propositions incertaines sont marquées « À vérifier » et
+                  laissées à un administrateur.
+                </div>
+                {missing.length === 0 ? (
+                  <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    Tous les lieux actifs sont déjà géolocalisés.
+                  </p>
+                ) : (
+                  <p className="text-xs font-semibold text-on-surface">
+                    {missing.length} lieu{missing.length > 1 ? 'x' : ''} sans coordonnées GPS à analyser.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-on-surface-variant">
+                  <span>
+                    {running
+                      ? `Analyse en cours… ${progress.done}/${progress.total}`
+                      : `Analyse terminée : ${certainCount} proposition(s) sûre(s), ${uncertainCount} à vérifier.`}
+                  </span>
+                  {!running && (
+                    <span className="flex items-center gap-2">
+                      {certainCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 font-bold">Sûr : préselectionné</span>
+                      )}
+                      {uncertainCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 font-bold">À vérifier</span>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <ul className="space-y-2">
+                  {results.map((item) => {
+                    const proposal = item.proposal;
+                    const hasCoords = proposal && proposal.latitude != null && proposal.longitude != null;
+                    return (
+                      <li key={item.locationId} className="rounded-xl border border-outline-variant/40 bg-surface px-3 py-2.5 space-y-1.5">
+                        <div className="flex items-start gap-2">
+                          {hasCoords ? (
+                            <input
+                              type="checkbox"
+                              checked={!!item.selected}
+                              onChange={() => toggleResult(item.locationId)}
+                              title="Appliquer cette proposition"
+                              className="mt-0.5 w-4 h-4 rounded accent-emerald-500 cursor-pointer"
+                            />
+                          ) : <span className="mt-0.5 w-4 h-4 shrink-0" />}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-on-surface truncate">
+                              {item.name}{item.town ? <span className="font-normal text-on-surface-variant"> · {item.town}</span> : null}
+                            </p>
+                            {item.loading && (
+                              <p className="text-[11px] text-on-surface-variant flex items-center gap-1.5 mt-1">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Analyse en cours…
+                              </p>
+                            )}
+                            {item.error && (
+                              <p className="text-[11px] font-semibold text-red-600 dark:text-red-400 mt-1">{item.error}</p>
+                            )}
+                            {!item.loading && !item.error && !proposal && (
+                              <p className="text-[11px] text-on-surface-variant mt-1">Aucune piste trouvée : géolocalisation manuelle nécessaire.</p>
+                            )}
+                            {proposal && (
+                              <div className="mt-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap text-[10px]">
+                                  {proposal.certain ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 font-bold">Sûr</span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 font-bold">À vérifier</span>
+                                  )}
+                                  {hasCoords && (
+                                    <span className="text-on-surface-variant tabular-nums">
+                                      {Number(proposal.latitude).toFixed(5)}, {Number(proposal.longitude).toFixed(5)}
+                                      {proposal.confidence != null ? ` · confiance ${Math.round(Number(proposal.confidence) * 100)} %` : ''}
+                                    </span>
+                                  )}
+                                  {item.proposal && item.usedWebSearch && <span className="text-on-surface-variant">· recherche web utilisée</span>}
+                                  {item.proposal && !item.webSearchConfigured && <span className="text-on-surface-variant">· sans clé recherche web</span>}
+                                </div>
+                                {proposal.address && <p className="text-[11px] text-on-surface">{proposal.address}</p>}
+                                {proposal.explanation && <p className="text-[11px] text-on-surface-variant">{proposal.explanation}</p>}
+                                {proposal.sourceUrl && (
+                                  <a href={proposal.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-600 dark:text-sky-400 hover:underline">
+                                    <ExternalLink className="w-3 h-3" /> Voir la source
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          {hasCoords && onEditLocation && (
+                            <button
+                              type="button"
+                              onClick={() => onEditLocation(locations.find((l) => l.id === item.locationId))}
+                              title="Modifier ce lieu manuellement"
+                              className="p-1.5 rounded-lg text-on-surface-variant hover:text-amber-500 hover:bg-amber-500/10 cursor-pointer transition-colors shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+
+          <div className="px-6 py-3 border-t border-outline-variant/20 flex flex-wrap items-center justify-between gap-2">
+            <button onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-outline-variant/40 text-on-surface text-xs font-semibold hover:bg-surface-container cursor-pointer transition-colors">
+              Fermer
+            </button>
+            <div className="flex items-center gap-2">
+              {results.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={runAnalysis}
+                  disabled={missing.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-bold hover:bg-violet-700 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Lancer l’analyse ({missing.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={applySelected}
+                  disabled={running || applying || applicable.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  Appliquer la sélection ({applicable.length})
+                </button>
+              )}
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}
+
 // ── Composant principal ───────────────────────────────────────────────
 export default function Locations() {
   const { user } = useAuth();
@@ -539,6 +807,8 @@ export default function Locations() {
   // Filtre par tag : charge la liste des tags en usage pour le sélecteur
   const [tagFilter, setTagFilter] = useState('');
   const [availableTags, setAvailableTags] = useState([]);
+  // Assistant de localisation (IA + recherche web) : propositions validées par l'admin.
+  const [geocodeOpen, setGeocodeOpen] = useState(false);
 
   const total = useMemo(() => {
     let list = locations;
@@ -848,11 +1118,22 @@ export default function Locations() {
           </span>
         </div>
         {canManage && (
-          <button onClick={openCreate}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:opacity-90 transition-opacity shadow-sm cursor-pointer">
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Nouveau lieu</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setGeocodeOpen(true)}
+              title="Proposer des coordonnées GPS pour les lieux sans position (IA + recherche web)"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-400 text-xs font-bold hover:bg-violet-500/20 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Localiser avec IA</span>
+            </button>
+            <button onClick={openCreate}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold hover:opacity-90 transition-opacity shadow-sm cursor-pointer">
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Nouveau lieu</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -976,6 +1257,20 @@ export default function Locations() {
         canManage={canManage}
         onRefresh={loadLocations}
       />
+
+      {canManage && (
+        <GeocodeAssistantModal
+          open={geocodeOpen}
+          onClose={() => setGeocodeOpen(false)}
+          locations={locations}
+          onApplied={() => loadLocations()}
+          onEditLocation={(loc) => {
+            if (!loc) return;
+            setGeocodeOpen(false);
+            openEdit(loc);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={!!pendingDelete}
