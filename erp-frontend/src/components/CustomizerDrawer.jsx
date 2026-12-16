@@ -58,6 +58,7 @@ const COMMON_SHORTCUTS = [
   { path: '/locations', label: 'Lieux', icon: '📍' },
   { path: '/activity-logs', label: 'Journaux', icon: '📋' },
   { path: '/technician-stats', label: 'Stats techs', icon: '📈' },
+  { path: '/sla-analyses', label: 'Analyses SLA', icon: '🧠' },
   { path: '/settings', label: 'Paramètres', icon: '⚙️' },
 ];
 
@@ -231,6 +232,7 @@ function ShortcutsTab() {
     { to: '/teams', permission: 'teams.manage', fallbackRoles: ['ADMIN'] },
     { to: '/users', permission: 'users.manage', fallbackRoles: ['ADMIN'] },
     { to: '/technician-stats', permission: null, fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
+  { to: '/sla-analyses', permission: null, fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
     { to: '/skills', permission: null, fallbackRoles: ['ADMIN'] },
     { to: '/categories', permission: null, fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
     { to: '/locations', permission: null, fallbackRoles: ['ADMIN', 'HOTLINE'] },

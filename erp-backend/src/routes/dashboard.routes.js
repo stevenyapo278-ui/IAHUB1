@@ -616,11 +616,12 @@ router.get('/technician-stats', async (req, res) => {
   }
 });
 
-// ── Analyse SLA réelle d'une équipe (chronologie + lecture IA + évaluation) ──
+// ── Analyses SLA réelles d'équipe : lancement, historique, consultation ──────
 // Mesure, pour chaque ticket : création, validation, assignation, prise en charge
 // (premier suivi ou mail d'un membre du support) et résolution ; puis agrège par
 // priorité et par technicien et demande à l'IA une évaluation argumentée.
-router.post('/technician-sla-analysis', async (req, res) => {
+// Chaque lancement est conservé dans l'historique (SlaAnalysis).
+async function runSlaAnalysis(req, res) {
   if (!['SUPERADMIN', 'ADMIN', 'TECHNICIAN', 'HOTLINE'].includes(req.user.role)) {
     return res.status(403).json({ error: 'Accès réservé à l\'équipe' });
   }
@@ -644,7 +645,8 @@ router.post('/technician-sla-analysis', async (req, res) => {
 
     const isolatedToSelf = req.user.role === 'TECHNICIAN';
     let teamId = rawTeamId ? Number(rawTeamId) : null;
-    if (isolatedToSelf && !teamId) {
+    if (isolatedToSelf) {
+      // Un technicien n'analyse que sa propre équipe, quel que soit le teamId envoyé.
       const me = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { teamId: true } });
       teamId = me?.teamId || null;
     }
@@ -657,10 +659,101 @@ router.post('/technician-sla-analysis', async (req, res) => {
       until,
       assignedToId: isolatedToSelf ? req.user.sub : (rawAssignedToId ? Number(rawAssignedToId) : null),
       withAi: withAi !== false,
+      createdById: req.user.sub,
     });
     return res.json(analysis);
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+}
+router.post('/technician-sla-analyses', runSlaAnalysis);
+// Ancien nom conservé : même handler, pour ne pas casser un appel déjà déployé.
+router.post('/technician-sla-analysis', runSlaAnalysis);
+
+// Historique des analyses : liste légère (sans le détail figé des tickets).
+router.get('/technician-sla-analyses', async (req, res) => {
+  if (!['SUPERADMIN', 'ADMIN', 'TECHNICIAN', 'HOTLINE'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Accès réservé à l\'équipe' });
+  }
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 100);
+    const teamId = req.query.teamId ? Number(req.query.teamId) : null;
+    const where = {
+      ...(teamId ? { teamId } : {}),
+      // Un technicien ne consulte que ses propres analyses (il n'a vu que ses tickets).
+      ...(req.user.role === 'TECHNICIAN' ? { createdById: req.user.sub } : {}),
+    };
+    const [items, total] = await Promise.all([
+      prisma.slaAnalysis.findMany({
+        where,
+        select: {
+          id: true, teamId: true, teamName: true, assignedToId: true,
+          periodStart: true, periodEnd: true, ticketCount: true, resolvedCount: true,
+          score: true, niveau: true, aiAvailable: true, createdAt: true,
+          createdBy: { select: { id: true, fullName: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+      }),
+      prisma.slaAnalysis.count({ where }),
+    ]);
+    return res.json({ items, total });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Détail complet d'une analyse (métriques + lecture IA + chronologie des tickets).
+router.get('/technician-sla-analyses/:id', async (req, res) => {
+  if (!['SUPERADMIN', 'ADMIN', 'TECHNICIAN', 'HOTLINE'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Accès réservé à l\'équipe' });
+  }
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Identifiant invalide' });
+    const analysis = await prisma.slaAnalysis.findUnique({
+      where: { id },
+      include: { createdBy: { select: { id: true, fullName: true } } },
+    });
+    if (!analysis) return res.status(404).json({ error: 'Analyse introuvable' });
+    if (req.user.role === 'TECHNICIAN' && analysis.createdById !== req.user.sub) {
+      return res.status(403).json({ error: 'Accès refusé' });
+    }
+    return res.json({
+      id: analysis.id,
+      teamId: analysis.teamId,
+      team: { id: analysis.teamId, name: analysis.teamName },
+      assignedToId: analysis.assignedToId,
+      createdBy: analysis.createdBy,
+      createdAt: analysis.createdAt,
+      period: { since: analysis.periodStart.toISOString(), until: analysis.periodEnd.toISOString() },
+      metrics: analysis.metrics,
+      ai: analysis.ai,
+      tickets: analysis.tickets || [],
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Suppression : l'auteur de l'analyse, ou un administrateur.
+router.delete('/technician-sla-analyses/:id', async (req, res) => {
+  if (!['SUPERADMIN', 'ADMIN', 'TECHNICIAN', 'HOTLINE'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Accès réservé à l\'équipe' });
+  }
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Identifiant invalide' });
+    const analysis = await prisma.slaAnalysis.findUnique({ where: { id }, select: { id: true, createdById: true } });
+    if (!analysis) return res.status(404).json({ error: 'Analyse introuvable' });
+    const isAdmin = ['SUPERADMIN', 'ADMIN'].includes(req.user.role);
+    if (!isAdmin && analysis.createdById !== req.user.sub) {
+      return res.status(403).json({ error: 'Seul l\'auteur de l\'analyse ou un administrateur peut la supprimer' });
+    }
+    await prisma.slaAnalysis.delete({ where: { id } });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 

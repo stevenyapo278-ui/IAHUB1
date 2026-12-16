@@ -26,6 +26,7 @@ const NAV_ITEMS = [
     { path: '/teams', label: 'Équipes', icon: Users },
     { path: '/users', label: 'Utilisateurs', icon: User },
     { path: '/technician-stats', label: 'Perf. techniciens', icon: Gauge },
+    { path: '/sla-analyses', label: 'Analyses SLA', icon: BrainCircuit },
     { path: '/skills', label: 'Compétences', icon: BrainCircuit },
     { path: '/categories', label: 'Catégories', icon: Tag },
     { path: '/locations', label: 'Lieux', icon: MapPin },

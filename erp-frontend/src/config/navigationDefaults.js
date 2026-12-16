@@ -23,6 +23,7 @@ const DEFAULT_VISIBILITY = {
   '/teams':              ['ADMIN', 'SUPERADMIN'],
   '/users':              ['ADMIN', 'SUPERADMIN'],
   '/technician-stats':   ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
+  '/sla-analyses':       ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/skills':             ['ADMIN', 'SUPERADMIN'],
   '/categories':         ['TECHNICIAN', 'HOTLINE', 'ADMIN', 'SUPERADMIN'],
   '/locations':          ['HOTLINE', 'ADMIN', 'SUPERADMIN'],

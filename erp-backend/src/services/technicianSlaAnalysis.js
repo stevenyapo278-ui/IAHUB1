@@ -263,7 +263,7 @@ async function loadTeamTickets({ teamId, since, until, assignedToId = null, memb
 /**
  * Analyse SLA réelle d'une équipe : chronologie des tickets + métriques + lecture IA.
  */
-async function analyzeTeamSla({ teamId, since, until, assignedToId = null, withAi = true }) {
+async function analyzeTeamSla({ teamId, since, until, assignedToId = null, withAi = true, createdById = null }) {
   const team = await prisma.team.findUnique({ where: { id: Number(teamId) }, select: { id: true, name: true } });
   if (!team) {
     const err = new Error('Équipe introuvable');
@@ -423,7 +423,41 @@ async function analyzeTeamSla({ teamId, since, until, assignedToId = null, withA
     result.ai = await runAiEvaluation({ team, rows, metrics, since, until });
   }
 
-  return result;
+  // Historique : chaque lancement est figé en base (métriques, lecture IA, tickets).
+  // Une panne d'écriture ne doit pas priver l'utilisateur de son analyse : on la renvoie
+  // quand même, simplement sans identifiant d'historique.
+  try {
+    const saved = await prisma.slaAnalysis.create({
+      data: {
+        teamId: team.id,
+        teamName: team.name,
+        assignedToId: assignedToId || null,
+        createdById: createdById || null,
+        periodStart: since,
+        periodEnd: until,
+        ticketCount: metrics.total,
+        resolvedCount: metrics.resolved,
+        score: result.ai?.scoreGlobal ?? null,
+        niveau: result.ai?.niveau ?? null,
+        aiAvailable: !!result.ai?.available,
+        metrics,
+        ai: result.ai || null,
+        tickets: rows,
+        createdAt: now,
+      },
+      select: { id: true, createdAt: true },
+    });
+
+    return {
+      ...result,
+      id: saved.id,
+      assignedToId: assignedToId || null,
+      createdAt: saved.createdAt.toISOString(),
+    };
+  } catch (err) {
+    console.error('[sla-analysis] historique non enregistré:', err.message);
+    return { ...result, id: null, assignedToId: assignedToId || null };
+  }
 }
 
 function formatSample(rows) {

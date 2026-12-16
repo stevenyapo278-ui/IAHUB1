@@ -214,6 +214,7 @@ model User {
   problemFollowups             ProblemFollowup[]
   dashboards                   Dashboard[]
   formSubmissions              FormSubmission[]
+  slaAnalyses                  SlaAnalysis[]           @relation("SlaAnalysisAuthor")
 
   @@index([teamId])
 }
@@ -2252,4 +2253,32 @@ model RouteStop {
 
   @@index([routeId, position])
   @@index([ticketId])
+}
+
+// ── Historique des analyses SLA d'équipe (vue « Analyses SLA ») ──────────────
+// Chaque lancement conserve une photo (snapshot) des métriques et de la chronologie
+// des tickets au moment de l'analyse : l'historique reste lisible même si les tickets
+// évoluent, changent d'équipe ou sont supprimés ensuite.
+model SlaAnalysis {
+  id            Int      @id @default(autoincrement())
+  teamId        Int?
+  teamName      String
+  assignedToId  Int? // analyse ciblée sur un seul membre (sinon toute l'équipe)
+  createdById   Int?
+  createdBy     User?    @relation("SlaAnalysisAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  periodStart   DateTime
+  periodEnd     DateTime
+  ticketCount   Int      @default(0)
+  resolvedCount Int      @default(0)
+  score         Int? // score global IA (0-100)
+  niveau        String? // Excellent | Bon | Moyen | Faible | Critique
+  aiAvailable   Boolean  @default(false)
+  metrics       Json?
+  ai            Json?
+  tickets       Json? // snapshot : chronologie des tickets analysés
+  createdAt     DateTime @default(now())
+
+  @@index([teamId])
+  @@index([createdById])
+  @@index([createdAt])
 }

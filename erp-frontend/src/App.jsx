@@ -29,6 +29,7 @@ const ApprovalDecision = lazy(() => import('./pages/ApprovalDecision'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const TechnicianStats = lazy(() => import('./pages/TechnicianStats'));
+const SlaAnalyses = lazy(() => import('./pages/SlaAnalyses'));
 const Documentation = lazy(() => import('./pages/Documentation'));
 const SkillsManagement = lazy(() => import('./pages/SkillsManagement'));
 const ActivityLogs = lazy(() => import('./pages/ActivityLogs'));
@@ -166,6 +167,14 @@ export default function App() {
               element={
                 <ProtectedRoute roles={['ADMIN', 'TECHNICIAN', 'HOTLINE']}>
                   <TechnicianStats />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="sla-analyses"
+              element={
+                <ProtectedRoute roles={['ADMIN', 'TECHNICIAN', 'HOTLINE']}>
+                  <SlaAnalyses />
                 </ProtectedRoute>
               }
             />

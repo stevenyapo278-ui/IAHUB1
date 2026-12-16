@@ -95,6 +95,7 @@ const orgItems = [
   { to: '/teams', label: 'Équipes', icon: Users, color: 'text-emerald-400', permission: 'teams.manage', fallbackRoles: ['ADMIN'] },
   { to: '/users', label: 'Utilisateurs', icon: User, color: 'text-emerald-400', permission: 'users.manage', fallbackRoles: ['ADMIN'] },
   { to: '/technician-stats', label: 'Perf. techniciens', icon: Gauge, color: 'text-orange-400', permission: 'aiweeklyreports.manage', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
+  { to: '/sla-analyses', label: 'Analyses SLA', icon: BrainCircuit, color: 'text-violet-400', permission: 'aiweeklyreports.manage', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/skills', label: 'Compétences', icon: BrainCircuit, color: 'text-teal-400', permission: 'settings.ai', fallbackRoles: ['ADMIN'] },
   { to: '/categories', label: 'Catégories', icon: Tag, color: 'text-gold-400', permission: 'tickets.manage', fallbackRoles: ['ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { to: '/locations', label: 'Lieux', icon: MapPin, color: 'text-amber-400', permission: 'locations.manage', fallbackRoles: ['ADMIN', 'HOTLINE'] },
@@ -935,6 +936,7 @@ const SHORTCUT_LABELS = {
   '/sorties': 'Sorties',
   '/activity-logs': 'Journaux',
   '/technician-stats': 'Stats',
+  '/sla-analyses': 'SLA',
   '/settings': 'Paramètres',
   '/demandes': 'Demandes',
 };
@@ -953,6 +955,7 @@ const SHORTCUT_ICONS = {
   '/sorties': '🧭',
   '/activity-logs': '📋',
   '/technician-stats': '📈',
+  '/sla-analyses': '🧠',
   '/settings': '⚙️',
   '/demandes': '🗂️',
 };

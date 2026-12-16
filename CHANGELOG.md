@@ -3,6 +3,35 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.14.0 — 2026-12-16
+
+**Lieux : aide à la localisation par IA et recherche web**
+
+Un bouton « Localiser avec IA » dans la vue Lieux analyse les lieux sans coordonnées GPS en combinant l'IA, la recherche web et OpenStreetMap. Rien n'est enregistré sans validation : les propositions sûres sont présélectionnées, les incertaines restent à vérifier par un administrateur.
+
+### Nouveautés
+
+- Vue Lieux : bouton « Localiser avec IA » pour les administrateurs. Il analyse chaque lieu actif sans coordonnées GPS et propose une position avec adresse, score de confiance, explication et lien vers la source.
+- Couplage IA + recherche web + géocodage OpenStreetMap : l'IA compare le nom et l'adresse du lieu avec les résultats web (si une clé Tavily ou Serper est configurée) et les candidats OpenStreetMap pour choisir les coordonnées.
+- Validation par un administrateur : les propositions sûres sont présélectionnées et appliquées en un clic après contrôle ; les lieux incertains sont marqués « À vérifier » et laissés à un administrateur (case à cocher ou modification manuelle).
+
+## 1.13.0 — 2026-12-16
+
+**Analyses SLA : espace dédié et historique**
+
+L'analyse SLA par IA quitte la vue Performance des membres pour un espace dédié, avec un historique de toutes les analyses lancées : chaque analyse est conservée avec sa période, ses métriques, la lecture IA et la chronologie des tickets, et reste consultable et exportable même si les tickets évoluent ensuite.
+
+### Nouveautés
+
+- Nouvelle page « Analyses SLA » (menu latéral) : sélection de l'équipe et de la période, lancement de l'analyse IA, puis consultation d'une analyse de l'historique — la vue Performance des membres reste ainsi allégée.
+- Historique des analyses : chaque lancement est archivé (équipe, période, auteur, nombre de tickets, score et niveau IA). Un clic rouvre l'analyse complète : synthèse IA, métriques, évaluation des membres et chronologie des tickets.
+- Chaque analyse est une photo figée : elle reste lisible à l'identique même si les tickets changent d'équipe, sont résolus ou supprimés par la suite — utile pour comparer les périodes et justifier les décisions.
+
+### Améliorations
+
+- Les analyses sont filtrables par équipe et supprimables par leur auteur ou par un administrateur, avec un contrôle des droits : un technicien ne voit que ses propres analyses.
+- Exports conservés depuis chaque analyse de l'historique : fichier Excel (Synthèse IA, Métriques, Tickets) ou CSV des tickets concernés.
+
 ## 1.12.0 — 2026-12-16
 
 **Sorties : carte plus lisible et carte des lieux par tickets**
