@@ -284,9 +284,21 @@ router.get('/candidates', async (req, res) => {
   const enriched = await withLocations(tickets);
   const withGps = enriched.filter((ticket) => hasCoordinates(ticket));
 
+  // Nombre de tickets ouverts à planifier par lieu : affiché sur la carte des lieux.
+  const ticketCountByLocation = new Map();
+  for (const ticket of enriched) {
+    const locationId = ticket.location?.id ?? ticket.locationId;
+    if (Number.isInteger(locationId)) {
+      ticketCountByLocation.set(locationId, (ticketCountByLocation.get(locationId) || 0) + 1);
+    }
+  }
+
   res.json({
     tickets: enriched,
-    locations,
+    locations: locations.map((location) => ({
+      ...location,
+      ticketCount: ticketCountByLocation.get(location.id) || 0,
+    })),
     stats: {
       total: enriched.length,
       withCoordinates: withGps.length,

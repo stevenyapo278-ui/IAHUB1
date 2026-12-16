@@ -246,6 +246,22 @@ describe('POST /routes', () => {
   });
 });
 
+describe('GET /routes/candidates', () => {
+  it('renvoie le nombre de tickets ouverts par lieu', async () => {
+    prisma.ticket.findMany.mockResolvedValue([
+      ticket(1, 10, 'Siège'),
+      ticket(2, 11, 'Agence A'),
+      ticket(3, 10, 'Siège'),
+    ]);
+    const res = await get('/candidates');
+    expect(res.status).toBe(200);
+    const counts = Object.fromEntries(res.body.locations.map((location) => [location.id, location.ticketCount]));
+    expect(counts[10]).toBe(2);
+    expect(counts[11]).toBe(1);
+    expect(counts[12]).toBe(0);
+  });
+});
+
 describe('GET /routes/drivers', () => {
   it('propose les utilisateurs actifs des rôles terrain', async () => {
     prisma.user.findMany.mockResolvedValue([

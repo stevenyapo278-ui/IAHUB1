@@ -3,6 +3,20 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.12.0 — 2026-12-16
+
+**Sorties : carte plus lisible et carte des lieux par tickets**
+
+Les marqueurs de la carte affichent le nom du magasin et la priorité, la feuille de route est reliée à la carte au survol, le trajet est fléché, et un nouvel onglet « Carte des lieux » montre chaque lieu géolocalisé avec son nombre de tickets ouverts.
+
+### Nouveautés
+
+- Carte des sorties : chaque arrêt affiche le nom du magasin à côté de son numéro, coloré par priorité (rouge P1, orange P2, bleu P3, gris P4) ou par état (vert fait, barré ignoré).
+- Survol croisé : passer la souris sur un arrêt de la feuille de route le met en évidence et centre la carte sur son point, et inversement.
+- Info-bulle enrichie : nom du magasin, adresse, numéro de ticket, priorité, demandeur, heure d'arrivée estimée et état de l'arrêt.
+- Flèches de sens le long du trajet réel pour voir le sens de la tournée.
+- Nouvel onglet « Carte des lieux » dans Sorties : chaque lieu géolocalisé affiche le nombre de tickets ouverts à planifier (couleur selon le volume). Cliquez sur un lieu pour voir ses tickets et les envoyer dans le planificateur.
+
 ## 1.11.0 — 2026-12-16
 
 **Analyse SLA réelle des équipes par IA**

@@ -199,6 +199,14 @@ function buildItinerary(order, { start, roundTrip, avgSpeedKmh, serviceMinutes }
 // le tracé restent visibles sur le fond neutre.
 const MAP_DEFAULT_CENTER = [5.348, -4.018]; // Abidjan
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function normalizeMapPoints(stops, start) {
   const points = [];
   if (start && hasGps(start)) {
@@ -212,13 +220,21 @@ function normalizeMapPoints(stops, start) {
   }
   stops.forEach((stop, index) => {
     if (!hasGps(stop)) return;
+    const locationFallback = stop.location?.name || stop.locationName || `Ticket #${stop.ticketId || stop.id}`;
     points.push({
       latitude: toNumber(stop.latitude ?? stop.location?.latitude),
       longitude: toNumber(stop.longitude ?? stop.location?.longitude),
       kind: 'stop',
       position: stop.position || index + 1,
-      label: stop.label || stop.locationName || stop.title,
+      // Nom du magasin / lieu en priorité (lisible par le chauffeur), sinon le titre.
+      label: stop.label || locationFallback,
       title: stop.title || stop.label || '',
+      stopId: stop.id ?? null,
+      ticketId: stop.ticketId || stop.id || null,
+      priority: stop.priority || stop.ticket?.priority || null,
+      status: stop.status || 'PENDING',
+      address: stop.address || stop.ticket?.location?.address || stop.location?.address || null,
+      requesterName: stop.requester?.fullName || stop.ticket?.requester?.fullName || null,
     });
   });
   return points;
@@ -226,7 +242,8 @@ function normalizeMapPoints(stops, start) {
 
 // Pictogrammes HTML : évite les icônes PNG de Leaflet (chemins cassés par Vite)
 // et garde des marqueurs lisibles dans les deux thèmes.
-function mapMarkerIcon(point) {
+// Arrêt : pastille numérotée colorée (priorité ou état) + étiquette du nom du magasin.
+function mapMarkerIcon(point, active = false) {
   if (point.kind === 'start') {
     return L.divIcon({
       className: 'trip-map-pin',
@@ -236,22 +253,61 @@ function mapMarkerIcon(point) {
       popupAnchor: [0, -14],
     });
   }
+  const stateClass = point.status === 'DONE' ? 'is-done' : point.status === 'SKIPPED' ? 'is-skipped' : `is-${String(point.priority || 'P4').toLowerCase()}`;
+  const label = point.label || point.title || `Arrêt ${point.position}`;
   return L.divIcon({
-    className: 'trip-map-pin',
-    html: `<span class="trip-map-pin-stop">${Number(point.position) || 0}</span>`,
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    popupAnchor: [0, -13],
+    className: 'trip-map-marker',
+    html: `<div class="trip-map-marker-inner ${active ? 'is-active' : ''} ${point.status === 'SKIPPED' ? 'is-skipped' : ''}">`
+      + `<span class="trip-map-pin-dot ${stateClass}">${Number(point.position) || 0}</span>`
+      + `<span class="trip-map-pin-label" title="${escapeHtml(label)}">${escapeHtml(label)}</span>`
+      + '</div>',
+    iconSize: null,
+    iconAnchor: [0, 0],
+    popupAnchor: [0, -14],
   });
 }
 
-// Recentre automatiquement la vue sur l'itinéraire affiché.
-function MapViewport({ points, roundTrip }) {
+// Flèches de sens le long du tracé réel (une tous les ~2,5 km, 10 au maximum).
+function buildRouteArrows(positions) {
+  if (!Array.isArray(positions) || positions.length < 2) return [];
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < positions.length - 1; i += 1) {
+    const [lat1, lng1] = positions[i];
+    const [lat2, lng2] = positions[i + 1];
+    if (![lat1, lng1, lat2, lng2].every(Number.isFinite)) continue;
+    const kx = Math.cos((((lat1 + lat2) / 2) * Math.PI) / 180);
+    const length = Math.hypot((lng2 - lng1) * kx, lat2 - lat1);
+    if (length < 1e-9) continue;
+    segs.push({ lat1, lng1, lat2, lng2, length, start: total, angle: Math.atan2((lng2 - lng1) * kx, lat2 - lat1) * (180 / Math.PI) });
+    total += length;
+  }
+  if (total === 0) return [];
+  const approxKm = total * 111;
+  const count = Math.min(10, Math.max(1, Math.round(approxKm / 2.5)));
+  const arrows = [];
+  for (let index = 1; index <= count; index += 1) {
+    const target = (total * index) / (count + 1);
+    const seg = segs.find((item) => target >= item.start && target <= item.start + item.length) || segs[segs.length - 1];
+    const t = Math.min(1, Math.max(0, (target - seg.start) / seg.length));
+    arrows.push({
+      lat: seg.lat1 + (seg.lat2 - seg.lat1) * t,
+      lng: seg.lng1 + (seg.lng2 - seg.lng1) * t,
+      angle: seg.angle,
+    });
+  }
+  return arrows;
+}
+
+// Recentre automatiquement la vue sur l'itinéraire affiché, et centre sur
+// l'arrêt survolé (liste ↔ carte).
+function MapViewport({ points, roundTrip, focusPoint = null }) {
   const map = useMap();
   const signature = useMemo(
     () => `${points.map((point) => `${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}`).join('|')}${roundTrip ? '|R' : ''}`,
     [points, roundTrip]
   );
+  const focusSignature = focusPoint ? `${focusPoint.latitude.toFixed(6)},${focusPoint.longitude.toFixed(6)}` : '';
 
   useEffect(() => {
     if (points.length === 0) return;
@@ -263,6 +319,13 @@ function MapViewport({ points, roundTrip }) {
     map.fitBounds(L.latLngBounds(latLngs), { padding: [34, 34], maxZoom: 15, animate: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, map]);
+
+  // Survol d'un arrêt : recentre doucement la carte sur son point.
+  useEffect(() => {
+    if (!focusPoint) return;
+    map.panTo([focusPoint.latitude, focusPoint.longitude], { animate: true, duration: 0.35 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusSignature, map]);
 
   // Le tiroir (FormDrawer) s'ouvre avec une animation : Leaflet doit recalculer
   // sa taille une fois la largeur stabilisée, sinon la carte reste grise.
@@ -277,13 +340,20 @@ function MapViewport({ points, roundTrip }) {
   return null;
 }
 
-function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56', geometry = null }) {
+function RouteMap({
+  stops = [], start = null, roundTrip = false, className = 'h-56', geometry = null,
+  activeId = null, onHover = null, etaById = null,
+}) {
   const { theme } = useTheme();
   const tiles = useMapTiles();
   const [tileFailed, setTileFailed] = useState(false);
   const effectiveTiles = tileFailed ? FALLBACK_MAP_TILES : tiles;
   const mapWrapperRef = useRef(null);
   const points = useMemo(() => normalizeMapPoints(stops, start), [stops, start]);
+  const activePoint = useMemo(
+    () => points.find((point) => point.kind === 'stop' && point.stopId != null && String(point.stopId) === String(activeId)) || null,
+    [points, activeId]
+  );
 
   if (points.length === 0) {
     return (
@@ -306,6 +376,8 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
     ? geometry
     : points.map((point) => [point.latitude, point.longitude]);
   if (!hasRoadGeometry && roundTrip && polylinePositions.length > 1) polylinePositions.push(polylinePositions[0]);
+  // Flèches de sens uniquement sur le tracé réel (plusieurs points par route).
+  const arrows = hasRoadGeometry ? buildRouteArrows(polylinePositions) : [];
   const isDark = theme === 'dark';
   const tileUrl = isDark ? (effectiveTiles.dark || effectiveTiles.light) : effectiveTiles.light;
 
@@ -327,36 +399,194 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
           attribution={effectiveTiles.attribution}
           eventHandlers={{ tileerror: () => setTileFailed(true) }}
         />
-        <MapViewport points={points} roundTrip={roundTrip} />
+        <MapViewport points={points} roundTrip={roundTrip} focusPoint={activePoint} />
         <Polyline
           positions={polylinePositions}
           pathOptions={{ color: '#10b981', weight: 4, opacity: 0.9, lineJoin: 'round', lineCap: 'round' }}
         />
-        {points.map((point, index) => (
+        {arrows.map((arrow, index) => (
           <Marker
-            key={`${point.kind}-${point.position}-${index}`}
-            position={[point.latitude, point.longitude]}
-            icon={mapMarkerIcon(point)}
-          >
-            <Popup>
-              <div className="text-xs">
-                <p className="font-bold text-on-surface">
-                  {point.kind === 'start' ? 'Départ' : `Arrêt ${point.position}`}
-                </p>
-                <p className="text-on-surface-variant">{point.title || point.label}</p>
-                {point.title && point.label && point.label !== point.title && (
-                  <p className="text-on-surface-variant/70">{point.label}</p>
-                )}
-              </div>
-            </Popup>
-          </Marker>
+            key={`arrow-${index}`}
+            position={[arrow.lat, arrow.lng]}
+            interactive={false}
+            icon={L.divIcon({
+              className: 'trip-map-arrow',
+              html: `<span style="transform: translate(-50%, -50%) rotate(${arrow.angle.toFixed(0)}deg)">▲</span>`,
+              iconSize: null,
+              iconAnchor: [0, 0],
+            })}
+          />
         ))}
+        {points.map((point, index) => {
+          const isActive = point.kind === 'stop' && point.stopId != null && String(point.stopId) === String(activeId);
+          return (
+            <Marker
+              key={`${point.kind}-${point.position}-${index}`}
+              position={[point.latitude, point.longitude]}
+              icon={mapMarkerIcon(point, isActive)}
+              eventHandlers={point.kind === 'stop' && onHover ? {
+                mouseover: () => onHover(point.stopId),
+                mouseout: () => onHover(null),
+              } : undefined}
+            >
+              <Popup>
+                <div className="text-xs space-y-0.5">
+                  <p className="font-bold text-on-surface">
+                    {point.kind === 'start' ? 'Départ' : `${point.position}. ${point.label || point.title}`}
+                  </p>
+                  {point.kind !== 'start' && point.title && point.title !== point.label && (
+                    <p className="text-on-surface-variant">{point.title}</p>
+                  )}
+                  {point.address && <p className="text-on-surface-variant">{point.address}</p>}
+                  {point.kind !== 'start' && (
+                    <div className="flex items-center gap-1 flex-wrap text-[10px] pt-0.5">
+                      {point.ticketId && <span className="text-on-surface-variant">Ticket #{point.ticketId}</span>}
+                      {point.priority && (
+                        <span className={`px-1.5 py-0.5 rounded border ${PRIORITY_META[point.priority]?.cls || ''}`}>{point.priority}</span>
+                      )}
+                      {point.status === 'DONE' && <span className="font-bold text-emerald-600 dark:text-emerald-400">Fait</span>}
+                      {point.status === 'SKIPPED' && <span className="font-bold text-amber-600 dark:text-amber-400">Ignoré</span>}
+                    </div>
+                  )}
+                  {point.requesterName && <p className="text-on-surface-variant">Demandeur : {point.requesterName}</p>}
+                  {point.stopId != null && etaById?.get?.(point.stopId) && (
+                    <p className="font-semibold text-sky-600 dark:text-sky-400">Arrivée estimée ~{etaById.get(point.stopId)}</p>
+                  )}
+                </div>
+              </Popup>
+            </Marker>
+          );
+        })}
       </MapContainer>
 
-      <div className="absolute bottom-2.5 left-3 z-[500] flex items-center gap-2 rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
+      <div className="absolute bottom-2.5 left-3 z-[500] flex flex-wrap items-center gap-2 max-w-[calc(100%-1.5rem)] rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm bg-amber-500" /> Départ</span>
-        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sky-500" /> Arrêts</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" /> P1</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-orange-500" /> P2</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-sky-500" /> P3</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-500" /> P4</span>
+        <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Fait</span>
         {roundTrip && <span className="flex items-center gap-1"><RotateCw className="w-3 h-3" /> Aller-retour</span>}
+      </div>
+    </div>
+  );
+}
+
+// ── Carte des lieux (nombre de tickets ouverts par lieu géolocalisé) ────────
+function placesIcon(location, active = false) {
+  const count = Number(location.ticketCount) || 0;
+  const tone = count === 0 ? 'is-empty' : count <= 2 ? 'is-low' : count <= 5 ? 'is-mid' : 'is-high';
+  const name = location.name || location.completename || 'Lieu';
+  return L.divIcon({
+    className: 'trip-map-marker',
+    html: `<div class="trip-map-marker-inner ${active ? 'is-active' : ''}">`
+      + `<span class="trip-map-count ${tone} ${active ? 'is-active' : ''}">${count}</span>`
+      + `<span class="trip-map-pin-label" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`
+      + '</div>',
+    iconSize: null,
+    iconAnchor: [0, 0],
+    popupAnchor: [0, -14],
+  });
+}
+
+function PlacesMap({ locations = [], ticketsByLocation = new Map(), onSelectTickets = null, className = 'h-[520px]' }) {
+  const { theme } = useTheme();
+  const tiles = useMapTiles();
+  const [tileFailed, setTileFailed] = useState(false);
+  const effectiveTiles = tileFailed ? FALLBACK_MAP_TILES : tiles;
+  const [activeId, setActiveId] = useState(null);
+  const mapWrapperRef = useRef(null);
+
+  const points = useMemo(() => locations.filter(hasGps).map((location) => ({
+    ...location,
+    latitude: toNumber(location.latitude),
+    longitude: toNumber(location.longitude),
+  })), [locations]);
+
+  if (points.length === 0) {
+    return (
+      <div className={`relative ${className} rounded-2xl border border-dashed border-outline-variant/60 bg-surface-container/40 flex flex-col items-center justify-center gap-2 text-center px-6`}>
+        <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
+          <MapPin className="w-5 h-5" />
+        </div>
+        <p className="text-xs font-semibold text-on-surface">Aucun lieu géolocalisé</p>
+        <p className="text-[11px] text-on-surface-variant max-w-[260px]">
+          Renseignez les coordonnées GPS des lieux dans la page Lieux pour les voir sur la carte.
+        </p>
+      </div>
+    );
+  }
+
+  const activePoint = points.find((location) => String(location.id) === String(activeId)) || null;
+  const isDark = theme === 'dark';
+  const tileUrl = isDark ? (effectiveTiles.dark || effectiveTiles.light) : effectiveTiles.light;
+
+  return (
+    <div ref={mapWrapperRef} className={`trip-map relative isolate z-0 ${className} rounded-2xl overflow-hidden border border-outline-variant/40`}>
+      <MapFullscreenButton targetRef={mapWrapperRef} />
+      <MapContainer center={MAP_DEFAULT_CENTER} zoom={11} scrollWheelZoom={false} doubleClickZoom className="h-full w-full">
+        <TileLayer
+          key={`${tileUrl}-${tileFailed ? 'fallback' : 'primary'}`}
+          url={tileUrl}
+          subdomains={effectiveTiles.subdomains?.length ? effectiveTiles.subdomains : 'abc'}
+          maxZoom={effectiveTiles.maxZoom}
+          attribution={effectiveTiles.attribution}
+          eventHandlers={{ tileerror: () => setTileFailed(true) }}
+        />
+        <MapViewport points={points} focusPoint={activePoint} />
+        {points.map((location) => {
+          const tickets = ticketsByLocation.get(location.id) || [];
+          const count = Number(location.ticketCount ?? tickets.length) || 0;
+          const isActive = String(location.id) === String(activeId);
+          return (
+            <Marker
+              key={location.id}
+              position={[location.latitude, location.longitude]}
+              icon={placesIcon({ ...location, ticketCount: count }, isActive)}
+              eventHandlers={{
+                mouseover: () => setActiveId(location.id),
+                mouseout: () => setActiveId(null),
+              }}
+            >
+              <Popup>
+                <div className="text-xs space-y-1 min-w-[170px]">
+                  <p className="font-bold text-on-surface">{location.name}</p>
+                  {(location.address || location.town) && (
+                    <p className="text-on-surface-variant">{[location.address, location.town].filter(Boolean).join(' · ')}</p>
+                  )}
+                  <p className="font-semibold text-sky-600 dark:text-sky-400">
+                    {count} ticket{count > 1 ? 's' : ''} ouvert{count > 1 ? 's' : ''} à planifier
+                  </p>
+                  {tickets.length > 0 && (
+                    <ul className="text-[10px] text-on-surface-variant space-y-0.5 max-h-24 overflow-y-auto">
+                      {tickets.slice(0, 6).map((ticket) => (
+                        <li key={ticket.id} className="truncate">#{ticket.id} — {ticket.title}</li>
+                      ))}
+                      {tickets.length > 6 && <li>… et {tickets.length - 6} autre(s)</li>}
+                    </ul>
+                  )}
+                  {count > 0 && onSelectTickets && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTickets(location.id)}
+                      className="mt-1 w-full px-2 py-1.5 rounded-lg bg-primary text-primary-foreground text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                    >
+                      Planifier ces {count} ticket{count > 1 ? 's' : ''}
+                    </button>
+                  )}
+                </div>
+              </Popup>
+            </Marker>
+          );
+        })}
+      </MapContainer>
+
+      <div className="absolute bottom-2.5 left-3 z-[500] flex flex-wrap items-center gap-2 max-w-[calc(100%-1.5rem)] rounded-lg bg-surface/90 backdrop-blur px-2 py-1 text-[10px] font-semibold text-on-surface-variant shadow-sm">
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> 0</span>
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-sky-500" /> 1–2</span>
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> 3–5</span>
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-red-500" /> 6+</span>
+        <span className="text-on-surface-variant/80">tickets ouverts par lieu</span>
       </div>
     </div>
   );
@@ -415,6 +645,8 @@ export default function Trips() {
   const [priorityFirst, setPriorityFirst] = useState(false);
   // Résultat serveur (itinéraire routier réel, trafic, tracé) pour l'ordre courant.
   const [plan, setPlan] = useState(null);
+  // Arrêt survolé (liste ↔ carte) pour mettre en évidence le même arrêt des deux côtés.
+  const [activeStopId, setActiveStopId] = useState(null);
 
   // Enregistrement
   const [saveOpen, setSaveOpen] = useState(false);
@@ -593,6 +825,35 @@ export default function Trips() {
   );
 
   const serverPlan = plan && plan.orderKey === orderKey ? plan : null;
+  const plannerEtaById = useMemo(() => {
+    const map = new Map();
+    if (!serverPlan) return map;
+    order.forEach((stop, index) => {
+      const clock = formatEta(departAt, serverPlan.stops[index]?.arrivalMin ?? 0);
+      if (clock) map.set(stop.id, clock);
+    });
+    return map;
+  }, [order, serverPlan, departAt]);
+
+  // Tickets ouverts regroupés par lieu (pour la carte des lieux).
+  const ticketsByLocation = useMemo(() => {
+    const map = new Map();
+    for (const ticket of pool.tickets) {
+      const locationId = ticket.location?.id ?? ticket.locationId;
+      if (!Number.isInteger(locationId)) continue;
+      const list = map.get(locationId) || [];
+      list.push(ticket);
+      map.set(locationId, list);
+    }
+    return map;
+  }, [pool.tickets]);
+
+  const placesStats = useMemo(() => ({
+    total: pool.locations.length,
+    withTickets: pool.locations.filter((location) => (Number(location.ticketCount) || 0) > 0).length,
+    totalTickets: pool.locations.reduce((sum, location) => sum + (Number(location.ticketCount) || 0), 0),
+  }), [pool.locations]);
+
   const itinerary = useMemo(() => {
     if (!serverPlan) {
       return {
@@ -656,6 +917,21 @@ export default function Trips() {
 
   function removeStop(ticketId) {
     setSelectedIds((ids) => ids.filter((id) => id !== ticketId));
+  }
+
+  // Depuis la carte des lieux : sélectionne tous les tickets géolocalisés du lieu
+  // et bascule sur le planificateur pour préparer la tournée.
+  function selectLocationTickets(locationId) {
+    const tickets = pool.tickets.filter((ticket) => {
+      const id = ticket.location?.id ?? ticket.locationId;
+      return String(id) === String(locationId) && hasGps(ticket);
+    });
+    if (tickets.length === 0) {
+      toast.info('Aucun ticket géolocalisé à planifier pour ce lieu');
+      return;
+    }
+    setSelectedIds(tickets.map((ticket) => ticket.id));
+    setTab('planner');
   }
 
   async function runOptimize() {
@@ -836,6 +1112,12 @@ export default function Trips() {
     return map;
   }, [detail]);
 
+  const detailEtaClockById = useMemo(() => {
+    const map = new Map();
+    for (const [id, date] of detailEtaById) map.set(id, formatClock(date));
+    return map;
+  }, [detailEtaById]);
+
   // Lien Google Maps multi-arrêts : dernier arrêt = destination, les autres = étapes.
   const googleMapsUrl = useMemo(() => {
     const stops = detailPendingStops;
@@ -899,6 +1181,7 @@ export default function Trips() {
           <div className="flex items-center gap-1 p-1 rounded-xl bg-surface-container border border-outline-variant/40">
             {[
               { key: 'planner', label: 'Planificateur', icon: Sparkles },
+              { key: 'places', label: 'Carte des lieux', icon: MapPin },
               { key: 'routes', label: 'Sorties planifiées', icon: ListOrdered },
             ].map((item) => (
               <button
@@ -1090,7 +1373,16 @@ export default function Trips() {
                 </div>
 
                 <div className="px-4 pb-3">
-                  <RouteMap stops={order} start={startPoint} roundTrip={roundTrip} geometry={itinerary.geometry} className="h-56" />
+                  <RouteMap
+                    stops={order}
+                    start={startPoint}
+                    roundTrip={roundTrip}
+                    geometry={itinerary.geometry}
+                    activeId={activeStopId}
+                    onHover={setActiveStopId}
+                    etaById={plannerEtaById}
+                    className="h-56"
+                  />
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
                     <Metric icon={RouteIcon} label="Distance" value={formatKm(itinerary.distanceKm)} tone="text-emerald-600 dark:text-emerald-400" />
@@ -1239,7 +1531,11 @@ export default function Trips() {
                           return (
                             <li
                               key={`${stop.id}-${index}`}
-                              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 ${
+                              onMouseEnter={() => setActiveStopId(stop.id)}
+                              onMouseLeave={() => setActiveStopId((current) => (current === stop.id ? null : current))}
+                              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 transition-shadow ${
+                                activeStopId === stop.id ? 'ring-2 ring-emerald-500/60 ' : ''
+                              }{
                                 gps ? 'border-outline-variant/40 bg-surface' : 'border-amber-500/40 bg-amber-500/5'
                               }`}
                             >
@@ -1308,6 +1604,31 @@ export default function Trips() {
                 </div>
               </section>
             </div>
+          </motion.div>
+        ) : tab === 'places' ? (
+          /* ── Carte des lieux : nombre de tickets ouverts par lieu ───── */
+          <motion.div
+            key="places"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18 }}
+            className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
+              <Metric icon={MapPin} label="Lieux géolocalisés" value={placesStats.total} />
+              <Metric icon={RouteIcon} label="Lieux avec tickets ouverts" value={placesStats.withTickets} tone="text-sky-600 dark:text-sky-400" />
+              <Metric icon={ListOrdered} label="Tickets ouverts à planifier" value={placesStats.totalTickets} tone="text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <p className="text-[11px] text-on-surface-variant mb-2">
+              Chaque lieu affiche le nombre de tickets ouverts à planifier. Cliquez sur un lieu pour voir ses tickets et les envoyer dans le planificateur.
+            </p>
+            <PlacesMap
+              locations={pool.locations}
+              ticketsByLocation={ticketsByLocation}
+              onSelectTickets={selectLocationTickets}
+              className="h-[560px]"
+            />
           </motion.div>
         ) : (
           /* ── Historique des sorties ─────────────────────────────────── */
@@ -1610,6 +1931,9 @@ export default function Trips() {
               start={detailStart}
               roundTrip={detail.roundTrip}
               geometry={detail.geometry}
+              activeId={activeStopId}
+              onHover={setActiveStopId}
+              etaById={detailEtaClockById}
               className="h-52"
             />
 
@@ -1669,7 +1993,14 @@ export default function Trips() {
                 {detail.stops.map((stop) => {
                   const stopMeta = STOP_STATUS_META[stop.status] || STOP_STATUS_META.PENDING;
                   return (
-                    <li key={stop.id} className="rounded-xl border border-outline-variant/40 bg-surface px-2.5 py-2">
+                    <li
+                      key={stop.id}
+                      onMouseEnter={() => setActiveStopId(stop.id)}
+                      onMouseLeave={() => setActiveStopId((current) => (current === stop.id ? null : current))}
+                      className={`rounded-xl border bg-surface px-2.5 py-2 transition-shadow ${
+                        activeStopId === stop.id ? 'border-emerald-500/60 ring-2 ring-emerald-500/50' : 'border-outline-variant/40'
+                      }`}
+                    >
                       <div className="flex items-start gap-2">
                         <span className="w-6 h-6 shrink-0 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[10px] font-bold flex items-center justify-center tabular-nums">
                           {stop.position}

@@ -3926,6 +3926,96 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .trip-map-pin-start { border-radius: 8px; background: #f59e0b; font-size: 11px; }
 .trip-map-pin-stop { border-radius: 9999px; background: #0ea5e9; }
 
+/* Étiquette + pastille : numéro d'arrêt coloré par priorité/état, nom du magasin à côté */
+.trip-map-marker { background: transparent; border: 0; }
+.trip-map-marker-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transform: translate(-13px, -50%);
+  white-space: nowrap;
+}
+.trip-map-pin-dot {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 9999px;
+  border: 2px solid #fff;
+  color: #fff;
+  font-weight: 800;
+  font-size: 10px;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.trip-map-pin-dot.is-p1 { background: #ef4444; }
+.trip-map-pin-dot.is-p2 { background: #f97316; }
+.trip-map-pin-dot.is-p3 { background: #0ea5e9; }
+.trip-map-pin-dot.is-p4 { background: #64748b; }
+.trip-map-pin-dot.is-done { background: #10b981; }
+.trip-map-pin-dot.is-skipped { background: #94a3b8; opacity: 0.85; }
+.trip-map-pin-dot.is-active { transform: scale(1.2); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.4), 0 2px 10px rgba(0, 0, 0, 0.4); }
+.trip-map-pin-label {
+  display: inline-block;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.dark .trip-map-pin-label { background: rgba(17, 24, 39, 0.94); color: #e5e7eb; border-color: rgba(148, 163, 184, 0.4); }
+.trip-map-marker-inner.is-active .trip-map-pin-label { border-color: #10b981; }
+.trip-map-marker-inner.is-skipped .trip-map-pin-label { text-decoration: line-through; opacity: 0.8; }
+
+/* Pastille du nombre de tickets sur la carte des lieux */
+.trip-map-count {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  border: 2px solid #fff;
+  color: #fff;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.trip-map-count.is-empty { background: #94a3b8; }
+.trip-map-count.is-low { background: #0ea5e9; }
+.trip-map-count.is-mid { background: #f97316; }
+.trip-map-count.is-high { background: #ef4444; }
+.trip-map-count.is-active { transform: scale(1.2); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.4), 0 2px 10px rgba(0, 0, 0, 0.4); }
+
+/* Sens du trajet : flèches le long du tracé réel */
+.trip-map-arrow { background: transparent; border: 0; }
+.trip-map-arrow span {
+  display: block;
+  transform: translate(-50%, -50%);
+  color: #047857;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 4px #fff;
+  pointer-events: none;
+}
+.dark .trip-map-arrow span { color: #6ee7b7; text-shadow: 0 0 3px #0f172a, 0 0 3px #0f172a; }
+
 /* Bulles d'info lisibles en thème sombre */
 .dark .trip-map .leaflet-popup-content-wrapper,
 .dark .trip-map .leaflet-popup-tip {
