@@ -3,6 +3,20 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.15.0 — 2026-12-16
+
+**Barre latérale ouverte par défaut et menus regroupés**
+
+La barre latérale s'ouvre par défaut pour tous les utilisateurs (repli possible à tout moment) et les menus sont rangés en sous-groupes repliables : Pilotage, Support, Assistance, Ressources, Terrain, Performance, IA et Système.
+
+### Nouveautés
+
+- Menus regroupés en sous-groupes repliables : Plateforme (Pilotage, Support, Assistance), Organisation (Ressources, Terrain, Performance) et Administration (IA, Système). Le sous-groupe de la page active s'ouvre automatiquement.
+
+### Améliorations
+
+- Barre latérale ouverte par défaut pour tous les utilisateurs : les libellés des menus sont visibles dès l'ouverture. Le bouton du logo permet toujours de la replier ; le choix est mémorisé.
+
 ## 1.14.0 — 2026-12-16
 
 **Lieux : aide à la localisation par IA et recherche web**

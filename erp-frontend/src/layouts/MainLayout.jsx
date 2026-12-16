@@ -30,6 +30,7 @@ import {
   Tag,
   Boxes,
   ChevronRight,
+  ChevronDown,
   Gauge,
   TrendingUp,
   AlertTriangle,
@@ -114,6 +115,41 @@ const systemItems = [
   { to: '/logs', label: 'Journal & Audit', icon: History, color: 'text-rose-400', permission: null, roles: ['ADMIN', 'SUPERADMIN', 'HOTLINE', 'TECHNICIAN'] },
 ];
 
+// Sous-groupes repliables de la sidebar (par grande section). Un sous-groupe
+// s'ouvre automatiquement quand la page active y figure ; l'état replié est
+// mémorisé par navigateur (localStorage sidebarGroupsCollapsed).
+const NAV_GROUPS = {
+  Plateforme: [
+    { id: 'pilotage', label: 'Pilotage', paths: ['/', '/ticket-evolution'] },
+    { id: 'support', label: 'Support', paths: ['/tickets', '/demandes', '/validations', '/email-drafts', '/inbox'] },
+    { id: 'assistance', label: 'Assistance', paths: ['/chat', '/knowledge-base', '/problems', '/portal'] },
+  ],
+  Organisation: [
+    { id: 'ressources', label: 'Ressources', paths: ['/teams', '/users', '/skills', '/categories'] },
+    { id: 'terrain', label: 'Terrain', paths: ['/locations', '/sorties', '/assets'] },
+    { id: 'performance', label: 'Performance', paths: ['/technician-stats', '/sla-analyses'] },
+  ],
+  Administration: [
+    { id: 'ia', label: 'IA', paths: ['/ai-weekly-reports', '/prompts', '/ai-monitor', '/chat-monitor'] },
+    { id: 'systeme', label: 'Système', paths: ['/permission-groups', '/settings', '/documentation', '/logs', '/audit'] },
+  ],
+};
+
+// Répartit les éléments visibles dans leurs sous-groupes ; tout élément non
+// listé atterrit dans un sous-groupe « Autres » pour ne jamais disparaître.
+function groupNavItems(items, groups) {
+  const byPath = new Map(items.map((item) => [item.to, item]));
+  const used = new Set();
+  const result = groups.map((group) => {
+    const grouped = group.paths.map((path) => byPath.get(path)).filter(Boolean);
+    grouped.forEach((item) => used.add(item.to));
+    return { id: group.id, label: group.label, items: grouped };
+  }).filter((group) => group.items.length > 0);
+  const rest = items.filter((item) => !used.has(item.to));
+  if (rest.length > 0) result.push({ id: 'autres', label: 'Autres', items: rest });
+  return result;
+}
+
 function getPageBreadcrumb(pathname) {
   const allItems = [...platformItems, ...orgItems, ...systemItems];
   const item = allItems.find((i) => i.to === pathname || (i.to !== '/' && pathname.startsWith(i.to)));
@@ -163,8 +199,14 @@ export default function MainLayout() {
   // Tiroir mobile : sidebar en overlay sous 768px (hamburger dans la topbar)
   const [mobileOpen, setMobileOpen] = useState(false);
   const isMobileViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches;
+  // Ouverte par défaut pour tous les utilisateurs ; seuls ceux qui l'ont
+  // explicitement repliée ('false') la retrouvent compacte. Le repli reste
+  // possible à tout moment avec le bouton du logo.
   const [sidebarPinned, setSidebarPinned] = useState(() => {
-    try { return localStorage.getItem('sidebarPinned') === 'true'; } catch { return false; }
+    try { return localStorage.getItem('sidebarPinned') !== 'false'; } catch { return true; }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('sidebarGroupsCollapsed') || '{}') || {}; } catch { return {}; }
   });
   const socket = useSocket();
   const [badgeCounts, setBadgeCounts] = useState({ tickets: 0, drafts: 0, validation: 0, inbox: 0 });
@@ -301,8 +343,67 @@ export default function MainLayout() {
     return keys.some((key) => hasPermission(user, key, item.fallbackRoles));
   });
 
+  const visiblePlatformItems = filterItems(platformItems);
   const visibleOrgItems = filterItems(orgItems);
   const visibleSystemItems = filterItems(systemItems);
+  const platformGroups = groupNavItems(visiblePlatformItems, NAV_GROUPS.Plateforme);
+  const orgGroups = groupNavItems(visibleOrgItems, NAV_GROUPS.Organisation);
+  const systemGroups = groupNavItems(visibleSystemItems, NAV_GROUPS.Administration);
+
+  function toggleGroup(groupId) {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try { localStorage.setItem('sidebarGroupsCollapsed', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }
+
+  function isItemActive(item) {
+    if (item.to === '/') return location.pathname === '/';
+    return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
+  }
+
+  // Rendu des sous-groupes en sidebar dépliée : en-tête cliquable pour replier /
+  // déplier, ouvert d'office si la page active est dans le groupe.
+  function renderGroupedSection(groups) {
+    return groups.map((group) => {
+      const open = group.items.some(isItemActive) || !collapsedGroups[group.id];
+      return (
+        <div key={group.id} className="sidebar-subgroup">
+          <button
+            type="button"
+            onClick={() => toggleGroup(group.id)}
+            className="sidebar-subgroup-label"
+            aria-expanded={open}
+            title={open ? `Réduire ${group.label}` : `Ouvrir ${group.label}`}
+          >
+            <span className="truncate">{group.label}</span>
+            <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${open ? '' : '-rotate-90'}`} />
+          </button>
+          {open && group.items.map((item) => {
+            const count =
+              item.to === '/tickets'
+                ? badgeCounts.tickets
+                : item.to === '/email-drafts'
+                ? badgeCounts.validation
+                : item.to === '/inbox'
+                ? badgeCounts.inbox
+                : 0;
+            return (
+              <SidebarItem
+                key={item.to}
+                item={item}
+                user={user}
+                isSidebarExpanded={isSidebarExpanded}
+                count={count}
+                navigationConfig={systemSettings?.navigationConfig}
+              />
+            );
+          })}
+        </div>
+      );
+    });
+  }
 
   // Le bouton "Paramètres" (menu utilisateur) n'apparaît que si la page Paramètres est
   // visible dans la sidebar — sinon les utilisateurs sans droits n'y ont pas accès.
@@ -459,7 +560,7 @@ export default function MainLayout() {
           ) : (
           <>
           <div className="sidebar-group-label">Plateforme</div>
-          {platformItems.map((item) => {
+          {isSidebarExpanded ? renderGroupedSection(platformGroups) : platformItems.map((item) => {
             const count =
               item.to === '/tickets'
                 ? badgeCounts.tickets
@@ -487,11 +588,7 @@ export default function MainLayout() {
           {visibleOrgItems.length > 0 && (
             <>
               <div className="sidebar-group-label">Organisation</div>
-              {isSidebarExpanded ? (
-                visibleOrgItems.map((item) => (
-                  <SidebarItem key={item.to} item={item} user={user} isSidebarExpanded={isSidebarExpanded} navigationConfig={systemSettings?.navigationConfig} />
-                ))
-              ) : (
+              {isSidebarExpanded ? renderGroupedSection(orgGroups) : (
                 <CompactSectionButton
                   items={visibleOrgItems}
                   isActive={isInSecondarySection}
@@ -509,11 +606,7 @@ export default function MainLayout() {
           {visibleSystemItems.length > 0 && (
             <>
               <div className="sidebar-group-label">Administration</div>
-              {isSidebarExpanded ? (
-                visibleSystemItems.map((item) => (
-                  <SidebarItem key={item.to} item={item} user={user} isSidebarExpanded={isSidebarExpanded} navigationConfig={systemSettings?.navigationConfig} />
-                ))
-              ) : (
+              {isSidebarExpanded ? renderGroupedSection(systemGroups) : (
                 <CompactSectionButton
                   items={visibleSystemItems}
                   isActive={isInSecondarySection}

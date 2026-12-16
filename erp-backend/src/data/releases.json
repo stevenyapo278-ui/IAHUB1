@@ -1,6 +1,22 @@
 {
-  "currentVersion": "1.14.0",
+  "currentVersion": "1.15.0",
   "releases": [
+    {
+      "version": "1.15.0",
+      "date": "2026-12-16",
+      "title": "Barre latérale ouverte par défaut et menus regroupés",
+      "summary": "La barre latérale s'ouvre par défaut pour tous les utilisateurs (repli possible à tout moment) et les menus sont rangés en sous-groupes repliables : Pilotage, Support, Assistance, Ressources, Terrain, Performance, IA et Système.",
+      "highlights": [
+        {
+          "type": "improve",
+          "text": "Barre latérale ouverte par défaut pour tous les utilisateurs : les libellés des menus sont visibles dès l'ouverture. Le bouton du logo permet toujours de la replier ; le choix est mémorisé."
+        },
+        {
+          "type": "feat",
+          "text": "Menus regroupés en sous-groupes repliables : Plateforme (Pilotage, Support, Assistance), Organisation (Ressources, Terrain, Performance) et Administration (IA, Système). Le sous-groupe de la page active s'ouvre automatiquement."
+        }
+      ]
+    },
     {
       "version": "1.14.0",
       "date": "2026-12-16",
