@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.11.0 — 2026-12-16
+
+**Analyse SLA réelle des équipes par IA**
+
+La vue Performance des membres propose une analyse SLA réelle d'une équipe sur une période : date et heure de création, de validation, d'assignation, de prise en charge (premier suivi ou mail d'un technicien) et de résolution de chaque ticket, évaluation par l'IA et export complet.
+
+### Nouveautés
+
+- Nouveau bloc « Analyse SLA réelle par IA » : choisissez une équipe et une période, puis lancez l'analyse. Chaque ticket est daté à l'heure près : création, validation, assignation au technicien, prise en charge (premier suivi ou mail d'un membre du support) et résolution.
+- L'IA produit une évaluation argumentée de l'équipe : score global, points forts, points faibles, alertes sur les tickets en difficulté et recommandations priorisées. Chaque membre reçoit une note et un commentaire factuel.
+- Export de l'analyse : un fichier Excel avec trois onglets (Synthèse IA, Métriques, Tickets) ou un CSV du tableau des tickets concernés, filtrable et horodaté.
+
+### Améliorations
+
+- Les délais réels (validation, assignation, prise en charge, résolution) et le respect des SLA de prise en charge et de résolution sont mesurés par priorité et par technicien, avec moyennes, médianes et tickets jamais pris en charge.
+
 ## 1.10.0 — 2026-12-15
 
 **Sorties : vrais itinéraires routiers, trafic et navigation**

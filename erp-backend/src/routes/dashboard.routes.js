@@ -616,6 +616,54 @@ router.get('/technician-stats', async (req, res) => {
   }
 });
 
+// ── Analyse SLA réelle d'une équipe (chronologie + lecture IA + évaluation) ──
+// Mesure, pour chaque ticket : création, validation, assignation, prise en charge
+// (premier suivi ou mail d'un membre du support) et résolution ; puis agrège par
+// priorité et par technicien et demande à l'IA une évaluation argumentée.
+router.post('/technician-sla-analysis', async (req, res) => {
+  if (!['SUPERADMIN', 'ADMIN', 'TECHNICIAN', 'HOTLINE'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Accès réservé à l\'équipe' });
+  }
+  try {
+    const { startDate, endDate, teamId: rawTeamId, assignedToId: rawAssignedToId, withAi } = req.body || {};
+    if (!startDate || !endDate) {
+      return res.status(400).json({ error: 'Période requise (startDate et endDate)' });
+    }
+    const since = new Date(startDate);
+    const until = new Date(endDate);
+    if (Number.isNaN(since.getTime()) || Number.isNaN(until.getTime())) {
+      return res.status(400).json({ error: 'Dates invalides' });
+    }
+    since.setHours(0, 0, 0, 0);
+    until.setHours(23, 59, 59, 999);
+    if (until < since) return res.status(400).json({ error: 'La date de fin doit suivre la date de début' });
+    // Sécurité : bornage à 1 an pour éviter des analyses ingérables.
+    if ((until - since) / (1000 * 60 * 60 * 24) > 366) {
+      return res.status(400).json({ error: 'Période limitée à 12 mois' });
+    }
+
+    const isolatedToSelf = req.user.role === 'TECHNICIAN';
+    let teamId = rawTeamId ? Number(rawTeamId) : null;
+    if (isolatedToSelf && !teamId) {
+      const me = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { teamId: true } });
+      teamId = me?.teamId || null;
+    }
+    if (!teamId) return res.status(400).json({ error: 'Sélectionnez une équipe à analyser' });
+
+    const { analyzeTeamSla } = require('../services/technicianSlaAnalysis');
+    const analysis = await analyzeTeamSla({
+      teamId,
+      since,
+      until,
+      assignedToId: isolatedToSelf ? req.user.sub : (rawAssignedToId ? Number(rawAssignedToId) : null),
+      withAi: withAi !== false,
+    });
+    return res.json(analysis);
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
 // Tendance d'activité des tickets sur N jours (données réelles)
 router.get('/activity-trend', async (req, res) => {
   try {

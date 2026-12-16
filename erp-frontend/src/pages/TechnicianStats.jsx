@@ -17,6 +17,7 @@ import SearchableSelect from '../components/SearchableSelect';
 import DateRangePicker from '../components/ui/date-range-picker';
 import PageShell from '../components/PageShell';
 import { KpiRow } from '../components/KpiRow';
+import TechnicianSlaAnalysis from '../components/TechnicianSlaAnalysis';
 
 const PERIODS = ['7 Jours', '1 Mois', '3 Mois', '6 Mois'];
 const PERIOD_DAYS = { '7 Jours': 7, '1 Mois': 30, '3 Mois': 90, '6 Mois': 180 };
@@ -180,6 +181,31 @@ export default function TechnicianStats() {
     selectedTeamId,
     selectedTechId,
   ].filter(Boolean).length;
+
+  // L'analyse SLA exige une période explicite (dates calendaires locales, pas d'UTC).
+  const analysisParams = useMemo(() => {
+    const toLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const params = {};
+    if (hasCustomDates) {
+      params.startDate = dateFrom;
+      params.endDate = dateTo;
+    } else {
+      const days = PERIOD_DAYS[activePeriod] || 30;
+      const end = new Date();
+      const start = new Date();
+      start.setDate(start.getDate() - days);
+      params.startDate = toLocal(start);
+      params.endDate = toLocal(end);
+    }
+    if (selectedTechId) params.assignedToId = selectedTechId;
+    return params;
+  }, [hasCustomDates, dateFrom, dateTo, activePeriod, selectedTechId]);
+
+  const analysisTeamId = isTechnicianOnly ? (user?.teamId || '') : selectedTeamId;
+  const analysisTeamName = useMemo(() => {
+    if (isTechnicianOnly) return 'Mon équipe';
+    return teams.find((t) => String(t.id) === String(selectedTeamId))?.name || '';
+  }, [isTechnicianOnly, teams, selectedTeamId]);
 
   const items = data.items || [];
   const totals = data.totals || {};
@@ -407,6 +433,15 @@ export default function TechnicianStats() {
 
       {/* ── KPIs ────────────────────────────────────────────────────────── */}
       <KpiRow cards={kpiCards} />
+
+      {/* ── Analyse SLA réelle par IA (chronologie + évaluation + exports) ── */}
+      <TechnicianSlaAnalysis
+        key={analysisTeamId || 'no-team'}
+        teamId={analysisTeamId}
+        teamName={analysisTeamName}
+        periodParams={analysisParams}
+        disabled={loading}
+      />
 
       {/* ── Graphiques ──────────────────────────────────────────────────── */}
       <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 mb-5">

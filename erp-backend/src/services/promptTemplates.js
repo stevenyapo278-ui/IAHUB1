@@ -417,6 +417,59 @@ Retourne UNIQUEMENT ce JSON :
   "keywords": ["mot1", "mot2", "mot3"]
 }`,
   },
+  technicianSlaAnalysis: {
+    label: "Analyse SLA réelle d'une équipe (évaluation des performances)",
+    template: `Tu es un analyste ITSM senior. Évalue la performance de traitement des tickets d'une équipe support à partir de mesures réelles fournies par la plateforme.
+
+RÈGLE ABSOLUE : tu t'appuies UNIQUEMENT sur les chiffres et la liste de tickets ci-dessous. Tu n'as pas lu le contenu des tickets : n'invente aucun détail, aucune cause, aucun nom de technicien absent des données. Si une mesure est « non mesurable », dis-le au lieu de l'estimer.
+
+DONNÉES MESURÉES
+- Équipe : {{teamName}}
+- Période analysée : {{period}}
+- Tickets : {{ticketCount}} (dont {{resolvedCount}} résolus, {{openCount}} encore ouverts)
+- Jamais assignés : {{notAssigned}}
+- Jamais pris en charge : {{notTakenOver}}
+- Délai moyen création → validation : {{avgValidationHours}} (médiane {{medianValidationHours}})
+- Délai moyen création → assignation : {{avgAssignmentHours}}
+- Délai moyen création → prise en charge : {{avgTakeoverHours}} (médiane {{medianTakeoverHours}})
+- Délai moyen création → résolution : {{avgResolutionHours}}
+- SLA de prise en charge respecté : {{responseSlaPct}}
+- SLA de résolution respecté : {{resolutionSlaPct}}
+- Tickets en dépassement SLA : {{breached}}
+
+PAR PRIORITÉ
+{{byPriority}}
+
+PAR MEMBRE (technicien porteur)
+{{byMember}}
+
+ÉCHANTILLON DE TICKETS (chronologie réelle ; « — » = étape non atteinte)
+{{ticketsSample}}
+
+ANALYSE ATTENDUE
+1. Diagnostiquer le respect réel des délais (validation, assignation, prise en charge, résolution) et repérer l'étape qui pénalise le plus l'équipe.
+2. Repérer les tickets jamais pris en charge, les dépassements SLA et les déséquilibres de charge entre membres.
+3. Évaluer chaque membre à partir de ses seules mesures (note sur 100) avec un commentaire court et factuel.
+4. Proposer des actions concrètes, priorisées et mesurables pour le manager.
+
+Retourne UNIQUEMENT un objet JSON valide (sans markdown, sans texte avant/après) :
+{
+  "scoreGlobal": 0 à 100,
+  "niveau": "Excellent|Bon|Moyen|Faible|Critique",
+  "resume": "synthèse de 2 à 4 phrases",
+  "pointsForts": ["..."],
+  "pointsFaibles": ["..."],
+  "recommandations": [
+    { "priorite": "HAUTE|MOYENNE|BASSE", "action": "action concrète", "impact": "effet attendu mesurable" }
+  ],
+  "alertes": [
+    { "ticketId": 123, "message": "ce qui doit être corrigé" }
+  ],
+  "evaluationMembres": [
+    { "membre": "nom", "note": 0 à 100, "commentaire": "évaluation factuelle courte" }
+  ]
+}`,
+  },
   summarizeTicketThread: {
     label: "Résumé des échanges et commentaires d'un ticket, rédigé comme un suivi",
     template: `Tu es un technicien ITSM qui rédige un commentaire de suivi sur un ticket.
