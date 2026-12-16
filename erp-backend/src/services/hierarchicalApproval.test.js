@@ -3,7 +3,7 @@
 
 jest.mock('../prismaClient', () => ({
   ticket: { update: jest.fn() },
-  ticketApproval: { updateMany: jest.fn(), findMany: jest.fn() },
+  ticketApproval: { updateMany: jest.fn(), findMany: jest.fn(), update: jest.fn().mockResolvedValue({}) },
   followup: { create: jest.fn() },
 }));
 jest.mock('./emailSender', () => ({
@@ -82,6 +82,29 @@ describe('sendManagerApprovalEmail', () => {
     expect(arg.bodyHtml).toContain(`Réf: ${replyRefOf(RECORD)}`);
   });
 
+  it('ajoute l\'adresse de suivi configurée en copie et mémorise le fil de l\'e-mail', async () => {
+    const { getSystemSettings } = require('./systemSettings');
+    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmail: 'Suivi@x.ci' });
+    sendEmail.mockResolvedValueOnce({
+      provider: 'OUTLOOK', internetMessageId: '<thread@x.ci>', outlookMessageId: 'AAQk-1', conversationId: 'conv-1',
+    });
+    await sendManagerApprovalEmail({ ticket: TICKET, approval: RECORD, requesterName: 'Aimee Toho' });
+    const arg = sendEmail.mock.calls[0][0];
+    expect(arg.cc).toEqual(['copie@x.ci', 'Suivi@x.ci']);
+    expect(prisma.ticketApproval.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7 },
+      data: { cc: ['copie@x.ci', 'Suivi@x.ci'] },
+    }));
+    expect(prisma.ticketApproval.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 7 },
+      data: {
+        threadInternetMessageId: '<thread@x.ci>',
+        threadOutlookMessageId: 'AAQk-1',
+        threadConversationId: 'conv-1',
+      },
+    }));
+  });
+
   it('échec d\'envoi SMTP → propagé (le soumitteur le journalise en best effort)', async () => {
     sendEmail.mockRejectedValueOnce(new Error('Aucun compte email configuré'));
     await expect(sendManagerApprovalEmail({ ticket: TICKET, approval: RECORD, requesterName: '' }))
@@ -119,6 +142,25 @@ describe('decideApproval — approbation', () => {
     expect(mail.to).toBe('dem@x.ci');
     expect(mail.cc).toEqual(['boss@x.ci', 'copie@x.ci']);
     expect(mail.subject).toContain('validée');
+  });
+
+  it('réponse dans le même fil de conversation (références + copie conservée)', async () => {
+    const { getSystemSettings } = require('./systemSettings');
+    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmail: 'Suivi@x.ci' });
+    const record = {
+      ...RECORD,
+      ticket: { requester: { email: 'dem@x.ci', fullName: 'Aimee' } },
+      threadInternetMessageId: '<thread@x.ci>',
+      threadOutlookMessageId: 'AAQk-1',
+      threadConversationId: 'conv-1',
+    };
+    await decideApproval({ record, decision: 'APPROVED', comment: 'OK', actorEmail: 'boss@x.ci' });
+    const mail = sendEmail.mock.calls.find(([arg]) => arg.to === 'dem@x.ci')[0];
+    expect(mail.cc).toEqual(['boss@x.ci', 'copie@x.ci', 'Suivi@x.ci']);
+    expect(mail.subject).toMatch(/^RE: \[Validation\]/);
+    expect(mail.inReplyToGraphMessageId).toBe('AAQk-1');
+    expect(mail.inReplyTo).toBe('<thread@x.ci>');
+    expect(mail.conversationId).toBe('conv-1');
   });
 
   it('sans commentaire → approuvé quand même (commentaire facultatif à l\'approbation)', async () => {

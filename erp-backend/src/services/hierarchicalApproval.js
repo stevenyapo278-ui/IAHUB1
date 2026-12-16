@@ -33,6 +33,28 @@ function emailReplyEnabled() {
 
 const PRIORITY_LABELS = { P1: 'Critique', P2: 'Haute', P3: 'Moyenne', P4: 'Basse' };
 
+// Fusionne des listes d'adresses en retirant vides et doublons (insensible à la casse).
+function mergeAddresses(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const raw of list || []) {
+      const addr = String(raw || '').trim();
+      const key = addr.toLowerCase();
+      if (!addr || seen.has(key)) continue;
+      seen.add(key);
+      out.push(addr);
+    }
+  }
+  return out;
+}
+
+// Adresse globale mise en copie des échanges de validation (Paramètres > Types de
+// demande). Vide = aucune copie système.
+function approvalCopyEmailOf(settings) {
+  return String(settings?.approvalCopyEmail || '').trim();
+}
+
 function stripHtml(html) {
   return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -95,8 +117,18 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
   const ref = replyRefOf(approval);
   const subject = `[Validation][Réf: ${ref}] Ticket #${ticket.id} — ${ticket.title}`;
   const summary = stripHtml(ticket.content).slice(0, 600);
-  const ccNote = approval.cc && approval.cc.length
-    ? `<p style="color:#6b7280;font-size:12px;margin-top:16px">En copie : ${approval.cc.join(', ')}</p>` : '';
+  // Copies : celles choisies par le demandeur + l'adresse de suivi configurée
+  // dans les paramètres. On les enregistre sur la demande pour que la notification
+  // de décision garde exactement les mêmes personnes en copie.
+  const copyEmail = approvalCopyEmailOf(settings);
+  const finalCc = mergeAddresses(approval.cc, [copyEmail])
+    .filter((addr) => addr.toLowerCase() !== String(approval.managerEmail || '').trim().toLowerCase());
+  if (finalCc.length !== (approval.cc || []).length || finalCc.some((a, i) => a !== (approval.cc || [])[i])) {
+    await prisma.ticketApproval.update({ where: { id: approval.id }, data: { cc: finalCc } })
+      .catch((err) => console.error(`[hierarchicalApproval] Mémorisation des copies échouée (approval ${approval.id}):`, err.message));
+  }
+  const ccNote = finalCc.length
+    ? `<p style="color:#6b7280;font-size:12px;margin-top:16px">En copie : ${finalCc.join(', ')}</p>` : '';
   const children = `
     <p>Bonjour,</p>
     <p><strong>${requesterName || 'Un demandeur'}</strong> a soumis une demande qui nécessite votre
@@ -130,7 +162,21 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
     headerSubtitle: `Ticket #${ticket.id}`,
     children,
   });
-  return sendEmail({ to: approval.managerEmail, cc: approval.cc || [], subject, bodyHtml, saveAsMessage: false });
+  const sent = await sendEmail({ to: approval.managerEmail, cc: finalCc, subject, bodyHtml, saveAsMessage: false });
+  // Références du fil de ce premier e-mail : la notification de décision partira
+  // en réponse dans la même conversation (Graph createReply ou In-Reply-To/References
+  // en SMTP). Un envoi sans références (ex. mock, SMTP sans Message-ID) laisse à null.
+  if (approval.id && sent && (sent.internetMessageId || sent.outlookMessageId || sent.conversationId)) {
+    await prisma.ticketApproval.update({
+      where: { id: approval.id },
+      data: {
+        threadInternetMessageId: sent.internetMessageId || null,
+        threadOutlookMessageId: sent.outlookMessageId || null,
+        threadConversationId: sent.conversationId || null,
+      },
+    }).catch((err) => console.error(`[hierarchicalApproval] Mémorisation du fil échouée (approval ${approval.id}):`, err.message));
+  }
+  return sent;
 }
 
 // Décision prise depuis la page /approvals/:token (supérieur connecté).
@@ -208,13 +254,20 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
 
   emitTicketUpdated(ticket, { approvalStatus: decision });
 
-  // Notification de la décision au demandeur (copie : supérieur + personnes en CC)
+  // Paramètres lus une seule fois : adresse de suivi en copie + destinataires équipe.
+  const settings = await getSystemSettings().catch(() => ({}));
+  const copyEmail = approvalCopyEmailOf(settings);
+
+  // Notification de la décision au demandeur (copie : supérieur + personnes en CC
+  // + adresse de suivi configurée) — envoyée en RÉPONSE dans le fil du premier
+  // e-mail de validation pour que tout se suive dans la même conversation.
   const requesterEmail = ticket.requester?.email;
   if (requesterEmail) {
     const decisionLabel = approved ? 'validée' : 'refusée';
-    const ccList = [record.managerEmail, ...(record.cc || [])]
-      .filter((addr) => addr && addr.toLowerCase() !== requesterEmail.toLowerCase());
-    const subject = `Votre demande est ${decisionLabel} — Ticket #${ticketId} ${ticket.title}`;
+    const ccList = mergeAddresses([record.managerEmail], record.cc, [copyEmail])
+      .filter((addr) => addr.toLowerCase() !== requesterEmail.toLowerCase());
+    const ref = replyRefOf(record);
+    const subject = `RE: [Validation][Réf: ${ref}] Votre demande est ${decisionLabel} — Ticket #${ticketId} ${ticket.title}`;
     const children = `
       <p>Bonjour,</p>
       <p>Votre demande <strong>#${ticketId} — ${ticket.title}</strong> a été
@@ -230,7 +283,17 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
       headerSubtitle: `Ticket #${ticketId}`,
       children,
     });
-    sendEmail({ to: requesterEmail, cc: ccList, subject, bodyHtml, saveAsMessage: false })
+    sendEmail({
+      to: requesterEmail,
+      cc: ccList,
+      subject,
+      bodyHtml,
+      saveAsMessage: false,
+      // Fil du premier e-mail de validation (null si inconnu : message neuf)
+      inReplyToGraphMessageId: record.threadOutlookMessageId || null,
+      conversationId: record.threadConversationId || null,
+      inReplyTo: record.threadInternetMessageId || null,
+    })
       .catch((err) => console.error(`[hierarchicalApproval] Échec email décision (ticket ${ticketId}):`, err.message));
   }
 
@@ -238,9 +301,8 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
   // Paramètres > Automatisation) — comme NOTIFICATION_EMAIL dans GESTION_ACCESS.
   // Le demandeur, le supérieur et les copies sont exclus (ils ont déjà leur e-mail).
   try {
-    const settings = await getSystemSettings();
     const excluded = new Set(
-      [requesterEmail, record.managerEmail, ...(record.cc || [])]
+      [requesterEmail, record.managerEmail, ...(record.cc || []), copyEmail]
         .filter(Boolean)
         .map((addr) => String(addr).toLowerCase())
     );

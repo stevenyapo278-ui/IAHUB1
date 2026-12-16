@@ -305,12 +305,12 @@ async function resolveSentMessageId(account, internetMessageId) {
   const filter = encodeURIComponent(
     `internetMessageId eq '${String(internetMessageId).replace(/'/g, "''")}'`,
   );
-  const path = `/me/mailFolders/sentitems/messages?$select=id&$top=1&$filter=${filter}`;
+  const path = `/me/mailFolders/sentitems/messages?$select=id,conversationId&$top=1&$filter=${filter}`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const res = await graphFetch(account, path);
-      if (res?.value?.[0]?.id) return res.value[0].id;
+      if (res?.value?.[0]?.id) return res.value[0];
       // Réponse inexploitable (pas de collection) : insister ne servirait à rien.
       if (!Array.isArray(res?.value)) return null;
     } catch (err) {
@@ -401,7 +401,7 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     const toFiltered = toList.filter((addr) => addr.toLowerCase() !== senderAddress);
     const smtpTo = toFiltered.length > 0 ? toFiltered : toList;
     const ccList = (cc || []).filter((addr) => addr && String(addr).toLowerCase().trim() !== senderAddress);
-    await sendEmailViaSmtp({ to: smtpTo, cc: ccList, subject, bodyHtml: effectiveBodyHtml, account, logoAttachments, attachments, inReplyTo });
+    const info = await sendEmailViaSmtp({ to: smtpTo, cc: ccList, subject, bodyHtml: effectiveBodyHtml, account, logoAttachments, attachments, inReplyTo });
     if (saveAsMessage && ticketId) {
       const sender = account.emailAddress || account.username;
       // Récupérer le statut actuel du ticket pour le suivi
@@ -438,7 +438,14 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
         thread: inReplyTo ? 'REPLY' : 'NEW_MESSAGE',
       });
     }
-    return;
+    // Identifiants du message envoyé (Message-ID RFC posé par le serveur SMTP) :
+    // permettent à un envoi ultérieur de répondre dans le même fil.
+    return {
+      provider: 'SMTP',
+      internetMessageId: info?.messageId || null,
+      outlookMessageId: null,
+      conversationId: null,
+    };
   }
 
   // Ne JAMAIS adresser la boîte d'envoi elle-même (To) : même risque que pour les CC — le mail
@@ -537,7 +544,8 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
   // Id archivé = celui de l'élément envoyé, jamais celui du brouillon (invalidé par
   // /send) : sinon toute réponse ultérieure ou tout transfert qui s'appuie dessus
   // repartait en 404, donc dans une nouvelle conversation.
-  const sentMessageId = await resolveSentMessageId(sendingAccount, draft.internetMessageId);
+  const sentItem = await resolveSentMessageId(sendingAccount, draft.internetMessageId);
+  const sentMessageId = sentItem?.id || null;
 
   if (saveAsMessage && ticketId) {
     // Récupérer le statut actuel du ticket pour le suivi
@@ -581,7 +589,12 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     });
   }
 
-  return draft;
+  return {
+    provider: 'OUTLOOK',
+    internetMessageId: draft.internetMessageId || null,
+    outlookMessageId: sentMessageId,
+    conversationId: sentItem?.conversationId || draft.conversationId || conversationId || null,
+  };
 }
 
 const DEFAULT_ACKNOWLEDGEMENT_MESSAGE = 'Nous avons bien reçu votre demande de support et un ticket a été créé automatiquement.';

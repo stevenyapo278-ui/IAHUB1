@@ -269,6 +269,7 @@ router.patch(
     body('dailySummaryTime').optional().matches(/^([01]\d|2[0-3]):([0-5]\d)$/),
     body('dailySummaryRecipients').optional().isArray(),
     body('dailySummaryRecipients.*').optional().isEmail(),
+    body('approvalCopyEmail').optional({ nullable: true }).isEmail(),
     body('ticketCreationEmailEnabled').optional().isBoolean(),
     body('ticketCreationEmailRecipients').optional().isArray(),
     body('ticketCreationEmailRecipients.*').optional().isEmail(),
@@ -335,6 +336,7 @@ router.patch(
     if (req.body.dailySummaryTime !== undefined) data.dailySummaryTime = req.body.dailySummaryTime;
     if (req.body.dailySummaryRecipients !== undefined) data.dailySummaryRecipients = req.body.dailySummaryRecipients;
     if (req.body.ticketCreationEmailEnabled !== undefined) data.ticketCreationEmailEnabled = req.body.ticketCreationEmailEnabled;
+    if (req.body.approvalCopyEmail !== undefined) data.approvalCopyEmail = req.body.approvalCopyEmail ? String(req.body.approvalCopyEmail).trim().toLowerCase() : null;
     if (req.body.ticketCreationEmailRecipients !== undefined) data.ticketCreationEmailRecipients = req.body.ticketCreationEmailRecipients;
     if (req.body.notifyTechnicianOnAssignment !== undefined) data.notifyTechnicianOnAssignment = req.body.notifyTechnicianOnAssignment;
     if (req.body.emailFailureNotificationEmail !== undefined) data.emailFailureNotificationEmail = req.body.emailFailureNotificationEmail || null;

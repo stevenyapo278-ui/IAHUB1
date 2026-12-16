@@ -963,6 +963,9 @@ model SystemSettings {
   routingProvider    String  @default("osrm") // osrm | tomtom
   routingApiKey      String? @db.Text
   routingBaseUrl     String? @db.Text // serveur OSRM personnalisé (facultatif)
+  // Adresse e-mail mise en copie de tous les échanges de validation
+  // hiérarchique (demande au supérieur + décision, dans le même fil).
+  approvalCopyEmail  String?
 
   updatedAt DateTime @updatedAt
 }
@@ -2100,6 +2103,11 @@ model TicketApproval {
   decidedAt       DateTime?
   decidedBy       String?  // e-mail de la personne ayant cliqué (souvent le supérieur)
   decisionComment String?
+  // Références du fil de conversation de l'e-mail de demande de validation :
+  // la notification de décision est envoyée en réponse dans ce même fil.
+  threadInternetMessageId String?
+  threadOutlookMessageId  String?
+  threadConversationId    String?
   createdAt       DateTime @default(now())
 
   @@index([ticketId])

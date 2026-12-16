@@ -3,6 +3,39 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.17.0 — 2026-12-16
+
+**Validation hiérarchique : adresse en copie et suivi dans un seul fil**
+
+Paramètres > Types de demande : vous pouvez définir une adresse e-mail mise en copie des échanges de validation. La décision du supérieur part dans le même fil de conversation, avec les mêmes personnes en copie.
+
+### Nouveautés
+
+- Nouveau réglage « Copie des mails de validation » : une adresse de suivi reçoit en copie le mail envoyé au supérieur et la notification de décision.
+
+### Améliorations
+
+- La notification de décision part en réponse dans le fil du premier mail : demande et validation restent dans la même conversation, avec les mêmes copies.
+
+### Corrections
+
+- L'adresse de suivi est enregistrée sur chaque demande : un changement de réglage ne modifie pas les demandes déjà en attente.
+
+## 1.16.0 — 2026-12-16
+
+**Demandes : choix des formulaires repensé avec recherche**
+
+L'écran de choix des formulaires de demande d'accès et de reporting est modernisé : en-tête clair, barre de recherche instantanée, filtre par catégorie et grille de cartes lisibles.
+
+### Nouveautés
+
+- Filtres par catégorie en un clic et compteur de résultats (« 3 sur 12 »).
+
+### Améliorations
+
+- Demande d'accès et demande de reporting : barre de recherche pour trouver un formulaire par nom, description ou catégorie, avec bouton pour effacer.
+- Grille de cartes modernisée : icône colorée, description, catégorie, bouton « Remplir » et message clair quand aucun formulaire ne correspond.
+
 ## 1.15.0 — 2026-12-16
 
 **Barre latérale ouverte par défaut et menus regroupés**
