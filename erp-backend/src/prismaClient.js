@@ -14,6 +14,8 @@ const SECRET_FIELDS = {
   ApiConfig: ['apiKey'],
   AiKey: ['apiKey'],
   EmailAccount: ['clientSecret', 'refreshToken', 'password'],
+  // Clé du fournisseur d'itinéraires (TomTom) : appelée côté serveur uniquement.
+  SystemSettings: ['routingApiKey'],
 };
 
 function encryptSecretData(model, data) {

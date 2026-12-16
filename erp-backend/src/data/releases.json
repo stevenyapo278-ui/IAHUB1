@@ -1,6 +1,34 @@
 {
-  "currentVersion": "1.9.3",
+  "currentVersion": "1.10.0",
   "releases": [
+    {
+      "version": "1.10.0",
+      "date": "2026-12-15",
+      "title": "Sorties : vrais itinéraires routiers, trafic et navigation",
+      "summary": "La vue Sorties calcule désormais de vraies routes (distance, durée, tracé sur les rues) avec le trafic à l'heure de départ, affiche l'heure d'arrivée estimée par arrêt, propose l'ouverture dans Google Maps ou Waze et peut prioriser les tickets P1/P2.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Le planificateur suit les vraies rues : la ligne sur la carte épouse les routes, la distance et la durée de conduite sont réelles au lieu d'une distance à vol d'oiseau. Sans réponse du service, l'estimation à vol d'oiseau reste utilisée en secours."
+        },
+        {
+          "type": "feat",
+          "text": "Heure de départ et trafic : choisissez l'heure de départ de la tournée ; avec un fournisseur compatible (TomTom, clé à saisir dans Paramètres > Autres intégrations), la durée inclut le trafic prévu et le retard est affiché. Le fournisseur se règle dans « Itinéraires — Sorties »."
+        },
+        {
+          "type": "feat",
+          "text": "Heure d'arrivée estimée à chaque arrêt (départ + trajets + temps sur place), recalculée quand un arrêt est marqué fait ou ignoré."
+        },
+        {
+          "type": "feat",
+          "text": "Navigation chauffeur : depuis le détail d'une sortie, ouvrir les arrêts restants dans Google Maps (multi-arrêts) ou lancer le prochain arrêt dans Waze, et ré-optimiser la suite de la tournée en un clic."
+        },
+        {
+          "type": "feat",
+          "text": "Option « Prioriser P1 / P2 » : les tickets de priorité haute sont visités en premier, puis P3 et P4."
+        }
+      ]
+    },
     {
       "version": "1.9.3",
       "date": "2026-12-15",

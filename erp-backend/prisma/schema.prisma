@@ -957,6 +957,11 @@ model SystemSettings {
   mapTileUrlDark     String? @db.Text // modèle sombre (facultatif : reprend le modèle clair)
   mapTileApiKey      String? @db.Text // clé du fournisseur, substituée à {key}
   mapTileAttribution String? @db.Text // mention légale affichée en bas de la carte
+  // Fournisseur d'itinéraires routiers (vue Sorties). La clé est appelée côté serveur :
+  // elle est donc chiffrée au repos par le middleware Prisma (préfixe enc:v1:).
+  routingProvider    String  @default("osrm") // osrm | tomtom
+  routingApiKey      String? @db.Text
+  routingBaseUrl     String? @db.Text // serveur OSRM personnalisé (facultatif)
 
   updatedAt DateTime @updatedAt
 }
@@ -2214,6 +2219,12 @@ model RoutePlan {
   totalDistanceKm  Float       @default(0)
   totalDurationMin Int         @default(0)
   notes            String?
+  // Itinéraire routier réel : tracé [[lat,lng],…], fournisseur et retard de trafic.
+  geometry         Json?
+  routingProvider  String?
+  trafficDelayMin  Int         @default(0)
+  avgSpeedKmh      Float       @default(30)
+  serviceMinutes   Int         @default(12)
   createdById      Int?
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt

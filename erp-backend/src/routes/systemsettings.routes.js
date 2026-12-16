@@ -16,6 +16,12 @@ const {
   normalizeProvider,
   resolveMapTiles,
 } = require('../services/mapTiles');
+const {
+  PROVIDER_IDS: ROUTING_PROVIDER_IDS,
+  listRoutingProviders,
+  normalizeRoutingProvider,
+  resolveRouting,
+} = require('../services/routingService');
 const { auditLog } = require('../services/auditLogService');
 const { validateUpload } = require('../utils/security');
 const cacheStore = require('../services/cacheStore');
@@ -446,6 +452,72 @@ router.patch(
         attribution: updated.mapTileAttribution || '',
       },
       providers: listMapProviders(),
+    });
+  }
+);
+
+// ── Fournisseur d'itinéraires routiers (vue Sorties) ───────────────────────
+// GET ouvert à tout utilisateur authentifié (le planificateur a besoin du
+// fournisseur actif). La clé API n'est JAMAIS renvoyée : seulement sa présence.
+// PATCH réservé à la permission « Paramètres : Autres intégrations ».
+router.get('/routing', async (req, res) => {
+  const settings = await getOrCreateSettings();
+  const resolved = resolveRouting(settings);
+  return res.json({
+    ...resolved,
+    apiKey: undefined,
+    settings: {
+      provider: normalizeRoutingProvider(settings.routingProvider),
+      baseUrl: settings.routingBaseUrl || '',
+      hasKey: Boolean(settings.routingApiKey),
+    },
+    providers: listRoutingProviders(),
+  });
+});
+
+router.patch(
+  '/routing',
+  requirePermission('settings.integrations', ['ADMIN']),
+  [
+    body('provider').optional().isIn(ROUTING_PROVIDER_IDS),
+    body('apiKey').optional({ nullable: true }).isString().isLength({ max: 300 }),
+    body('baseUrl').optional({ nullable: true }).isString().isLength({ max: 500 }),
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    if (req.body.baseUrl && !/^https?:\/\//i.test(String(req.body.baseUrl).trim())) {
+      return res.status(400).json({ error: 'URL de serveur OSRM invalide : elle doit commencer par http(s)://.' });
+    }
+
+    await getOrCreateSettings();
+    const data = {};
+    if (req.body.provider !== undefined) data.routingProvider = normalizeRoutingProvider(req.body.provider);
+    if (req.body.apiKey !== undefined) data.routingApiKey = req.body.apiKey ? String(req.body.apiKey).trim() : null;
+    if (req.body.baseUrl !== undefined) data.routingBaseUrl = req.body.baseUrl ? String(req.body.baseUrl).trim() : null;
+
+    const updated = await prisma.systemSettings.update({ where: { id: 1 }, data });
+    cacheStore.clear();
+
+    auditLog('ROUTING_UPDATED', {
+      actor: req.user,
+      targetType: 'SystemSettings',
+      targetId: 1,
+      targetLabel: 'Itinéraires Sorties',
+      // La clé elle-même n'est jamais journalisée : seulement sa présence.
+      metadata: { provider: updated.routingProvider, hasKey: Boolean(updated.routingApiKey) },
+    }).catch(() => {});
+
+    return res.json({
+      ...resolveRouting(updated),
+      apiKey: undefined,
+      settings: {
+        provider: normalizeRoutingProvider(updated.routingProvider),
+        baseUrl: updated.routingBaseUrl || '',
+        hasKey: Boolean(updated.routingApiKey),
+      },
+      providers: listRoutingProviders(),
     });
   }
 );

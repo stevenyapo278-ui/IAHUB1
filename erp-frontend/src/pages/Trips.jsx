@@ -9,7 +9,7 @@ import {
   Route as RouteIcon, MapPin, Navigation, Clock, CalendarDays, Search, RefreshCw, Loader2,
   Sparkles, Play, CheckCircle2, XCircle, Trash2, ChevronRight, ChevronUp, ChevronDown,
   AlertTriangle, Timer, Gauge, User, X, ListOrdered, Save,
-  CircleDot, Ban, RotateCw,
+  CircleDot, Ban, RotateCw, ExternalLink,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -114,6 +114,18 @@ function defaultSchedule() {
 
 function defaultTitle() {
   return `Tournée du ${new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long' })}`;
+}
+
+function formatClock(date) {
+  if (!date || Number.isNaN(new Date(date).getTime())) return '—';
+  return new Date(date).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatEta(baseDate, minutes) {
+  if (!baseDate) return null;
+  const base = new Date(baseDate);
+  if (Number.isNaN(base.getTime())) return null;
+  return formatClock(new Date(base.getTime() + (Number(minutes) || 0) * 60000));
 }
 
 // Distance orthodromique — miroir de src/utils/routeOptimizer.js côté backend.
@@ -265,7 +277,7 @@ function MapViewport({ points, roundTrip }) {
   return null;
 }
 
-function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56' }) {
+function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-56', geometry = null }) {
   const { theme } = useTheme();
   const tiles = useMapTiles();
   const [tileFailed, setTileFailed] = useState(false);
@@ -287,8 +299,13 @@ function RouteMap({ stops = [], start = null, roundTrip = false, className = 'h-
     );
   }
 
-  const polylinePositions = points.map((point) => [point.latitude, point.longitude]);
-  if (roundTrip && polylinePositions.length > 1) polylinePositions.push(polylinePositions[0]);
+  // Tracé routier réel si le serveur l'a fourni (la ligne suit les rues), sinon
+  // ligne droite entre les points (estimation à vol d'oiseau).
+  const hasRoadGeometry = Array.isArray(geometry) && geometry.length > 1;
+  const polylinePositions = hasRoadGeometry
+    ? geometry
+    : points.map((point) => [point.latitude, point.longitude]);
+  if (!hasRoadGeometry && roundTrip && polylinePositions.length > 1) polylinePositions.push(polylinePositions[0]);
   const isDark = theme === 'dark';
   const tileUrl = isDark ? (effectiveTiles.dark || effectiveTiles.light) : effectiveTiles.light;
 
@@ -393,6 +410,11 @@ export default function Trips() {
   const [roundTrip, setRoundTrip] = useState(false);
   const [avgSpeed, setAvgSpeed] = useState(30);
   const [serviceMinutes, setServiceMinutes] = useState(12);
+  // Heure de départ prévue : sert au calcul du trafic (fournisseur TomTom).
+  const [departAt, setDepartAt] = useState(() => toLocalInput(defaultSchedule()));
+  const [priorityFirst, setPriorityFirst] = useState(false);
+  // Résultat serveur (itinéraire routier réel, trafic, tracé) pour l'ordre courant.
+  const [plan, setPlan] = useState(null);
 
   // Enregistrement
   const [saveOpen, setSaveOpen] = useState(false);
@@ -479,14 +501,24 @@ export default function Trips() {
   useEffect(() => {
     const list = selectedIds.map((id) => byId.get(Number(id))).filter(Boolean);
     setOrder(list);
+    setPlan(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey]);
 
-  // Optimisation automatique — « la plateforme définit le bon trajet » : dès que la
-  // sélection ou le point de départ change, l'ordre est recalculé côté serveur.
+  // Heure de départ ISO (heure locale saisie → ISO) pour le trafic à l'heure prévue.
+  const departAtIso = useMemo(() => {
+    if (!departAt) return undefined;
+    const date = new Date(departAt);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  }, [departAt]);
+
+  // Planification automatique : dès que la sélection, le départ, l'aller-retour,
+  // l'heure de départ, les priorités ou les réglages changent, le serveur ordonne
+  // les arrêts et calcule l'itinéraire routier réel (trafic inclus si disponible).
   useEffect(() => {
     const tickets = selectedIds.map((id) => byId.get(Number(id))).filter(Boolean);
-    if (tickets.length < 2 || tickets.length !== selectedIds.length) return undefined;
+    if (tickets.length === 0) { setPlan(null); return undefined; }
+    if (tickets.length !== selectedIds.length) return undefined;
     if (!tickets.every(hasGps)) return undefined;
 
     let cancelled = false;
@@ -497,10 +529,21 @@ export default function Trips() {
           ticketIds: tickets.map((ticket) => ticket.id),
           start: startPoint,
           roundTrip,
+          priorityFirst,
+          departAt: departAtIso,
           avgSpeedKmh: avgSpeed,
           serviceMinutes,
         });
-        if (!cancelled && Array.isArray(data?.stops)) setOrder(data.stops);
+        if (cancelled || !Array.isArray(data?.stops)) return;
+        const ordered = data.stops.map((stop) => byId.get(Number(stop.id))).filter(Boolean);
+        setOrder(ordered);
+        setPlan({
+          orderKey: ordered.map((ticket) => ticket.id).join(','),
+          stops: data.stops,
+          totals: data.totals,
+          geometry: data.geometry || null,
+          routing: data.routing || null,
+        });
       } catch (err) {
         if (!cancelled) toast.error(err.response?.data?.error || 'Optimisation impossible');
       } finally {
@@ -510,12 +553,73 @@ export default function Trips() {
 
     return () => { cancelled = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionKey, startId, roundTrip]);
+  }, [selectionKey, startId, roundTrip, departAtIso, priorityFirst, avgSpeed, serviceMinutes]);
 
-  const itinerary = useMemo(
+  const orderKey = useMemo(() => order.map((ticket) => ticket.id).join(','), [order]);
+
+  // Après un déplacement manuel, demande au serveur le trajet réel dans le nouvel
+  // ordre (sans réordonner) : distances, durées, trafic et tracé suivent.
+  const previewOrder = useCallback(async (nextOrder) => {
+    if (nextOrder.length === 0 || !nextOrder.every(hasGps)) {
+      setPlan(null);
+      return;
+    }
+    try {
+      const { data } = await api.post('/routes/preview', {
+        ticketIds: nextOrder.map((ticket) => ticket.id),
+        start: startPoint,
+        roundTrip,
+        departAt: departAtIso,
+        avgSpeedKmh: avgSpeed,
+        serviceMinutes,
+      });
+      if (Array.isArray(data?.stops)) {
+        setPlan({
+          orderKey: nextOrder.map((ticket) => ticket.id).join(','),
+          stops: data.stops,
+          totals: data.totals,
+          geometry: data.geometry || null,
+          routing: data.routing || null,
+        });
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Calcul de l’itinéraire impossible');
+    }
+  }, [startPoint, roundTrip, departAtIso, avgSpeed, serviceMinutes]);
+
+  const localItinerary = useMemo(
     () => buildItinerary(order, { start: startPoint, roundTrip, avgSpeedKmh: avgSpeed, serviceMinutes }),
     [order, startPoint, roundTrip, avgSpeed, serviceMinutes]
   );
+
+  const serverPlan = plan && plan.orderKey === orderKey ? plan : null;
+  const itinerary = useMemo(() => {
+    if (!serverPlan) {
+      return {
+        ...localItinerary,
+        geometry: null,
+        routing: {
+          provider: 'haversine', label: 'Estimation à vol d’oiseau',
+          trafficIncluded: false, trafficDelayMin: 0, fallback: true,
+        },
+      };
+    }
+    return {
+      distanceKm: serverPlan.totals?.distanceKm ?? 0,
+      driveMin: serverPlan.totals?.driveDurationMin ?? 0,
+      serviceMin: serverPlan.totals?.serviceDurationMin ?? 0,
+      totalMin: serverPlan.totals?.totalDurationMin ?? 0,
+      arrivals: order.map((_, index) => ({
+        arrivalMin: serverPlan.stops[index]?.arrivalMin ?? 0,
+        driveMin: serverPlan.stops[index]?.driveMinutesFromPrevious ?? 0,
+      })),
+      geometry: serverPlan.geometry,
+      routing: serverPlan.routing || {
+        provider: 'haversine', label: 'Estimation à vol d’oiseau',
+        trafficIncluded: false, trafficDelayMin: 0, fallback: true,
+      },
+    };
+  }, [serverPlan, localItinerary, order]);
 
   const filteredTickets = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -542,13 +646,12 @@ export default function Trips() {
   }
 
   function moveStop(index, direction) {
-    setOrder((list) => {
-      const target = index + direction;
-      if (target < 0 || target >= list.length) return list;
-      const next = [...list];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next;
-    });
+    const target = index + direction;
+    if (target < 0 || target >= order.length) return;
+    const next = [...order];
+    [next[index], next[target]] = [next[target], next[index]];
+    setOrder(next);
+    previewOrder(next);
   }
 
   function removeStop(ticketId) {
@@ -566,11 +669,23 @@ export default function Trips() {
         ticketIds: order.map((ticket) => ticket.id),
         start: startPoint,
         roundTrip,
+        priorityFirst,
+        departAt: departAtIso,
         avgSpeedKmh: avgSpeed,
         serviceMinutes,
       });
-      setOrder(data.stops || []);
-      toast.success('Trajet optimisé');
+      if (Array.isArray(data?.stops)) {
+        const ordered = data.stops.map((stop) => byId.get(Number(stop.id))).filter(Boolean);
+        setOrder(ordered);
+        setPlan({
+          orderKey: ordered.map((ticket) => ticket.id).join(','),
+          stops: data.stops,
+          totals: data.totals,
+          geometry: data.geometry || null,
+          routing: data.routing || null,
+        });
+        toast.success(data.routing?.trafficIncluded ? 'Trajet optimisé (trafic inclus)' : 'Trajet optimisé');
+      }
     } catch (err) {
       toast.error(err.response?.data?.error || 'Optimisation impossible');
     } finally {
@@ -587,9 +702,12 @@ export default function Trips() {
       toast.error('Certains lieux n’ont pas de coordonnées GPS');
       return;
     }
+    // La date planifiée reprend l'heure de départ choisie dans le planificateur
+    // (c'est elle qui sert au calcul du trafic côté serveur).
+    const plannedDate = departAt ? new Date(departAt) : null;
     setSaveForm({
       title: defaultTitle(),
-      scheduledFor: toLocalInput(defaultSchedule()),
+      scheduledFor: toLocalInput(plannedDate && !Number.isNaN(plannedDate.getTime()) ? plannedDate : defaultSchedule()),
       driverId: '',
       notes: '',
     });
@@ -622,6 +740,7 @@ export default function Trips() {
       setSaveOpen(false);
       setSelectedIds([]);
       setOrder([]);
+      setPlan(null);
       setTab('routes');
       loadRoutes(routeStatusFilter);
     } catch (err) {
@@ -670,6 +789,11 @@ export default function Trips() {
         ...current,
         stops: current.stops.map((item) => (item.id === stop.id ? { ...item, ...data } : item)),
       } : current);
+      // Heures d'arrivée estimées des arrêts restants recalculées depuis ce changement.
+      const routeId = detail.id;
+      api.get(`/routes/${routeId}`).then(({ data: fresh }) => {
+        setDetail((current) => (current && current.id === routeId ? fresh : current));
+      }).catch(() => {});
     } catch (err) {
       toast.error(err.response?.data?.error || 'Mise à jour de l’arrêt impossible');
     } finally {
@@ -692,6 +816,56 @@ export default function Trips() {
   const detailStart = detail && hasGps({ latitude: detail.startLatitude, longitude: detail.startLongitude })
     ? { latitude: detail.startLatitude, longitude: detail.startLongitude, label: detail.startLabel || 'Départ' }
     : null;
+
+  // Arrêts restants géolocalisés, dans l'ordre, pour la navigation chauffeur.
+  const detailPendingStops = useMemo(
+    () => (detail?.stops || []).filter((stop) => stop.status === 'PENDING' && hasGps({ latitude: stop.latitude, longitude: stop.longitude })),
+    [detail]
+  );
+
+  // Heure d'arrivée estimée par arrêt restant (recalculée par le serveur à chaque lecture).
+  const detailEtaById = useMemo(() => {
+    const map = new Map();
+    const eta = detail?.eta;
+    if (!eta?.reference || !Array.isArray(eta.stops)) return map;
+    const base = new Date(eta.reference).getTime();
+    if (Number.isNaN(base)) return map;
+    for (const item of eta.stops) {
+      map.set(item.id, new Date(base + (Number(item.arrivalMin) || 0) * 60000));
+    }
+    return map;
+  }, [detail]);
+
+  // Lien Google Maps multi-arrêts : dernier arrêt = destination, les autres = étapes.
+  const googleMapsUrl = useMemo(() => {
+    const stops = detailPendingStops;
+    if (stops.length === 0) return null;
+    const coords = (stop) => `${Number(stop.latitude)},${Number(stop.longitude)}`;
+    const destination = coords(stops[stops.length - 1]);
+    const waypoints = stops.slice(0, -1).map(coords).join('|');
+    const params = new URLSearchParams({ api: '1', travelmode: 'driving', destination });
+    if (waypoints) params.set('waypoints', waypoints);
+    return `https://www.google.com/maps/dir/?${params.toString()}`;
+  }, [detailPendingStops]);
+
+  const wazeUrl = detailPendingStops.length > 0
+    ? `https://waze.com/ul?ll=${Number(detailPendingStops[0].latitude)},${Number(detailPendingStops[0].longitude)}&navigate=yes`
+    : null;
+
+  async function reoptimizeRemaining() {
+    if (!detail) return;
+    setDetailBusy('reoptimize');
+    try {
+      await api.post(`/routes/${detail.id}/reoptimize`, { priorityFirst });
+      const { data } = await api.get(`/routes/${detail.id}`);
+      setDetail(data);
+      toast.success('Suite de la tournée ré-optimisée');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Ré-optimisation impossible');
+    } finally {
+      setDetailBusy(null);
+    }
+  }
 
   const routeStats = useMemo(() => {
     const byStatus = routes.reduce((acc, route) => {
@@ -916,7 +1090,7 @@ export default function Trips() {
                 </div>
 
                 <div className="px-4 pb-3">
-                  <RouteMap stops={order} start={startPoint} roundTrip={roundTrip} className="h-56" />
+                  <RouteMap stops={order} start={startPoint} roundTrip={roundTrip} geometry={itinerary.geometry} className="h-56" />
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
                     <Metric icon={RouteIcon} label="Distance" value={formatKm(itinerary.distanceKm)} tone="text-emerald-600 dark:text-emerald-400" />
@@ -925,9 +1099,31 @@ export default function Trips() {
                     <Metric icon={MapPin} label="Arrêts" value={order.length} />
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] font-semibold">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                      itinerary.routing?.fallback
+                        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                        : itinerary.routing?.trafficIncluded
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                          : 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                    }`}>
+                      {itinerary.routing?.label || 'Itinéraire'}
+                    </span>
+                    {itinerary.routing?.trafficIncluded && (
+                      <span className="text-on-surface-variant">
+                        {itinerary.routing.trafficDelayMin > 0
+                          ? `Trafic inclus · +${formatDuration(itinerary.routing.trafficDelayMin)}`
+                          : 'Trafic inclus · pas de ralentissement'}
+                      </span>
+                    )}
+                    {itinerary.routing?.fallback && order.length > 0 && (
+                      <span className="text-on-surface-variant">Service d’itinéraire indisponible : distance à vol d’oiseau.</span>
+                    )}
+                  </div>
+
                   {/* Réglages du trajet */}
                   <div className="mt-3 rounded-xl border border-outline-variant/40 bg-surface-container/40 p-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <label className="field-label">
                         <span>Point de départ</span>
                         <select
@@ -944,7 +1140,16 @@ export default function Trips() {
                         </select>
                       </label>
                       <label className="field-label">
-                        <span>Vitesse moyenne</span>
+                        <span>Heure de départ (trafic)</span>
+                        <input
+                          type="datetime-local"
+                          value={departAt}
+                          onChange={(event) => setDepartAt(event.target.value)}
+                          className={`${inputCls} py-1.5 text-xs`}
+                        />
+                      </label>
+                      <label className="field-label">
+                        <span>Vitesse moyenne (secours)</span>
                         <div className="relative">
                           <input
                             type="number" min="5" max="90" step="5"
@@ -968,16 +1173,27 @@ export default function Trips() {
                         </div>
                       </label>
                     </div>
-                    <div className="flex items-center justify-between gap-2 mt-2.5">
-                      <label className="flex items-center gap-2 text-[11px] font-semibold text-on-surface-variant cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={roundTrip}
-                          onChange={(event) => setRoundTrip(event.target.checked)}
-                          className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
-                        />
-                        Retour au point de départ
-                      </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5">
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="flex items-center gap-2 text-[11px] font-semibold text-on-surface-variant cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={roundTrip}
+                            onChange={(event) => setRoundTrip(event.target.checked)}
+                            className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
+                          />
+                          Retour au point de départ
+                        </label>
+                        <label className="flex items-center gap-2 text-[11px] font-semibold text-on-surface-variant cursor-pointer select-none" title="P1 d’abord, puis P2, P3, P4">
+                          <input
+                            type="checkbox"
+                            checked={priorityFirst}
+                            onChange={(event) => setPriorityFirst(event.target.checked)}
+                            className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
+                          />
+                          Prioriser P1 / P2
+                        </label>
+                      </div>
                       <span className="flex items-center gap-1 text-[10px] text-on-surface-variant">
                         {optimizing ? <><Loader2 className="w-3 h-3 animate-spin" /> Optimisation…</> : <><Sparkles className="w-3 h-3 text-emerald-500" /> Ordre optimal calculé</>}
                       </span>
@@ -1019,6 +1235,7 @@ export default function Trips() {
                         {order.map((stop, index) => {
                           const arrival = itinerary.arrivals[index];
                           const gps = hasGps(stop);
+                          const etaClock = serverPlan ? formatEta(departAt, arrival?.arrivalMin) : null;
                           return (
                             <li
                               key={`${stop.id}-${index}`}
@@ -1044,6 +1261,12 @@ export default function Trips() {
                                       <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                                         +{formatDuration(arrival?.arrivalMin ?? 0)}
                                       </span>
+                                      {etaClock && (
+                                        <>
+                                          <span className="shrink-0">·</span>
+                                          <span className="shrink-0 tabular-nums">arrivée ~{etaClock}</span>
+                                        </>
+                                      )}
                                     </>
                                   )}
                                 </div>
@@ -1369,14 +1592,62 @@ export default function Trips() {
               <span className="text-[10px] text-on-surface-variant flex items-center gap-1">
                 <Clock className="w-3 h-3" /> {formatDuration(detail.totalDurationMin)}
               </span>
+              {detail.routingProvider && detail.routingProvider !== 'haversine' && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  detail.trafficDelayMin > 0
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                    : 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                }`}>
+                  {detail.trafficDelayMin > 0
+                    ? `Trafic inclus · +${formatDuration(detail.trafficDelayMin)}`
+                    : 'Itinéraire routier'}
+                </span>
+              )}
             </div>
 
             <RouteMap
               stops={detail.stops}
               start={detailStart}
               roundTrip={detail.roundTrip}
+              geometry={detail.geometry}
               className="h-52"
             />
+
+            {detailPendingStops.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {googleMapsUrl && (
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[11px] font-bold hover:bg-sky-500/20 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Google Maps ({detailPendingStops.length} arrêt{detailPendingStops.length > 1 ? 's' : ''})
+                  </a>
+                )}
+                {wazeUrl && (
+                  <a
+                    href={wazeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-outline-variant/60 text-on-surface text-[11px] font-bold hover:bg-surface-container transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Waze — prochain arrêt
+                  </a>
+                )}
+                {canPlan && ['PLANNED', 'IN_PROGRESS'].includes(detail.status) && detailPendingStops.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={detailBusy === 'reoptimize'}
+                    onClick={reoptimizeRemaining}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/10 transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    {detailBusy === 'reoptimize' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                    Ré-optimiser la suite
+                  </button>
+                )}
+              </div>
+            )}
 
             {detail.notes && (
               <div className="rounded-xl border border-outline-variant/40 bg-surface-container/40 px-3 py-2">
@@ -1408,6 +1679,12 @@ export default function Trips() {
                           <p className="text-[10px] text-on-surface-variant truncate flex items-center gap-1">
                             <MapPin className="w-2.5 h-2.5 shrink-0" /> {stop.locationName || stop.address || 'Lieu non renseigné'}
                           </p>
+                          {stop.status === 'PENDING' && detailEtaById.get(stop.id) && (
+                            <p className="text-[10px] font-semibold text-sky-600 dark:text-sky-400 mt-0.5 tabular-nums">
+                              Arrivée estimée ~{formatClock(detailEtaById.get(stop.id))}
+                              {detail.eta?.routing?.trafficIncluded ? ' (trafic inclus)' : ''}
+                            </p>
+                          )}
                         </div>
                         <StatusBadge meta={stopMeta}>{stopMeta.label}</StatusBadge>
                       </div>

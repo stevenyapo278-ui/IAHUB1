@@ -8,9 +8,15 @@ jest.mock('../prismaClient', () => ({
   ticket: { findMany: jest.fn() },
   location: { findMany: jest.fn() },
   user: { findMany: jest.fn(), findUnique: jest.fn() },
-  routePlan: { create: jest.fn(), findMany: jest.fn(), findUnique: jest.fn() },
-  routeStop: { deleteMany: jest.fn(), createMany: jest.fn() },
+  systemSettings: { findUnique: jest.fn() },
+  routePlan: { create: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+  routeStop: { deleteMany: jest.fn(), createMany: jest.fn(), update: jest.fn() },
   $transaction: jest.fn(),
+}));
+const mockComputeRoadRoute = jest.fn();
+jest.mock('../services/routingService', () => ({
+  resolveRouting: jest.fn(() => ({ provider: 'osrm', apiKey: '', baseUrl: 'http://osrm.test', traffic: false })),
+  computeRoadRoute: (...args) => mockComputeRoadRoute(...args),
 }));
 jest.mock('../middleware/auth', () => ({
   authenticate: (req, res, next) => {
@@ -68,6 +74,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   prisma.ticket.findMany.mockResolvedValue([ticket(1, 10, 'Siège'), ticket(2, 11, 'Agence A'), ticket(3, 12, 'Agence B')]);
   prisma.location.findMany.mockResolvedValue(LOCATIONS);
+  prisma.systemSettings.findUnique.mockResolvedValue(null);
+  // Par défaut : pas d'itinéraire routier réel → repli Haversine.
+  mockComputeRoadRoute.mockResolvedValue(null);
 });
 
 const post = async (path, body) => {
@@ -127,6 +136,66 @@ describe('POST /routes/optimize', () => {
 
     const tooMany = await post('/optimize', { ticketIds: Array.from({ length: 51 }, (_, i) => i + 1) });
     expect(tooMany.status).toBe(400);
+  });
+
+  it('utilise l’itinéraire routier réel et son tracé quand le service répond', async () => {
+    mockComputeRoadRoute.mockResolvedValue({
+      provider: 'tomtom',
+      trafficIncluded: true,
+      trafficDelayMin: 7,
+      totalDistanceKm: 12.5,
+      totalDurationMin: 34,
+      legs: [
+        { distanceKm: 4.1, durationMin: 11, trafficDelayMin: 2 },
+        { distanceKm: 4.2, durationMin: 12, trafficDelayMin: 3 },
+        { distanceKm: 4.2, durationMin: 11, trafficDelayMin: 2 },
+      ],
+      geometry: [[5.36, -4.01], [5.36, -4.0], [5.36, -3.99], [5.36, -3.9]],
+    });
+
+    const res = await post('/optimize', {
+      ticketIds: [3, 1, 2],
+      start: { latitude: 5.36, longitude: -4.01, label: 'Dépôt' },
+      serviceMinutes: 10,
+      departAt: '2026-12-16T08:00:00.000Z',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.routing).toMatchObject({ provider: 'tomtom', trafficIncluded: true, trafficDelayMin: 7, fallback: false });
+    expect(res.body.geometry).toHaveLength(4);
+    expect(res.body.totals.distanceKm).toBe(12.5);
+    expect(res.body.totals.driveDurationMin).toBe(34);
+    expect(res.body.totals.totalDurationMin).toBe(64);
+    expect(res.body.legs[0].trafficDelayMin).toBe(2);
+  });
+
+  it('prioriteFirst : place les P1 avant les P4', async () => {
+    prisma.ticket.findMany.mockResolvedValue([
+      { ...ticket(1, 10, 'Siège'), priority: 'P4' },
+      { ...ticket(2, 11, 'Agence A'), priority: 'P1' },
+      { ...ticket(3, 12, 'Agence B'), priority: 'P4' },
+    ]);
+
+    const res = await post('/optimize', {
+      ticketIds: [1, 2, 3],
+      start: { latitude: 5.36, longitude: -4.01, label: 'Dépôt' },
+      priorityFirst: true,
+    });
+
+    expect(res.status).toBe(200);
+    // Le P1 (ticket 2) est visité en premier, avant les P4.
+    expect(res.body.stops[0].id).toBe(2);
+  });
+});
+
+describe('POST /routes/preview', () => {
+  it('conserve l’ordre envoyé par le client', async () => {
+    const res = await post('/preview', {
+      ticketIds: [3, 1, 2],
+      start: { latitude: 5.36, longitude: -4.01, label: 'Dépôt' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.stops.map((stop) => stop.id)).toEqual([3, 1, 2]);
   });
 });
 

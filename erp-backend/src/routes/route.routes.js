@@ -1,4 +1,5 @@
 const express = require('express');
+const { Prisma } = require('@prisma/client');
 const prisma = require('../prismaClient');
 const { authenticate } = require('../middleware/auth');
 const { hasPermission } = require('../middleware/permissions');
@@ -10,6 +11,7 @@ const {
   DEFAULT_AVG_SPEED_KMH,
   DEFAULT_SERVICE_MINUTES,
 } = require('../utils/routeOptimizer');
+const { resolveRouting, computeRoadRoute } = require('../services/routingService');
 
 const router = express.Router();
 router.use(authenticate);
@@ -106,7 +108,38 @@ async function withLocations(tickets) {
   });
 }
 
-function itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMinutes }) {
+// Configuration d'itinéraire stockée (fournisseur + clé). Tolère l'absence de
+// table/modèle (tests) en retombant sur OSRM sans clé.
+async function getRoutingConfig() {
+  try {
+    const settings = await prisma.systemSettings?.findUnique?.({ where: { id: 1 } });
+    return resolveRouting(settings || {});
+  } catch {
+    return resolveRouting({});
+  }
+}
+
+function parseDepartAt(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Construit la séquence de points réellement parcourue (départ éventuel + arrêts
+// + retour éventuel au point de départ), dans l'ordre où computeItinerary produit
+// ses tronçons : sert au calcul routier réel.
+function routeSequence(points, { start, roundTrip }) {
+  const sequence = hasCoordinates(start)
+    ? [{ latitude: start.latitude, longitude: start.longitude }, ...points]
+    : [...points];
+  if (roundTrip && sequence.length > 1) sequence.push(sequence[0]);
+  return sequence;
+}
+
+// Itinéraire d'une sortie : essaie d'abord un vrai itinéraire routier (routes,
+// trafic à l'heure de départ si le fournisseur le permet), puis retombe sur
+// l'estimation à vol d'oiseau si le service ne répond pas.
+async function itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMinutes, departAt = null }) {
   const points = orderedTickets.map((ticket) => ({
     latitude: Number(ticket.latitude),
     longitude: Number(ticket.longitude),
@@ -115,12 +148,51 @@ function itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMi
   }));
   const itinerary = computeItinerary(points, { start, roundTrip, avgSpeedKmh, serviceMinutes });
 
+  let geometry = null;
+  let routing = {
+    provider: 'haversine', label: 'Estimation à vol d\'oiseau', traffic: false, trafficIncluded: false,
+    trafficDelayMin: 0, fallback: true,
+  };
+
+  if (itinerary.legs.length > 0) {
+    const config = await getRoutingConfig();
+    const sequence = routeSequence(points, { start, roundTrip });
+    let road = await computeRoadRoute(sequence, { config, departAt });
+    // Une réponse incohérente (nombre de tronçons différent) est ignorée.
+    if (road && road.legs.length !== itinerary.legs.length) road = null;
+
+    if (road) {
+      itinerary.legs = itinerary.legs.map((leg, index) => ({
+        ...leg,
+        distanceKm: road.legs[index].distanceKm,
+        durationMin: road.legs[index].durationMin,
+        trafficDelayMin: road.legs[index].trafficDelayMin || 0,
+      }));
+      const totalDistanceKm = itinerary.legs.reduce((sum, leg) => sum + leg.distanceKm, 0);
+      const driveDurationMin = itinerary.legs.reduce((sum, leg) => sum + leg.durationMin, 0);
+      itinerary.totalDistanceKm = Math.round(totalDistanceKm * 10) / 10;
+      itinerary.driveDurationMin = driveDurationMin;
+      itinerary.totalDurationMin = driveDurationMin + itinerary.serviceDurationMin;
+      geometry = road.geometry?.length > 1 ? road.geometry : null;
+      routing = {
+        provider: road.provider,
+        label: road.trafficIncluded ? 'Itinéraire réel avec trafic' : 'Itinéraire routier réel',
+        traffic: road.trafficIncluded,
+        trafficIncluded: road.trafficIncluded,
+        trafficDelayMin: road.trafficDelayMin || 0,
+        fallback: false,
+      };
+    } else {
+      routing = { ...routing, configuredProvider: config.provider };
+    }
+  }
+
   // Arrivée cumulée : temps de trajet + temps de service passé sur chaque arrêt. Le
   // temps de service d'un arrêt ne compte qu'une fois l'arrêt atteint (arrivée affichée
   // = trajet seul jusque-là), et s'ajoute avant de partir vers le suivant.
   let elapsedMin = 0;
   const stops = orderedTickets.map((ticket, index) => {
-    const incoming = start
+    const incoming = hasCoordinates(start)
       ? itinerary.legs[index]
       : (index > 0 ? itinerary.legs[index - 1] : null);
     const driveMin = incoming?.durationMin ?? 0;
@@ -139,7 +211,39 @@ function itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMi
     };
   });
 
-  return { itinerary, stops };
+  return { itinerary, stops, geometry, routing };
+}
+
+const PRIORITY_ORDER = ['P1', 'P2', 'P3', 'P4'];
+
+// Ordre de visite : optimisation classique (distance) ou, si demandé, groupes par
+// priorité (P1 d'abord, puis P2, P3, P4) optimisés chacun depuis le dernier arrêt
+// du groupe précédent.Sans départ imposé, chaque groupe choisit son meilleur départ.
+function optimizeTicketOrder(tickets, { start, roundTrip, priorityFirst }) {
+  if (!priorityFirst) {
+    const points = tickets.map((ticket) => ({ latitude: ticket.latitude, longitude: ticket.longitude }));
+    return optimizeOrder(points, { start, roundTrip });
+  }
+
+  const indices = [];
+  let cursor = start;
+  for (const priority of PRIORITY_ORDER) {
+    const group = tickets
+      .map((ticket, index) => ({ ticket, index }))
+      .filter(({ ticket }) => (ticket.priority || 'P4') === priority);
+    if (group.length === 0) continue;
+    const points = group.map(({ ticket }) => ({ latitude: ticket.latitude, longitude: ticket.longitude }));
+    const localOrder = optimizeOrder(points, { start: cursor, roundTrip: false });
+    for (const localIndex of localOrder) {
+      indices.push(group[localIndex].index);
+      cursor = {
+        latitude: points[localIndex].latitude,
+        longitude: points[localIndex].longitude,
+        label: 'Départ',
+      };
+    }
+  }
+  return indices;
 }
 
 // ── Tickets à planifier (avec coordonnées GPS résolues) ─────────────────────
@@ -202,56 +306,90 @@ router.get('/drivers', async (req, res) => {
   res.json(drivers);
 });
 
-// ── Optimisation d'un itinéraire (sans persistance) ─────────────────────────
-router.post('/optimize', async (req, res) => {
+// ── Calcul d'un plan d'itinéraire (sans persistance) ─────────────────────
+// `fixOrder` = true → l'ordre envoyé par le client est conservé (prévisualisation
+// après un déplacement manuel) ; sinon l'ordre est optimisé (distance ou priorités).
+async function buildPlan(body, { fixOrder = false } = {}) {
   const ticketIds = [...new Set(
-    (Array.isArray(req.body.ticketIds) ? req.body.ticketIds : [])
+    (Array.isArray(body.ticketIds) ? body.ticketIds : [])
       .map((id) => Number(id))
       .filter((id) => Number.isInteger(id) && id > 0)
   )];
 
-  if (ticketIds.length === 0) return res.status(400).json({ error: 'Sélectionnez au moins un ticket' });
-  if (ticketIds.length > MAX_STOPS) return res.status(400).json({ error: `Maximum ${MAX_STOPS} arrêts par sortie` });
+  if (ticketIds.length === 0) return { status: 400, error: 'Sélectionnez au moins un ticket' };
+  if (ticketIds.length > MAX_STOPS) return { status: 400, error: `Maximum ${MAX_STOPS} arrêts par sortie` };
 
   const tickets = await prisma.ticket.findMany({
     where: { id: { in: ticketIds }, deletedAt: null },
     select: TICKET_SELECT,
   });
-  if (tickets.length === 0) return res.status(400).json({ error: 'Aucun ticket valide sélectionné' });
+  if (tickets.length === 0) return { status: 400, error: 'Aucun ticket valide sélectionné' };
 
   const enriched = await withLocations(tickets);
   const missing = enriched.filter((ticket) => !hasCoordinates(ticket));
   if (missing.length > 0) {
-    return res.status(400).json({
+    return {
+      status: 400,
       error: 'Certains lieux n’ont pas de coordonnées GPS',
       missing: missing.map((ticket) => ({ id: ticket.id, title: ticket.title, locationName: ticket.locationName })),
-    });
+    };
   }
 
-  const start = normalizeStart(req.body.start);
-  const roundTrip = req.body.roundTrip === true;
-  const avgSpeedKmh = clampNumber(req.body.avgSpeedKmh, 5, 90, DEFAULT_AVG_SPEED_KMH);
-  const serviceMinutes = clampNumber(req.body.serviceMinutes, 0, 240, DEFAULT_SERVICE_MINUTES);
+  // Ordre d'entrée = ordre des identifiants reçus (findMany ne garantit pas l'ordre).
+  const byTicketId = new Map(enriched.map((ticket) => [ticket.id, ticket]));
+  const orderedInput = ticketIds.map((id) => byTicketId.get(id)).filter(Boolean);
 
-  const points = enriched.map((ticket) => ({ latitude: ticket.latitude, longitude: ticket.longitude }));
-  const order = optimizeOrder(points, { start, roundTrip });
-  const orderedTickets = order.map((index) => enriched[index]);
-  const { itinerary, stops } = itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMinutes });
+  const start = normalizeStart(body.start);
+  const roundTrip = body.roundTrip === true;
+  const priorityFirst = body.priorityFirst === true;
+  const avgSpeedKmh = clampNumber(body.avgSpeedKmh, 5, 90, DEFAULT_AVG_SPEED_KMH);
+  const serviceMinutes = clampNumber(body.serviceMinutes, 0, 240, DEFAULT_SERVICE_MINUTES);
+  const departAt = parseDepartAt(body.departAt);
 
-  res.json({
-    start,
-    roundTrip,
-    stops,
-    legs: itinerary.legs,
-    totals: {
-      distanceKm: itinerary.totalDistanceKm,
-      driveDurationMin: itinerary.driveDurationMin,
-      serviceDurationMin: itinerary.serviceDurationMin,
-      totalDurationMin: itinerary.totalDurationMin,
-    },
-    settings: { avgSpeedKmh, serviceMinutes },
+  let orderedTickets = orderedInput;
+  if (!fixOrder) {
+    const order = optimizeTicketOrder(orderedInput, { start, roundTrip, priorityFirst });
+    orderedTickets = order.map((index) => orderedInput[index]);
+  }
+  const { itinerary, stops, geometry, routing } = await itineraryFor(orderedTickets, {
+    start, roundTrip, avgSpeedKmh, serviceMinutes, departAt,
   });
-});
+
+  return {
+    status: 200,
+    payload: {
+      start,
+      roundTrip,
+      departAt: departAt ? departAt.toISOString() : null,
+      stops,
+      legs: itinerary.legs,
+      geometry,
+      routing,
+      totals: {
+        distanceKm: itinerary.totalDistanceKm,
+        driveDurationMin: itinerary.driveDurationMin,
+        serviceDurationMin: itinerary.serviceDurationMin,
+        totalDurationMin: itinerary.totalDurationMin,
+      },
+      settings: { avgSpeedKmh, serviceMinutes },
+    },
+  };
+}
+
+async function sendPlan(res, body, options) {
+  const result = await buildPlan(body, options);
+  if (result.status !== 200) {
+    const { status, ...rest } = result;
+    return res.status(status).json(rest);
+  }
+  return res.json(result.payload);
+}
+
+// Optimisation d'un itinéraire (sans persistance).
+router.post('/optimize', async (req, res) => sendPlan(res, req.body));
+
+// Prévisualisation d'un itinéraire dans l'ordre exact fourni (déplacement manuel).
+router.post('/preview', async (req, res) => sendPlan(res, req.body, { fixOrder: true }));
 
 // ── Liste des sorties enregistrées ──────────────────────────────────────────
 router.get('/', async (req, res) => {
@@ -292,9 +430,52 @@ router.get('/:id', async (req, res) => {
     : [];
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
 
+  // Heure d'arrivée estimée des arrêts restants : recalculée à chaque lecture
+  // (trafic actuel si la sortie est en cours, sinon trafic prévu à l'heure
+  // planifiée), en repartant du dernier arrêt fait ou du point de départ.
+  let eta = null;
+  const pendingStops = route.stops.filter((stop) => stop.status === 'PENDING');
+  if (pendingStops.length > 0 && !['DONE', 'CANCELLED'].includes(route.status)) {
+    const doneStops = route.stops.filter((stop) => stop.status === 'DONE');
+    const lastDone = doneStops.length > 0 ? doneStops[doneStops.length - 1] : null;
+    const etaStart = lastDone
+      ? { latitude: lastDone.latitude, longitude: lastDone.longitude, label: lastDone.locationName || lastDone.title }
+      : (route.startLatitude != null && route.startLongitude != null
+        ? { latitude: route.startLatitude, longitude: route.startLongitude, label: route.startLabel || 'Point de départ' }
+        : null);
+    const reference = route.status === 'IN_PROGRESS' ? new Date() : route.scheduledFor;
+    try {
+      const computed = await itineraryFor(pendingStops, {
+        start: etaStart,
+        roundTrip: false,
+        avgSpeedKmh: route.avgSpeedKmh || DEFAULT_AVG_SPEED_KMH,
+        serviceMinutes: route.serviceMinutes ?? DEFAULT_SERVICE_MINUTES,
+        departAt: reference,
+      });
+      eta = {
+        reference: reference.toISOString(),
+        routing: computed.routing,
+        totals: {
+          distanceKm: computed.itinerary.totalDistanceKm,
+          driveDurationMin: computed.itinerary.driveDurationMin,
+          totalDurationMin: computed.itinerary.totalDurationMin,
+        },
+        stops: computed.stops.map((stop) => ({
+          id: stop.id,
+          arrivalMin: stop.arrivalMin,
+          driveMinutesFromPrevious: stop.driveMinutesFromPrevious,
+          distanceFromPreviousKm: stop.distanceFromPreviousKm,
+        })),
+      };
+    } catch (err) {
+      console.error(`[routes] Estimation ETA de la sortie ${id} échouée:`, err.message);
+    }
+  }
+
   res.json({
     ...route,
     stops: route.stops.map((stop) => ({ ...stop, ticket: byId.get(stop.ticketId) || null })),
+    eta,
   });
 });
 
@@ -340,7 +521,9 @@ router.post('/', requirePlannerWrite, async (req, res) => {
   const roundTrip = req.body.roundTrip === true;
   const avgSpeedKmh = clampNumber(req.body.avgSpeedKmh, 5, 90, DEFAULT_AVG_SPEED_KMH);
   const serviceMinutes = clampNumber(req.body.serviceMinutes, 0, 240, DEFAULT_SERVICE_MINUTES);
-  const { itinerary } = itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMinutes });
+  const { itinerary, geometry, routing } = await itineraryFor(orderedTickets, {
+    start, roundTrip, avgSpeedKmh, serviceMinutes, departAt: scheduledFor,
+  });
 
   let driverId = req.body.driverId ? Number(req.body.driverId) : null;
   let driverName = String(req.body.driverName || '').trim() || null;
@@ -363,6 +546,11 @@ router.post('/', requirePlannerWrite, async (req, res) => {
       roundTrip,
       totalDistanceKm: itinerary.totalDistanceKm,
       totalDurationMin: itinerary.totalDurationMin,
+      avgSpeedKmh,
+      serviceMinutes,
+      routingProvider: routing.provider,
+      trafficDelayMin: routing.trafficDelayMin || 0,
+      ...(geometry ? { geometry } : {}),
       notes: req.body.notes ? String(req.body.notes).slice(0, 2000) : null,
       createdById: req.user?.sub || null,
       stops: {
@@ -472,9 +660,17 @@ router.patch('/:id', requirePlannerWrite, async (req, res) => {
     const roundTrip = data.roundTrip !== undefined ? data.roundTrip : existing.roundTrip;
     const avgSpeedKmh = clampNumber(req.body.avgSpeedKmh, 5, 90, DEFAULT_AVG_SPEED_KMH);
     const serviceMinutes = clampNumber(req.body.serviceMinutes, 0, 240, DEFAULT_SERVICE_MINUTES);
-    const { itinerary } = itineraryFor(orderedTickets, { start, roundTrip, avgSpeedKmh, serviceMinutes });
+    const departAt = data.scheduledFor || existing.scheduledFor || null;
+    const { itinerary, geometry, routing } = await itineraryFor(orderedTickets, {
+      start, roundTrip, avgSpeedKmh, serviceMinutes, departAt,
+    });
     data.totalDistanceKm = itinerary.totalDistanceKm;
     data.totalDurationMin = itinerary.totalDurationMin;
+    data.avgSpeedKmh = avgSpeedKmh;
+    data.serviceMinutes = serviceMinutes;
+    data.routingProvider = routing.provider;
+    data.trafficDelayMin = routing.trafficDelayMin || 0;
+    data.geometry = geometry || Prisma.DbNull;
 
     replacementStops = orderedTickets.map((ticket, index) => ({
       ticketId: ticket.id,
@@ -506,6 +702,84 @@ router.patch('/:id', requirePlannerWrite, async (req, res) => {
     targetId: id,
     targetLabel: updated.title,
     metadata: { changedFields: Object.keys(data) },
+  }).catch(() => {});
+
+  res.json(updated);
+});
+
+// ── Ré-optimiser la suite d'une sortie en cours ─────────────────────────────
+// Les arrêts déjà faits/ignorés gardent leur place ; les arrêts restants (PENDING)
+// sont réordonnés depuis le dernier arrêt fait (ou le point de départ), avec le
+// même calcul routier réel (et le trafic à l'heure prévue).
+router.post('/:id/reoptimize', requirePlannerWrite, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Identifiant invalide' });
+
+  const route = await prisma.routePlan.findUnique({
+    where: { id },
+    include: { stops: { orderBy: { position: 'asc' } } },
+  });
+  if (!route) return res.status(404).json({ error: 'Sortie introuvable' });
+  if (['DONE', 'CANCELLED'].includes(route.status)) {
+    return res.status(400).json({ error: 'Cette sortie est déjà terminée ou annulée' });
+  }
+
+  const fixedStops = route.stops.filter((stop) => stop.status !== 'PENDING');
+  const pendingStops = route.stops.filter((stop) => stop.status === 'PENDING');
+  if (pendingStops.length < 2) {
+    return res.status(400).json({ error: 'Il faut au moins deux arrêts restants à réordonner' });
+  }
+
+  const doneStops = fixedStops.filter((stop) => stop.status === 'DONE');
+  const lastDone = doneStops.length > 0 ? doneStops[doneStops.length - 1] : null;
+  const remainingStart = lastDone
+    ? { latitude: lastDone.latitude, longitude: lastDone.longitude, label: lastDone.locationName || lastDone.title }
+    : (route.startLatitude != null && route.startLongitude != null
+      ? { latitude: route.startLatitude, longitude: route.startLongitude, label: route.startLabel || 'Point de départ' }
+      : null);
+
+  const priorityFirst = req.body?.priorityFirst === true;
+  const order = optimizeTicketOrder(pendingStops, { start: remainingStart, roundTrip: false, priorityFirst });
+  const orderedPending = order.map((index) => pendingStops[index]);
+  const newOrder = [...fixedStops, ...orderedPending];
+
+  const routeStart = route.startLatitude != null && route.startLongitude != null
+    ? { latitude: route.startLatitude, longitude: route.startLongitude, label: route.startLabel || 'Point de départ' }
+    : null;
+  const { itinerary, geometry, routing } = await itineraryFor(newOrder, {
+    start: routeStart,
+    roundTrip: route.roundTrip,
+    avgSpeedKmh: route.avgSpeedKmh || DEFAULT_AVG_SPEED_KMH,
+    serviceMinutes: route.serviceMinutes ?? DEFAULT_SERVICE_MINUTES,
+    departAt: route.status === 'IN_PROGRESS' ? new Date() : route.scheduledFor,
+  });
+
+  const updated = await prisma.$transaction(async (tx) => {
+    for (let index = 0; index < newOrder.length; index += 1) {
+      await tx.routeStop.update({
+        where: { id: newOrder[index].id },
+        data: { position: index + 1 },
+      });
+    }
+    return tx.routePlan.update({
+      where: { id },
+      data: {
+        totalDistanceKm: itinerary.totalDistanceKm,
+        totalDurationMin: itinerary.totalDurationMin,
+        routingProvider: routing.provider,
+        trafficDelayMin: routing.trafficDelayMin || 0,
+        geometry: geometry || Prisma.DbNull,
+      },
+      include: { stops: { orderBy: { position: 'asc' } } },
+    });
+  });
+
+  auditLog('ROUTE_REOPTIMIZED', {
+    actor: req.user,
+    targetType: 'RoutePlan',
+    targetId: id,
+    targetLabel: updated.title,
+    metadata: { pendingStops: pendingStops.length, priorityFirst, provider: routing.provider },
   }).catch(() => {});
 
   res.json(updated);
