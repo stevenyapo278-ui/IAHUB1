@@ -641,6 +641,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: 'Lieu', key: 'location', width: 18 },
     { header: 'Créé le', key: 'createdAt', width: 18 },
     { header: 'Approuvé le', key: 'approvedAt', width: 18 },
+    { header: 'Attribué le', key: 'assignedAt', width: 18 },
     { header: 'Résolu le', key: 'solvedAt', width: 18 },
     { header: 'Résolu par', key: 'resolvedBy', width: 30 },
     { header: 'Fermé le', key: 'closedAt', width: 18 },
@@ -668,7 +669,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     ...extras.map(({ key, header, width }) => ({ header, key, width })),
   ];
   for (const col of [
-    'createdAt', 'approvedAt', 'solvedAt', 'closedAt', 'reopenedAt', 'lastEscalatedAt', 'interventionReportLastAt',
+    'createdAt', 'approvedAt', 'assignedAt', 'solvedAt', 'closedAt', 'reopenedAt', 'lastEscalatedAt', 'interventionReportLastAt',
     'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt',
   ]) {
     sheet.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
@@ -695,6 +696,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
       location: t.locationName || '',
       createdAt: t.createdAt,
       approvedAt: t.approvedAt || null,
+      assignedAt: t.assignedAt || null,
       solvedAt: t.solvedAt,
       resolvedBy: t.resolvedByLabel || t.resolvedBy?.label || '',
       closedAt: t.closedAt,
@@ -746,7 +748,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   );
   const header = [
     'id', 'titre', 'statut', 'priorite', 'categorie', 'sous_categorie', 'type', 'source',
-    'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'approuve_le', 'resolu_le', 'resolu_par', 'ferme_le',
+    'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'approuve_le', 'attribue_le', 'resolu_le', 'resolu_par', 'ferme_le',
     'resolu_puis_rouvert', 'date_reouverture', 'nombre_reouvertures',
     'escalade', 'nombre_escalades', 'derniere_escalade_le', 'escalade_par',
     'escalade_de', 'escalade_vers', 'motif_escalade', 'historique_escalades',
@@ -768,6 +770,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
       t.team?.name || '',
       t.locationName || '', t.createdAt?.toISOString() || '',
       t.approvedAt ? new Date(t.approvedAt).toISOString() : '',
+      t.assignedAt ? new Date(t.assignedAt).toISOString() : '',
       t.solvedAt?.toISOString() || '',
       cell(t.resolvedByLabel || t.resolvedBy?.label || ''),
       t.closedAt?.toISOString() || '', t.resolvedThenReopened ? 'Oui' : 'Non',

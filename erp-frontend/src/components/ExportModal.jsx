@@ -267,7 +267,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
 
                 <p className="text-[10px] text-muted-foreground/80 mb-2.5 leading-relaxed">
                   Les colonnes standard du rapport (titre, objet du mail d'origine, statut, priorité, dates de création,
-                  <strong> approbation</strong>, <strong>résolution</strong>, fermeture,
+                  <strong> approbation</strong>, <strong>attribution</strong>, <strong>résolution</strong>, fermeture,
                   <strong> résolu par</strong>, résolu puis rouvert et date de réouverture,
                   <strong> escalades</strong> (nombre, date, par qui, de qui → à qui, motif, historique),
                   <strong> rapport d'intervention</strong> (Oui/Non, auteur, date), SLA…) sont toujours exportées.

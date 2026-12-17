@@ -13,8 +13,9 @@ const REOPEN_EVENT_TYPES = [
   'STATUS_CHANGED', 'STATUS_UPDATED', 'REOPENED',
   'REPLY_ON_CLOSED_REOPENED', 'CLOSURE_VALIDATED', 'CLOSED_AUTO',
 ];
-// ESCALATED est chargé dans la même requête pour alimenter les colonnes d'escalade.
-const HISTORY_EVENT_TYPES = [...new Set([...REOPEN_EVENT_TYPES, 'ESCALATED'])];
+// ESCALATED et ASSIGNED sont chargés dans la même requête pour alimenter les
+// colonnes d'escalade et la date d'attribution.
+const HISTORY_EVENT_TYPES = [...new Set([...REOPEN_EVENT_TYPES, 'ESCALATED', 'ASSIGNED'])];
 
 function isResolvedStatus(status) {
   return typeof status === 'string' && RESOLVED_TICKET_STATUSES.has(status);
@@ -459,15 +460,81 @@ function formatEscalationHistory(escalations) {
   }).join(' | ');
 }
 
+// ── Date d'attribution ───────────────────────────────────────────────────────
+// « Attribué le » = date d'attribution au technicien actuellement porteur du
+// ticket (ou, à défaut, première attribution connue). Sources : événements
+// ASSIGNED (UI, bulk, réassignation), ESCALATED avec changement de technicien,
+// et journal ReassignmentLog (auto-assignation IA). Un ticket créé déjà assigné
+// sans historique est daté de sa création.
+function computeAssignmentInfo(ticket, events = [], reassignments = []) {
+  const candidates = [];
+
+  for (const ev of Array.isArray(events) ? events : []) {
+    const p = ev?.payload && typeof ev.payload === 'object' ? ev.payload : {};
+    if (ev?.type === 'ASSIGNED') {
+      const to = p.to ?? p.assignedToId ?? p.newTechnicianId ?? null;
+      const at = normalizeDate(ev.createdAt);
+      if (to != null && Number.isFinite(Number(to)) && at) {
+        candidates.push({ at, to: Number(to) });
+      }
+    } else if (ev?.type === 'ESCALATED') {
+      const toTech = p.toTechnician;
+      const to = p.assignedToId
+        ?? (toTech && typeof toTech === 'object' ? toTech.id : null)
+        ?? (typeof toTech === 'number' || (typeof toTech === 'string' && /^\d+$/.test(toTech)) ? Number(toTech) : null);
+      const at = normalizeDate(ev.createdAt);
+      if (to != null && Number.isFinite(Number(to)) && at) {
+        candidates.push({ at, to: Number(to) });
+      }
+    }
+  }
+
+  for (const row of Array.isArray(reassignments) ? reassignments : []) {
+    const at = normalizeDate(row?.createdAt);
+    const to = row?.newTechnicianId;
+    if (at && to != null && Number.isFinite(Number(to))) {
+      candidates.push({ at, to: Number(to) });
+    }
+  }
+
+  const currentId = ticket?.assignedToId != null && Number.isFinite(Number(ticket.assignedToId))
+    ? Number(ticket.assignedToId)
+    : (ticket?.assignedTo?.id != null ? Number(ticket.assignedTo.id) : null);
+  const hasAssignee = currentId != null
+    || Boolean(ticket?.assignedTo)
+    || (Array.isArray(ticket?.assignees) && ticket.assignees.length > 0);
+
+  const dated = candidates.sort((a, b) => a.at - b.at);
+  if (dated.length > 0) {
+    const matching = currentId != null ? dated.filter((c) => Number(c.to) === currentId) : [];
+    const chosen = matching[0] || dated[0];
+    return {
+      at: chosen.at,
+      technicianId: chosen.to,
+      source: matching.length ? 'current-assignee' : 'event',
+    };
+  }
+
+  if (hasAssignee) {
+    const createdAt = normalizeDate(ticket?.createdAt);
+    if (createdAt) {
+      return { at: createdAt, technicianId: currentId, source: 'created' };
+    }
+  }
+
+  return null;
+}
+
 // ── Attachement par lot ──────────────────────────────────────────────────────
 async function attachTicketHistoryInfo(tickets) {
   if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
-  if (tickets.every((t) => t && t.resolvedThenReopened !== undefined && t.resolvedBy !== undefined && t.escalations !== undefined)) {
+  if (tickets.every((t) => t && t.resolvedThenReopened !== undefined && t.resolvedBy !== undefined && t.escalations !== undefined && t.assignedAt !== undefined)) {
     return tickets;
   }
 
   const ids = tickets.map((t) => Number(t?.id)).filter((id) => Number.isFinite(id));
   const eventsByTicket = new Map();
+  const reassignmentsByTicket = new Map();
   const allEvents = [];
 
   if (ids.length > 0) {
@@ -489,11 +556,35 @@ async function attachTicketHistoryInfo(tickets) {
     }
   }
 
+  // Journal des (ré)assignations : auto-assignation IA et réassignations manuelles
+  // alimentent ReassignmentLog sans toujours créer d'événement ASSIGNED.
+  if (ids.length > 0 && typeof prisma.reassignmentLog?.findMany === 'function') {
+    try {
+      const rows = await prisma.reassignmentLog.findMany({
+        where: { ticketId: { in: ids } },
+        orderBy: [{ ticketId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, ticketId: true, newTechnicianId: true, createdAt: true },
+      });
+      for (const row of rows || []) {
+        const key = Number(row.ticketId);
+        const list = reassignmentsByTicket.get(key) || [];
+        list.push(row);
+        reassignmentsByTicket.set(key, list);
+      }
+    } catch (err) {
+      console.error("[ticketReport] Chargement des réassignations impossible:", err.message);
+    }
+  }
+
   const directory = await loadUserDirectory(allEvents);
 
   for (const t of tickets) {
     if (!t) continue;
     const events = eventsByTicket.get(Number(t.id)) || [];
+
+    const assignment = computeAssignmentInfo(t, events, reassignmentsByTicket.get(Number(t.id)) || []);
+    t.assignedAt = assignment?.at || null;
+    t.assignedAtSource = assignment?.source || null;
 
     const reopenInfo = computeReopeningInfo(t, events);
     t.resolvedThenReopened = reopenInfo.resolvedThenReopened;
@@ -528,6 +619,7 @@ module.exports = {
   RESOLVED_TICKET_STATUSES,
   isResolvedStatus,
   computeReopeningInfo,
+  computeAssignmentInfo,
   computeResolutionInfo,
   computeEscalationInfo,
   formatEscalationHistory,

@@ -4,6 +4,7 @@ jest.mock('../prismaClient', () => ({
 }));
 
 const {
+  computeAssignmentInfo,
   computeResolutionInfo,
   computeEscalationInfo,
   formatEscalationHistory,
@@ -100,5 +101,37 @@ describe('computeEscalationInfo — de qui à qui, par qui, quand', () => {
       toLabel: 'Réseau — Utilisateur #20',
       technicianChanged: null,
     });
+  });
+});
+
+describe('computeAssignmentInfo — date d\'attribution « Attribué le »', () => {
+  it('retient l\'attribution au technicien actuellement porteur du ticket', () => {
+    const info = computeAssignmentInfo(
+      { assignedToId: 2, createdAt: at('2026-09-01T08:00:00Z') },
+      [
+        { type: 'ASSIGNED', createdAt: at('2026-09-01T09:00:00Z'), payload: { from: null, to: 1 } },
+        { type: 'ASSIGNED', createdAt: at('2026-09-01T09:30:00Z'), payload: { from: 1, to: 2 } },
+      ]
+    );
+    expect(info).toMatchObject({ at: at('2026-09-01T09:30:00Z'), technicianId: 2, source: 'current-assignee' });
+  });
+
+  it('utilise le journal d\'auto-assignation IA (ReassignmentLog)', () => {
+    const info = computeAssignmentInfo(
+      { assignedToId: 7, createdAt: at('2026-09-01T08:00:00Z') },
+      [],
+      [{ newTechnicianId: 7, createdAt: at('2026-09-01T08:05:00Z') }]
+    );
+    expect(info).toMatchObject({ at: at('2026-09-01T08:05:00Z'), technicianId: 7 });
+  });
+
+  it('date de création pour un ticket créé déjà assigné sans historique', () => {
+    const createdAt = at('2026-09-01T08:00:00Z');
+    const info = computeAssignmentInfo({ assignedToId: 7, createdAt }, [], []);
+    expect(info).toMatchObject({ at: createdAt, source: 'created' });
+  });
+
+  it('null pour un ticket jamais attribué', () => {
+    expect(computeAssignmentInfo({ assignedToId: null, createdAt: at('2026-09-01T08:00:00Z') }, [], [])).toBeNull();
   });
 });

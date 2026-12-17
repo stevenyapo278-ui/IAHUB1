@@ -3,6 +3,16 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.22.0 — 2026-12-17
+
+**Exports : colonne « Attribué le »**
+
+Les exports de tickets disposent désormais d'une colonne « Attribué le » qui indique quand le ticket a été attribué à son technicien actuel, à partir de l'historique des assignations et du journal des réassignations.
+
+### Nouveautés
+
+- Export des tickets (XLSX, CSV et JSON) : nouvelle colonne « Attribué le » (CSV attribue_le), placée entre « Approuvé le » et « Résolu le ». Elle utilise l'assignation au technicien actuel, y compris l'auto-assignation IA, ou la date de création pour un ticket créé déjà assigné.
+
 ## 1.21.0 — 2026-12-17
 
 **Exports : dates d'approbation et de résolution**

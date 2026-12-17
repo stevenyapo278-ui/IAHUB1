@@ -1,6 +1,18 @@
 {
-  "currentVersion": "1.21.0",
+  "currentVersion": "1.22.0",
   "releases": [
+    {
+      "version": "1.22.0",
+      "date": "2026-12-17",
+      "title": "Exports : colonne « Attribué le »",
+      "summary": "Les exports de tickets disposent désormais d'une colonne « Attribué le » qui indique quand le ticket a été attribué à son technicien actuel, à partir de l'historique des assignations et du journal des réassignations.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Export des tickets (XLSX, CSV et JSON) : nouvelle colonne « Attribué le » (CSV attribue_le), placée entre « Approuvé le » et « Résolu le ». Elle utilise l'assignation au technicien actuel, y compris l'auto-assignation IA, ou la date de création pour un ticket créé déjà assigné."
+        }
+      ]
+    },
     {
       "version": "1.21.0",
       "date": "2026-12-17",

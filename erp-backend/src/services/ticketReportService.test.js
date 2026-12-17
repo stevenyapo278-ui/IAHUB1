@@ -8,6 +8,8 @@ jest.mock('../prismaClient', () => ({
   $queryRaw: jest.fn(async () => []),
   // Historique des réouvertures / résolution / escalades (TicketEvent).
   ticketEvent: { findMany: jest.fn(async () => []) },
+  // Journal des (ré)assignations pour la date d'attribution.
+  reassignmentLog: { findMany: jest.fn(async () => []) },
   // Rapports d'intervention (Followup) et résolution des acteurs (User).
   followup: { findMany: jest.fn(async () => []) },
   user: { findMany: jest.fn(async () => []) },
@@ -530,6 +532,36 @@ describe('résolution, escalades et rapports d\'intervention — colonnes d\'exp
     expect(header.split(';')).toEqual(expect.arrayContaining(['approuve_le', 'resolu_le']));
     expect(line).toContain('2026-09-30T09:00:00.000Z');
     expect(line).toContain('2026-10-01T10:00:00.000Z');
+  });
+
+  it('exporte la date d\'attribution « Attribué le » (journal de réassignation)', async () => {
+    const assignedAt = new Date('2026-09-30T11:00:00.000Z');
+    const createdAt = new Date('2026-09-29T08:00:00.000Z');
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.reassignmentLog.findMany.mockResolvedValueOnce([
+      { id: 1, ticketId: 123, newTechnicianId: 10, createdAt: assignedAt },
+    ]);
+    prisma.reassignmentLog.findMany.mockResolvedValueOnce([
+      { id: 1, ticketId: 123, newTechnicianId: 10, createdAt: assignedAt },
+    ]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+
+    const ticket = buildTicket({ status: 'OPEN', createdAt, assignedToId: 10, solvedAt: null });
+    const buffer = await buildTicketsXlsxBuffer([ticket]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    const row = sheet.getRow(2).values;
+    expect(headers).toContain('Attribué le');
+    expect(row[headers.indexOf('Attribué le') + 1]).toEqual(assignedAt);
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'OPEN', createdAt, assignedToId: 10, solvedAt: null })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('attribue_le');
+    expect(line).toContain('2026-09-30T11:00:00.000Z');
   });
 
   it('retombe sur le technicien unique quand l\'historique est absent', async () => {
