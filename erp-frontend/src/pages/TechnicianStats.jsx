@@ -309,8 +309,8 @@ export default function TechnicianStats() {
       title={isTechnicianOnly ? 'Mes statistiques' : 'Performance des membres'}
       subtitle={
         isTechnicianOnly
-          ? 'Vos volumes, délais, SLA, CSAT et temps passé.'
-          : 'Chaque personne ayant traité un ticket : titulaire, co-affecté ou auteur de suivis.'
+          ? 'Vos volumes, délais, SLA, CSAT et temps passé. « Résolus » = tickets passés en Résolu/Fermé par vous (acteur tracé dans l\'historique).'
+          : 'Chaque personne ayant traité un ticket : titulaire, co-affecté ou auteur de suivis. « Résolus » est attribué à la personne qui a passé le ticket en Résolu/Fermé (ou, pour les anciens tickets sans historique, aux techniciens affectés).'
       }
       actions={
         <div className="flex items-center gap-2">

@@ -485,6 +485,73 @@ describe('Vues de performance — périmètre des rôles', () => {
     expect(techRow.assigned).toBe(1);
   });
 
+  it('/technician-stats : « Résolus » est attribué à l\'auteur réel du passage en Résolu (pas à tous les co-affectés)', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([
+      { id: 1, fullName: 'Tech', email: 'tech@t.ci', role: 'TECHNICIAN', teamId: null },
+      { id: 2, fullName: 'Fatou', email: 'fatou@t.ci', role: 'TECHNICIAN', teamId: null },
+    ]);
+    const solvedAt = new Date('2026-09-10T10:00:00.000Z');
+    db.tickets.push(
+      t({ id: 1, assignedToId: 1, assignees: [{ id: 1 }, { id: 2 }], status: 'SOLVED', solvedAt }),
+    );
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 10, ticketId: 1, type: 'STATUS_CHANGED', actor: 'fatou@t.ci', createdAt: solvedAt,
+        payload: { from: 'OPEN', to: 'SOLVED' },
+      },
+    ]);
+
+    const res = makeRes();
+    await getHandler('get', '/technician-stats')(
+      makeReq({ query: { startDate: '2026-09-01', endDate: '2026-09-30' } }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    const techRow = res.body.items.find((x) => x.id === 1);
+    const fatouRow = res.body.items.find((x) => x.id === 2);
+    expect(techRow.assigned).toBe(1);
+    expect(techRow.resolved).toBe(0); // co-affecté mais n\'a pas résolu
+    expect(fatouRow.assigned).toBe(1);
+    expect(fatouRow.resolved).toBe(1); // seule auteure du passage en SOLVED
+    expect(res.body.totals.resolved).toBe(1);
+  });
+
+  it('/technician-stats : un technicien qui résout sans être affecté voit le ticket dans « Résolus »', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([
+      { id: 1, fullName: 'Tech', email: 'tech@t.ci', role: 'TECHNICIAN', teamId: null },
+      { id: 2, fullName: 'Fatou', email: 'fatou@t.ci', role: 'TECHNICIAN', teamId: null },
+    ]);
+    const solvedAt = new Date('2026-09-10T10:00:00.000Z');
+    db.tickets.push(
+      t({
+        id: 1, assignedToId: 2, requesterId: 99, status: 'SOLVED', solvedAt,
+        // Le filtrage Prisma « events.some » est simulé par la mini-base en mémoire.
+        events: [{ type: 'STATUS_CHANGED', actor: 'tech@t.ci' }],
+      }),
+    );
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 11, ticketId: 1, type: 'STATUS_CHANGED', actor: 'tech@t.ci', createdAt: solvedAt,
+        payload: { from: 'OPEN', to: 'SOLVED' },
+      },
+    ]);
+
+    const res = makeRes();
+    await getHandler('get', '/technician-stats')(
+      makeReq({ query: { startDate: '2026-09-01', endDate: '2026-09-30' } }),
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    const techRow = res.body.items.find((x) => x.id === 1);
+    const fatouRow = res.body.items.find((x) => x.id === 2);
+    expect(techRow.resolved).toBe(1);
+    expect(techRow.assigned).toBe(0);
+    expect(fatouRow.resolved).toBe(0);
+    expect(res.body.totals.resolved).toBe(1);
+  });
+
   it('/technician-stats : les suivis saisis par un admin (traitement sans assignation) sont répertoriés', async () => {
     prisma.user.findMany.mockResolvedValueOnce([
       { id: 1, fullName: 'Tech', email: 'tech@t.ci', role: 'TECHNICIAN', teamId: null },

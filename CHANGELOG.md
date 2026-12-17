@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.20.0 — 2026-12-17
+
+**Exports et stats : résolveur, escalades et rapports d'intervention**
+
+Les exports de tickets indiquent maintenant qui a résolu chaque ticket, retracent les escalades (date, auteur, de quelle équipe/technicien vers quelle équipe/technicien, motif, historique) et signalent si un rapport d'intervention a été rédigé. Les statistiques attribuent la résolution au technicien qui l'a réellement effectuée.
+
+### Nouveautés
+
+- Export des tickets (XLSX, CSV et JSON) : nouvelle colonne « Résolu par » qui identifie l'auteur réel du passage en Résolu/Fermé, y compris lorsqu'un ticket a plusieurs techniciens affectés (repli sur le technicien unique pour les anciens tickets sans historique).
+- Export des tickets : colonnes d'escalade « Escaladé », « Nombre d'escalades », « Dernière escalade le », « Escaladé par », « Escalade de », « Escalade vers », « Motif d'escalade » et « Historique des escalades » (plusieurs escalades détaillées avec dates, auteurs et trajets de qui à qui).
+- Rapports d'intervention : les exports indiquent « Rapport d'intervention » (Oui/Non), l'auteur du rapport et sa date ; dans la vue ticket, un badge « RAPPORT » repère le suivi correspondant. Les rapports antérieurs sont détectés par leur format Constat/Cause/Action/Résultat.
+
+### Améliorations
+
+- Statistiques de performance des techniciens : le compteur « Résolus » est attribué à la personne qui a passé le ticket en Résolu/Fermé (d'après l'historique), et non plus à tous les techniciens co-affectés. Les anciens tickets sans historique conservent l'ancien calcul.
+- Historique du ticket : une escalade affiche désormais le trajet complet avec les techniciens concernés (ex. « Support / Tech A → Réseau / Tech B ») et l'auteur de l'escalade est enregistré correctement.
+
 ## 1.19.0 — 2026-12-17
 
 **Exports : tickets résolus puis rouverts ; droits fiabilisés**

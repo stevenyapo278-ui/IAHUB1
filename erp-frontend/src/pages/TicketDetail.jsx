@@ -229,13 +229,18 @@ export default function TicketDetail() {
   }, [id]);
   const { autonomousMode, settings: systemSettings } = useSystemSettings();
   const [ticket, setTicket] = useState(null);
-  // Brouillon du suivi en cours de rédaction — `{ key, html, mentions, priv }`.
+  // Brouillon du suivi en cours de rédaction — `{ key, html, mentions, priv, report }`.
   // `key` = fiche (ticket) sur laquelle il a été saisi ; si `key !== id`, on relit le
   // brouillon persisté (localStorage) de la fiche affichée. La navigation inter-fiches
   // ne fait donc jamais apparaître le texte d'un ticket sur un autre, et rien n'est
   // perdu si on recharge la page avant l'envoi.
-  const [followupDraft, setFollowupDraft] = useState(() => ({ key: null, html: '', mentions: [], priv: false }));
-  const readDraft = () => (readFollowupDraft('ticket', id, user?.id) || { key: String(id), html: '', mentions: [], priv: false });
+  // `report` = le bouton « Rapport d'intervention » a été utilisé pour ce brouillon
+  // (transmis au backend afin de tracer les rapports dans les extractions).
+  const [followupDraft, setFollowupDraft] = useState(() => ({ key: null, html: '', mentions: [], priv: false, report: false }));
+  const readDraft = () => {
+    const d = readFollowupDraft('ticket', id, user?.id) || { html: '', mentions: [], priv: false };
+    return { key: String(id), html: d.html || '', mentions: d.mentions || [], priv: d.priv === true, report: false };
+  };
   const activeDraft = followupDraft.key === String(id) ? followupDraft : readDraft();
   const followup = activeDraft.html;
   const followupPrivate = activeDraft.priv;
@@ -247,6 +252,11 @@ export default function TicketDetail() {
     const base = prev.key === String(id) ? prev : readDraft();
     const priv = typeof updater === 'function' ? updater(base.priv) : updater;
     return { ...base, key: String(id), priv: Boolean(priv) };
+  });
+  const setFollowupReport = (updater) => setFollowupDraft((prev) => {
+    const base = prev.key === String(id) ? prev : readDraft();
+    const report = typeof updater === 'function' ? updater(Boolean(base.report)) : updater;
+    return { ...base, key: String(id), report: Boolean(report) };
   });
   // Persistance : à chaque frappe, on écrit le brouillon de la fiche courante
   // (une valeur vide supprime la clé). Écriture seule, sans setState.
@@ -1204,6 +1214,7 @@ export default function TicketDetail() {
     } else {
       setFollowup((prev) => `${prev || ''}${html}`);
     }
+    setFollowupReport(true);
     setReportDialogOpen(false);
   }
 
@@ -1412,12 +1423,14 @@ export default function TicketDetail() {
       }
 
       const hasImages = pastedImages.length > 0;
+      const isInterventionReport = Boolean(activeDraft.report);
       let content = htmlContent;
 
       if (hasImages) {
         const fd = new FormData();
         // On envoie d'abord le HTML avec mentions, puis on ajoutera les marqueurs images
         if (followupPrivate) fd.append('isPrivate', 'true');
+        if (isInterventionReport) fd.append('isInterventionReport', 'true');
         if (mentionedUserIds.length > 0) fd.append('mentionedUserIds', JSON.stringify(mentionedUserIds));
         pastedImages.forEach((img, idx) => {
           fd.append('images', img.file);
@@ -1427,6 +1440,7 @@ export default function TicketDetail() {
         await api.post(`/tickets/${id}/followups`, fd);
       } else {
         const payload = { content, isPrivate: followupPrivate };
+        if (isInterventionReport) payload.isInterventionReport = true;
         if (mentionedUserIds.length > 0) payload.mentionedUserIds = mentionedUserIds;
         await api.post(`/tickets/${id}/followups`, payload);
       }
@@ -1434,6 +1448,7 @@ export default function TicketDetail() {
       toast.success(mentionedUserIds.length > 0 ? `Commentaire ajouté — ${mentionedUserIds.length} personne(s) notifiée(s)` : 'Commentaire ajouté');
       setFollowup('');
       setFollowupPrivate(false);
+      setFollowupReport(false);
       setMentionedUsers([]);
       setMentionQuery(null);
       revokeImageItems(pastedImages);
@@ -2854,6 +2869,15 @@ export default function TicketDetail() {
                   {f.source === 'glpi' && (
                     <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 font-bold border border-amber-500/25">
                       GLPI
+                    </span>
+                  )}
+                  {f.isInterventionReport && (
+                    <span
+                      className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold border border-emerald-500/25"
+                      title="Rapport d'intervention (Constat / Cause / Action / Résultat)"
+                    >
+                      <ClipboardList className="w-2.5 h-2.5 inline mr-0.5" />
+                      RAPPORT
                     </span>
                   )}
                   {f.isPrivate && (

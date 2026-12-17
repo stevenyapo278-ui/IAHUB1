@@ -1,6 +1,6 @@
 {
   "name": "projet-ia-hub",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "Projet IA Hub - Plateforme d'automatisation helpdesk ITSM",
   "scripts": {
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",

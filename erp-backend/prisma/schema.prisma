@@ -637,6 +637,10 @@ model Followup {
   content   String
   source    String    @default("erp")
   isPrivate Boolean   @default(false)
+  // Suivi issu du bouton « Rapport d'intervention » (Constat / Cause / Action / Résultat).
+  // Permet aux extractions de savoir si un technicien a rempli un rapport d'intervention
+  // sans dépendre du libellé exact du contenu (les anciens suivis restent détectés par signature).
+  isInterventionReport Boolean @default(false)
   createdAt DateTime  @default(now())
   updatedAt DateTime?
 

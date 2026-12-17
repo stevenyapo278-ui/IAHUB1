@@ -169,7 +169,17 @@ function eventDetail(event) {
   if (p.error) parts.push(p.error);
   if (p.dueAt) parts.push(`Échéance : ${new Date(p.dueAt).toLocaleString('fr-FR')}`);
   if (p.level) parts.push(`niveau ${p.level}`);
-  if (p.fromTeam?.name && p.toTeam?.name) parts.push(`${p.fromTeam.name} → ${p.toTeam.name}`);
+  if (event.type === 'ESCALATED' && (p.fromTechnician || p.toTechnician)) {
+    const fromTech = p.fromTechnician?.fullName || p.fromTechnician?.email || '';
+    const toTech = p.toTechnician?.fullName || p.toTechnician?.email || '';
+    const fromTeam = p.fromTeam?.name || '';
+    const toTeam = p.toTeam?.name || fromTeam;
+    const fromPart = [fromTeam, fromTech].filter(Boolean).join(' / ') || '—';
+    const toPart = [toTeam, toTech].filter(Boolean).join(' / ') || '—';
+    parts.push(`${fromPart} → ${toPart}`);
+  } else if (p.fromTeam?.name && p.toTeam?.name) {
+    parts.push(`${p.fromTeam.name} → ${p.toTeam.name}`);
+  }
   if (p.targetTicketId) parts.push(`Ticket #${p.targetTicketId}`);
   if (p.originTicketId) parts.push(`Ticket d'origine #${p.originTicketId}`);
   if (p.daysSinceSolved !== undefined) parts.push(`résolu depuis ${p.daysSinceSolved} j`);

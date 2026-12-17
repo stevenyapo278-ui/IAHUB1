@@ -85,6 +85,9 @@ describe('escalateTicket — escalade = transfert à une équipe responsable', (
       reason: 'Panne totale',
       fromTeam: { id: 3, name: 'Support' },
       toTeam: null,
+      fromTechnician: { id: 5, fullName: 'Tech', email: 'tech@prosuma.ci' },
+      toTechnician: { id: 5, fullName: 'Tech', email: 'tech@prosuma.ci' },
+      technicianChanged: false,
     }));
     // Membre de l'équipe + admin alertés ; le demandeur reçoit le template dédié
     const recipients = sendEscalationEmail.mock.calls.map((c) => c[0].recipientEmail);
@@ -107,6 +110,9 @@ describe('escalateTicket — escalade = transfert à une équipe responsable', (
     expect(logEvent).toHaveBeenCalledWith(10, 'ESCALATED', 'SYSTEM', expect.objectContaining({
       fromTeam: { id: 3, name: 'Support' },
       toTeam: { id: 9, name: 'Sécurité' },
+      fromTechnician: { id: 5, fullName: 'Tech', email: 'tech@prosuma.ci' },
+      toTechnician: null,
+      technicianChanged: true,
     }));
     const recipients = sendEscalationEmail.mock.calls.map((c) => c[0].recipientEmail.toLowerCase());
     // Adresse de groupe + membre de l'équipe cible + admin + technicien sortant (il perd la main)
@@ -128,6 +134,11 @@ describe('escalateTicket — escalade = transfert à une équipe responsable', (
     // L'interface « Attribué à » affiche assignees en priorité — sans cette synchro,
     // l'ancien technicien restait affiché malgré le changement d'assignedToId.
     expect(updated.assignees).toEqual({ set: [{ id: 55 }] });
+    expect(logEvent).toHaveBeenCalledWith(10, 'ESCALATED', 'SYSTEM', expect.objectContaining({
+      fromTechnician: { id: 5, fullName: 'Tech', email: 'tech@prosuma.ci' },
+      toTechnician: { id: 55, fullName: 'Tech 9', email: 'tech9@prosuma.ci' },
+      technicianChanged: true,
+    }));
     expect(prisma.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: 55, role: 'TECHNICIAN', isActive: true }),
     }));

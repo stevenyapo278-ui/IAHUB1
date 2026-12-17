@@ -16,6 +16,7 @@ const {
   attachRecentMessages,
   needsRecentMessages,
   attachReopeningInfo,
+  attachInterventionReports,
   MAIL_COLUMN_KEYS,
 } = require('../services/ticketReportService');
 const { autoAssignTechnician } = require('../services/ticketAutoAssign');
@@ -30,6 +31,7 @@ const { normalizeLinkType, normalizeLinkEndpoints, normalizeParentChildType, res
 const { formatTicketTitle, UNDETERMINED } = require('../utils/ticketTitle');
 const { resolveLocationFromRequesterLinks } = require('../services/locationDetector');
 const { sanitizeTicketHtml } = require('../utils/security');
+const { isInterventionReportContent } = require('../utils/interventionReport');
 const { assertProvisioningComplete, findTicketsMissingProvisioning } = require('../services/accountProvisioning');
 const { loadCidMap, resolveHtml } = require('../services/emailHtml');
 const multer = require('multer');
@@ -484,6 +486,8 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
     createdAt: true,
     solvedAt: true,
     closedAt: true,
+    escalationLevel: true,
+    escalatedAt: true,
     slaResponseDueAt: true,
     slaResolutionDueAt: true,
     slaBreachedAt: true,
@@ -526,9 +530,11 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
   // Catégorie racine + sous-catégorie pour le CSV et le JSON (le XLSX se décore lui-même)
   await decorateCategoryPaths(tickets);
 
-  // Historique « résolu puis rouvert » : exposé aussi en JSON (colonnes calculées),
-  // le XLSX et le CSV l'attachent eux-mêmes via leurs builders.
+  // Historique (résolu puis rouvert, résolveur, escalades) et rapports
+  // d'intervention : exposés aussi en JSON (colonnes calculées), le XLSX et le
+  // CSV les attachent eux-mêmes via leurs builders (idempotent).
   await attachReopeningInfo(tickets);
+  await attachInterventionReports(tickets);
 
   // Colonnes « mails » (dernier mail, 2ème, 3ème, 4ème) : 4 derniers messages du
   // fil email du ticket, chargés en une seule requête pour tout le lot.
@@ -2874,7 +2880,7 @@ router.post('/:id/escalate', forbidTechnicianTicketEdits, requirePermission('tic
     // vit dans le service ; la validation des erreurs métier renvoie 400.
     const escalated = await escalateTicket(id, {
       reason: reason || 'Escalade manuelle',
-      actor: `user:${req.user.sub}`,
+      actor: req.user.email || `user:${req.user.sub}`,
       source: 'manual',
       targetTeamId: targetTeamId ?? null,
       assignedToId: assignedToId ?? undefined,
@@ -3215,6 +3221,11 @@ router.post('/:id/followups', followupUpload.array('images', 10), [body('content
 
   // Construire le contenu final : remplacer les marqueurs IMAGE_<n> par des <img> tags
   const content = sanitizeTicketHtml(applyFollowupImageMarkers(req.body.content || '', imageAttachments));
+  // Rapport d'intervention : drapeau explicite envoyé par l'UI quand le bouton dédié
+  // a été utilisé, complété par la détection du format (Constat/Cause/Action/Résultat)
+  // pour les clients API/anciens qui n'envoient pas le drapeau.
+  const requestedReport = req.body.isInterventionReport === 'true' || req.body.isInterventionReport === true;
+  const isInterventionReport = requestedReport || isInterventionReportContent(content);
 
   const followup = await prisma.followup.create({
     data: {
@@ -3223,6 +3234,7 @@ router.post('/:id/followups', followupUpload.array('images', 10), [body('content
       source: 'ui',
       content,
       isPrivate: req.body.isPrivate === 'true' || req.body.isPrivate === true,
+      isInterventionReport,
     },
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
@@ -3252,6 +3264,7 @@ router.post('/:id/followups', followupUpload.array('images', 10), [body('content
       authorRole: req.user.role || null,
       source: followup.source,
       isPrivate: followup.isPrivate,
+      isInterventionReport: followup.isInterventionReport === true,
       attachmentCount: imageAttachments.length,
       contentExcerpt: followupExcerpt(followup.content),
     });
@@ -3427,7 +3440,13 @@ router.patch('/:id/followups/:followupId', requirePermission('tickets.assign', [
   const sanitized = sanitizeTicketHtml(applyFollowupImageMarkers(content.trim(), imageAttachments));
   const updated = await prisma.followup.update({
     where: { id: followupId },
-    data: { content: sanitized, updatedAt: new Date() },
+    data: {
+      content: sanitized,
+      updatedAt: new Date(),
+      // Conserver le marqueur si le suivi était déjà un rapport ; le détecter si
+      // le rapport a été ajouté/modifié manuellement pendant l'édition.
+      isInterventionReport: Boolean(followup.isInterventionReport) || isInterventionReportContent(sanitized),
+    },
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
 

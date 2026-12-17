@@ -6,6 +6,7 @@ const { generateReport } = require('../services/pdfReportService');
 const { getInboxCounts, buildEmailScope } = require('../services/inboxThreading');
 const { isRequesterOnly } = require('../services/ticketQueryService');
 const { getFields, getFilterOptions, runCustomQuery } = require('../services/dashboardCustomQuery');
+const { attachTicketHistoryInfo } = require('../services/ticketHistoryService');
 
 const router = express.Router();
 router.use(authenticate);
@@ -490,9 +491,19 @@ router.get('/technician-stats', async (req, res) => {
     const teams = await prisma.team.findMany({ select: { id: true, name: true } });
     const teamNames = Object.fromEntries(teams.map((t) => [t.id, t.name]));
 
+    // Clés d'acteur permettant de retrouver les tickets résolus par un membre
+    // même s'il n'y était pas affecté (ex. technicien qui prend un ticket du pool).
+    const resolutionActorKeys = technicians.flatMap((u) => {
+      const keys = [];
+      if (u.email) keys.push(u.email);
+      if (u.id != null) keys.push(`user:${u.id}`);
+      return keys;
+    });
+
     // Tickets de la période liés aux membres : reçus en assignation (titulaire OU
     // co-affecté), saisis par eux (les rôles admin/hotline qui enregistrent pour un
-    // utilisateur restent visibles), dans la plage créés / résolus / clôturés
+    // utilisateur restent visibles), résolus par eux (acteur de l'événement de
+    // résolution), dans la plage créés / résolus / clôturés.
     const tickets = await prisma.ticket.findMany({
       where: {
         ...NOT_DELETED,
@@ -500,6 +511,19 @@ router.get('/technician-stats', async (req, res) => {
           { assignedToId: { in: memberIds } },
           { assignees: { some: { id: { in: memberIds } } } },
           { requesterId: { in: memberIds } },
+          ...(resolutionActorKeys.length ? [{
+            events: {
+              some: {
+                type: { in: ['STATUS_CHANGED', 'STATUS_UPDATED', 'CLOSURE_VALIDATED', 'CLOSED_AUTO'] },
+                OR: [
+                  { actor: { in: resolutionActorKeys } },
+                  ...(technicians.some((u) => u.email) ? [{
+                    actor: { in: technicians.map((u) => u.email).filter(Boolean), mode: 'insensitive' },
+                  }] : []),
+                ],
+              },
+            },
+          }] : []),
         ],
         AND: [{ OR: [{ createdAt: range }, { solvedAt: range }, { closedAt: range }] }],
       },
@@ -511,11 +535,26 @@ router.get('/technician-stats', async (req, res) => {
       },
     });
 
+    // Qui a réellement passé le ticket en Résolu/Fermé (historique TicketEvent).
+    // Les tickets sans trace d'acteur conservent l'ancien repli (affectés).
+    await attachTicketHistoryInfo(tickets);
+
     const loggedMinutes = Object.fromEntries(loggedRows.map((r) => [r.userId, r._sum.minutes || 0]));
 
     const RESOLVED = ['SOLVED', 'CLOSED'];
     const HOUR_MS = 1000 * 60 * 60;
     const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
+
+    const isResolvedByTech = (t, tech) => {
+      const r = t.resolvedBy;
+      if (r?.source === 'event' && (r.id != null || r.email)) {
+        if (r.id != null) return Number(r.id) === Number(tech.id);
+        return String(r.email).toLowerCase() === String(tech.email || '').toLowerCase();
+      }
+      // Repli (tickets historiques sans acteur tracé / clôture automatique) :
+      // le ticket compte pour ses techniciens affectés, comme auparavant.
+      return t.assignedToId === tech.id || (t.assignees || []).some((a) => a.id === tech.id);
+    };
 
     const stats = technicians.map((tech) => {
       // Le membre « traite » le ticket s'il en est le titulaire ou un co-affecté
@@ -523,8 +562,10 @@ router.get('/technician-stats', async (req, res) => {
       const createdInPeriod = mine.filter((t) => t.createdAt >= since && t.createdAt <= until);
       // Tickets SAISIS par ce membre (requester) sur la période : compteur « Créés »
       const authoredInPeriod = tickets.filter((t) => t.requesterId === tech.id && t.createdAt >= since && t.createdAt <= until);
-      const resolvedInPeriod = mine.filter(
-        (t) => RESOLVED.includes(t.status) && (t.solvedAt || t.closedAt) >= since && (t.solvedAt || t.closedAt) <= until
+      const resolvedInPeriod = tickets.filter(
+        (t) => RESOLVED.includes(t.status)
+          && (t.solvedAt || t.closedAt) >= since && (t.solvedAt || t.closedAt) <= until
+          && isResolvedByTech(t, tech)
       );
       const resolvedDates = resolvedInPeriod.map((t) => t.solvedAt || t.closedAt);
       const withResponse = createdInPeriod.filter((t) => t.firstResponseAt);

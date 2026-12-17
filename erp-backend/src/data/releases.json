@@ -1,6 +1,34 @@
 {
-  "currentVersion": "1.19.0",
+  "currentVersion": "1.20.0",
   "releases": [
+    {
+      "version": "1.20.0",
+      "date": "2026-12-17",
+      "title": "Exports et stats : résolveur, escalades et rapports d'intervention",
+      "summary": "Les exports de tickets indiquent maintenant qui a résolu chaque ticket, retracent les escalades (date, auteur, de quelle équipe/technicien vers quelle équipe/technicien, motif, historique) et signalent si un rapport d'intervention a été rédigé. Les statistiques attribuent la résolution au technicien qui l'a réellement effectuée.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Export des tickets (XLSX, CSV et JSON) : nouvelle colonne « Résolu par » qui identifie l'auteur réel du passage en Résolu/Fermé, y compris lorsqu'un ticket a plusieurs techniciens affectés (repli sur le technicien unique pour les anciens tickets sans historique)."
+        },
+        {
+          "type": "feat",
+          "text": "Export des tickets : colonnes d'escalade « Escaladé », « Nombre d'escalades », « Dernière escalade le », « Escaladé par », « Escalade de », « Escalade vers », « Motif d'escalade » et « Historique des escalades » (plusieurs escalades détaillées avec dates, auteurs et trajets de qui à qui)."
+        },
+        {
+          "type": "feat",
+          "text": "Rapports d'intervention : les exports indiquent « Rapport d'intervention » (Oui/Non), l'auteur du rapport et sa date ; dans la vue ticket, un badge « RAPPORT » repère le suivi correspondant. Les rapports antérieurs sont détectés par leur format Constat/Cause/Action/Résultat."
+        },
+        {
+          "type": "improve",
+          "text": "Statistiques de performance des techniciens : le compteur « Résolus » est attribué à la personne qui a passé le ticket en Résolu/Fermé (d'après l'historique), et non plus à tous les techniciens co-affectés. Les anciens tickets sans historique conservent l'ancien calcul."
+        },
+        {
+          "type": "improve",
+          "text": "Historique du ticket : une escalade affiche désormais le trajet complet avec les techniciens concernés (ex. « Support / Tech A → Réseau / Tech B ») et l'auteur de l'escalade est enregistré correctement."
+        }
+      ]
+    },
     {
       "version": "1.19.0",
       "date": "2026-12-17",

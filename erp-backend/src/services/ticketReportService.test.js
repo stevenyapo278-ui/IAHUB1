@@ -6,8 +6,11 @@ jest.mock('../prismaClient', () => ({
   ticket: { findMany: jest.fn(async () => []) },
   // Requête brute utilisée pour reconstruire l'objet du mail d'origine.
   $queryRaw: jest.fn(async () => []),
-  // Historique des réouvertures (TicketEvent).
+  // Historique des réouvertures / résolution / escalades (TicketEvent).
   ticketEvent: { findMany: jest.fn(async () => []) },
+  // Rapports d'intervention (Followup) et résolution des acteurs (User).
+  followup: { findMany: jest.fn(async () => []) },
+  user: { findMany: jest.fn(async () => []) },
   // Arbre minimal : « Système » est une sous-catégorie de « Matériel » →
   // l'extraction doit sortir racine + sous-chemin dans deux colonnes distinctes.
   ticketCategory: {
@@ -471,6 +474,157 @@ describe('tickets résolus puis rouverts — colonnes d\'export', () => {
     const tickets = [buildTicket({ status: 'SOLVED', solvedAt })];
     await attachReopeningInfo(tickets);
     expect(tickets[0]).toMatchObject({ resolvedThenReopened: false, reopenedAt: null, reopenedCount: 0 });
+  });
+});
+
+describe('résolution, escalades et rapports d\'intervention — colonnes d\'export', () => {
+  const solvedAt = new Date('2026-10-01T10:00:00.000Z');
+  const escalatedAt = new Date('2026-10-01T11:00:00.000Z');
+
+  it('exporte « Résolu par » à partir de l\'acteur de l\'événement de résolution', async () => {
+    const actorEmail = 'tech@prosuma.ci'; // présent dans le technicien du ticket de test
+    const resolutionEvents = [
+      { ticketId: 123, type: 'STATUS_CHANGED', actor: actorEmail, createdAt: solvedAt, payload: { from: 'OPEN', to: 'SOLVED' } },
+    ];
+    prisma.ticketEvent.findMany.mockResolvedValueOnce(resolutionEvents);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce(resolutionEvents);
+    prisma.followup.findMany.mockResolvedValue([]);
+
+    const buffer = await buildTicketsXlsxBuffer([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    const row = sheet.getRow(2).values;
+    expect(headers).toContain('Résolu par');
+    expect(row[headers.indexOf('Résolu par') + 1]).toBe('Tech Test (tech@prosuma.ci)');
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('resolu_par');
+    expect(line).toContain('"Tech Test (tech@prosuma.ci)"');
+  });
+
+  it('retombe sur le technicien unique quand l\'historique est absent', async () => {
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    const csv = await buildTicketsCsv([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('resolu_par');
+    expect(line).toContain('"Tech Test (tech@prosuma.ci)"');
+  });
+
+  it('exporte une escalade : Oui, date, acteur, de → à, motif et historique', async () => {
+    const escalationEvents = [
+      {
+        ticketId: 123, type: 'ESCALATED', actor: 'admin@prosuma.ci', createdAt: escalatedAt,
+        payload: {
+          source: 'manual', reason: 'Panne réseau', escalationLevel: 1,
+          fromTeam: { id: 1, name: 'Support' }, toTeam: { id: 2, name: 'Réseau' },
+          fromTechnician: { id: 10, fullName: 'Tech Test', email: 'tech@prosuma.ci' },
+          toTechnician: { id: 20, fullName: 'Fatou Reseau', email: 'fatou@prosuma.ci' },
+          technicianChanged: true,
+        },
+      },
+    ];
+    prisma.ticketEvent.findMany.mockResolvedValueOnce(escalationEvents);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce(escalationEvents);
+    prisma.followup.findMany.mockResolvedValue([]);
+
+    const buffer = await buildTicketsXlsxBuffer([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    const row = sheet.getRow(2).values;
+    const cell = (name) => row[headers.indexOf(name) + 1];
+    expect(cell('Escaladé')).toBe('Oui');
+    expect(cell("Nombre d'escalades")).toBe(1);
+    expect(cell('Dernière escalade le')).toEqual(escalatedAt);
+    expect(cell('Escaladé par')).toBe('admin@prosuma.ci');
+    expect(cell('Escalade de')).toBe('Support — Tech Test (tech@prosuma.ci)');
+    expect(cell('Escalade vers')).toBe('Réseau — Fatou Reseau (fatou@prosuma.ci)');
+    expect(cell("Motif d'escalade")).toBe('Panne réseau');
+    expect(cell('Historique des escalades')).toContain('Support — Tech Test');
+    expect(cell('Historique des escalades')).toContain('Réseau — Fatou Reseau');
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toEqual(expect.arrayContaining([
+      'escalade', 'nombre_escalades', 'derniere_escalade_le', 'escalade_par',
+      'escalade_de', 'escalade_vers', 'motif_escalade', 'historique_escalades',
+    ]));
+    expect(line).toContain(';Oui;');
+    expect(line).toContain('"Support — Tech Test (tech@prosuma.ci)"');
+  });
+
+  it('exporte Non pour un ticket sans escalade', async () => {
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    const csv = await buildTicketsCsv([buildTicket()]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('escalade');
+    expect(line).toContain(';Non;');
+  });
+
+  it('détecte un rapport d\'intervention marqué ou par son contenu (anciens suivis)', async () => {
+    const reportAt = new Date('2026-10-01T12:00:00.000Z');
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.followup.findMany.mockResolvedValueOnce([
+      {
+        id: 5, ticketId: 123, authorId: 7, isInterventionReport: true,
+        content: '<p><strong>Constat :</strong> HS</p>', createdAt: reportAt,
+        author: { id: 7, fullName: 'Tech Test', email: 'tech@prosuma.ci' },
+      },
+    ]);
+    const tickets = [buildTicket({ status: 'SOLVED', solvedAt })];
+    const { attachInterventionReports } = require('./ticketReportService');
+    await attachInterventionReports(tickets);
+    expect(tickets[0]).toMatchObject({
+      hasInterventionReport: true,
+      interventionReportCount: 1,
+      interventionReportAuthors: 'Tech Test (tech@prosuma.ci)',
+      interventionReportLastAt: reportAt,
+    });
+
+    // Ancien suivi non marqué mais au format du bouton « Rapport d'intervention »
+    prisma.followup.findMany.mockResolvedValueOnce([
+      {
+        id: 6, ticketId: 123, authorId: null, isInterventionReport: false,
+        content: '<p><strong>Cause :</strong> pièce usée</p><p><strong>Action :</strong> remplacement</p>',
+        createdAt: reportAt, author: null,
+      },
+    ]);
+    const legacy = [buildTicket({ status: 'SOLVED', solvedAt })];
+    await attachInterventionReports(legacy);
+    expect(legacy[0].hasInterventionReport).toBe(true);
+  });
+
+  it('ajoute les colonnes rapport d\'intervention dans le XLSX et le CSV', async () => {
+    const reportRows = [
+      {
+        id: 5, ticketId: 123, authorId: 7, isInterventionReport: true,
+        content: '<p><strong>Constat :</strong> HS</p>', createdAt: new Date('2026-10-01T12:00:00.000Z'),
+        author: { id: 7, fullName: 'Tech Test', email: 'tech@prosuma.ci' },
+      },
+    ];
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.followup.findMany.mockResolvedValueOnce(reportRows);
+    prisma.followup.findMany.mockResolvedValueOnce(reportRows);
+    const buffer = await buildTicketsXlsxBuffer([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    const row = sheet.getRow(2).values;
+    expect(row[headers.indexOf("Rapport d'intervention") + 1]).toBe('Oui');
+    expect(row[headers.indexOf("Rapport d'intervention par") + 1]).toBe('Tech Test (tech@prosuma.ci)');
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'SOLVED', solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toEqual(expect.arrayContaining([
+      'rapport_intervention', 'rapport_intervention_par', 'date_rapport_intervention',
+    ]));
+    expect(line).toContain(';Oui;');
   });
 });
 

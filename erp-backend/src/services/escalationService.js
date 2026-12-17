@@ -118,12 +118,28 @@ async function escalateTicket(ticketId, {
 
   const updated = await prisma.ticket.update({ where: { id: ticketId }, data });
 
+  // Photographie « de qui → à qui » au moment de l'escalade : sans ces instantanés,
+  // l'historique ne permettait pas de savoir quel technicien a été remplacé (ou si
+  // l'escalade était seulement une alerte au sein de la même équipe).
+  const snapshotUser = (u) => (u ? { id: u.id, fullName: u.fullName || null, email: u.email || null } : null);
+  const fromTechnician = snapshotUser(ticket.assignedTo);
+  let toTechnician;
+  if (data.assignedToId !== undefined) {
+    toTechnician = targetTechnician ? snapshotUser(targetTechnician) : null;
+  } else {
+    // Même équipe sans changement d'assignation : le technicien reste en place.
+    toTechnician = fromTechnician;
+  }
+
   await logEvent(ticketId, 'ESCALATED', actor, {
     source,
     reason,
     escalationLevel,
     fromTeam: ticket.team ? { id: ticket.team.id, name: ticket.team.name } : null,
     toTeam: teamChanged ? { id: targetTeam.id, name: targetTeam.name } : null,
+    fromTechnician,
+    toTechnician,
+    technicianChanged: (fromTechnician?.id || null) !== (toTechnician?.id || null),
     assignedToId: data.assignedToId !== undefined ? data.assignedToId : undefined,
   });
 
