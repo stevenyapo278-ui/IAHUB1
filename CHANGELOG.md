@@ -3,6 +3,20 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.18.1 — 2026-12-17
+
+**API & exports : exemples d'appel HTTPS complets**
+
+L'onglet API & exports affiche maintenant des URL complètes prêtes à copier (https://…/api/tickets) et rappelle que le serveur répond en HTTPS : une requête en http:// est fermée sans réponse, ce qui donnait l'impression que l'API ne retournait rien.
+
+### Améliorations
+
+- Documentation et interface précisent que l'export accepte aussi format=json (en plus de csv et xlsx).
+
+### Corrections
+
+- Paramètres > API & exports : les exemples curl utilisent l'adresse complète du serveur (au lieu d'un chemin relatif /api/...) et signalent l'obligation d'appeler l'API en HTTPS ainsi que le réglage CORS pour un appel depuis un navigateur externe.
+
 ## 1.18.0 — 2026-12-17
 
 **Validation : plusieurs adresses en copie**

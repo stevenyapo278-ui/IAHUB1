@@ -65,7 +65,7 @@ Mêmes filtres et colonnes que l'export du navigateur.
 
 | Paramètre | Valeurs |
 |-----------|---------|
-| `format` | `csv` (défaut) ou `xlsx` |
+| `format` | `json` (défaut), `csv` ou `xlsx` |
 | `columns` | colonnes supplémentaires : `description`, `description_courte`, `dernier_mail`, `deuxieme_mail`, `troisieme_mail`, `quatrieme_mail` |
 | `status`, `priority`, `teamId`, `assignedToId`, `category`, `search` | filtres de la liste des tickets |
 | `dateFrom`, `dateTo` | bornes de création (ISO) |
@@ -89,6 +89,13 @@ const csv = await res.text();
 ```
 
 ## 3. Limites et sécurité
+
+- **HTTPS obligatoire en production** : le serveur écoute en TLS sur son port
+  (`TLS_CERT_PATH`/`TLS_KEY_PATH`). Utilisez `https://` (avec `-k` ou, mieux, en
+  installant l'autorité interne sur le poste client). Une requête `http://` est
+  fermée par le serveur **sans aucune réponse** — côté client cela ressemble à
+  « l'API ne retourne rien ». Vérifiez aussi que le certificat est accepté par
+  votre client (navigateur, Postman, n8n…).
 
 - **Périmètre** : une clé d'API n'accède qu'à `GET /api/tickets` et `GET /api/tickets/export`
   (et seulement aux routes couvertes par ses droits). Toute autre route des tickets répond

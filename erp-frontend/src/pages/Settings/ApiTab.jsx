@@ -10,7 +10,18 @@ import { KeyRound, Plus, Copy, Check, Trash2, ShieldOff, Loader2, Terminal, Aler
 // utilisateur ni session navigateur.
 // Le secret n'est affiché qu'une seule fois (seul son hash est stocké côté serveur).
 
-const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '');
+const RAW_API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
+// En production VITE_API_URL vaut `/api` (relatif) : sans le préfixe d'origine, les
+// exemples curl affichaient « /api/tickets/export » — inutilisable depuis un terminal.
+// On reconstruit l'URL complète à partir de la page courante.
+function resolveApiBase() {
+  if (/^https?:\/\//i.test(RAW_API_BASE)) return RAW_API_BASE;
+  const origin = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://localhost:4000';
+  return `${origin}${RAW_API_BASE.startsWith('/') ? '' : '/'}${RAW_API_BASE}`;
+}
+const API_BASE = resolveApiBase();
 const EXPIRATION_CHOICES = [
   { value: 0, label: 'Sans expiration' },
   { value: 30, label: '30 jours' },
@@ -156,6 +167,12 @@ export default function ApiTab() {
           <code className="px-1 py-0.5 mx-1 rounded bg-surface-container-high font-mono">Authorization: Bearer iah_…</code>).
           Aucun jeton de session ni cookie n'est nécessaire.
         </p>
+        <p className="text-[11px] text-on-surface-variant leading-relaxed">
+          Le serveur répond en <strong className="text-on-surface">HTTPS</strong> en production : appelez l'URL en{' '}
+          <code className="font-mono">https://</code> (une requête <code className="font-mono">http://</code> est fermée
+          sans réponse). Depuis un navigateur sur un autre domaine, ajoutez cette origine dans{' '}
+          <code className="font-mono">CORS_ORIGIN</code> côté serveur.
+        </p>
         <div className="space-y-1.5 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-mono text-[10px] font-bold">GET</span>
@@ -171,10 +188,10 @@ export default function ApiTab() {
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-mono text-[10px] font-bold">GET</span>
             <code className="font-mono text-on-surface break-all">{API_BASE}/tickets/export</code>
-            <span className="text-on-surface-variant">— export CSV / XLSX</span>
+            <span className="text-on-surface-variant">— export CSV / XLSX / JSON</span>
           </div>
           <p className="text-[11px] text-on-surface-variant">
-            Paramètres identiques à la liste des tickets : <code className="font-mono">format=csv|xlsx</code>,{' '}
+            Paramètres identiques à la liste des tickets : <code className="font-mono">format=json|csv|xlsx</code>,{' '}
             <code className="font-mono">columns=description,description_courte,dernier_mail,…</code>,{' '}
             <code className="font-mono">status</code>, <code className="font-mono">priority</code>, <code className="font-mono">teamId</code>,{' '}
             <code className="font-mono">dateFrom</code>, <code className="font-mono">dateTo</code>, <code className="font-mono">search</code>…

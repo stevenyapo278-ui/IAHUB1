@@ -1,6 +1,22 @@
 {
-  "currentVersion": "1.18.0",
+  "currentVersion": "1.18.1",
   "releases": [
+    {
+      "version": "1.18.1",
+      "date": "2026-12-17",
+      "title": "API & exports : exemples d'appel HTTPS complets",
+      "summary": "L'onglet API & exports affiche maintenant des URL complètes prêtes à copier (https://…/api/tickets) et rappelle que le serveur répond en HTTPS : une requête en http:// est fermée sans réponse, ce qui donnait l'impression que l'API ne retournait rien.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Paramètres > API & exports : les exemples curl utilisent l'adresse complète du serveur (au lieu d'un chemin relatif /api/...) et signalent l'obligation d'appeler l'API en HTTPS ainsi que le réglage CORS pour un appel depuis un navigateur externe."
+        },
+        {
+          "type": "improve",
+          "text": "Documentation et interface précisent que l'export accepte aussi format=json (en plus de csv et xlsx)."
+        }
+      ]
+    },
     {
       "version": "1.18.0",
       "date": "2026-12-17",
