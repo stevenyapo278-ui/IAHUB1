@@ -3,6 +3,20 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.18.0 — 2026-12-17
+
+**Validation : plusieurs adresses en copie**
+
+Les échanges de validation hiérarchique (demande au supérieur et notification de décision) peuvent désormais mettre plusieurs adresses en copie, dans le même fil de conversation. Les adresses déjà configurées sont conservées automatiquement.
+
+### Nouveautés
+
+- Paramètres > Types de demande : ajoutez autant d'adresses que nécessaire (jusqu'à 20) en copie des demandes de validation et de leur décision — tapez une adresse puis Entrée, ou collez plusieurs adresses séparées par des virgules. Chaque adresse se retire d'un clic.
+
+### Améliorations
+
+- Toutes les adresses en copie restent dans la même conversation : l'e-mail au supérieur et la notification de décision partent dans le même fil, et les copies s'appliquent aux deux messages.
+
 ## 1.17.2 — 2026-12-17
 
 **Copie des mails de validation : enregistrement pour les gestionnaires de demandes**

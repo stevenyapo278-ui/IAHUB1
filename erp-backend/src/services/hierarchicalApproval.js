@@ -49,10 +49,15 @@ function mergeAddresses(...lists) {
   return out;
 }
 
-// Adresse globale mise en copie des échanges de validation (Paramètres > Types de
-// demande). Vide = aucune copie système.
-function approvalCopyEmailOf(settings) {
-  return String(settings?.approvalCopyEmail || '').trim();
+// Adresses globales mises en copie des échanges de validation (Paramètres > Types
+// de demande). Liste vide = aucune copie système. Conserve la lecture de l'ancien
+// champ scalaire pour ne pas perdre l'adresse pendant un déploiement progressif.
+function approvalCopyEmailsOf(settings) {
+  const raw = settings?.approvalCopyEmails;
+  const list = Array.isArray(raw)
+    ? raw
+    : (settings?.approvalCopyEmail ? [settings.approvalCopyEmail] : []);
+  return list.map((e) => String(e || '').trim()).filter(Boolean);
 }
 
 function stripHtml(html) {
@@ -120,8 +125,8 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
   // Copies : celles choisies par le demandeur + l'adresse de suivi configurée
   // dans les paramètres. On les enregistre sur la demande pour que la notification
   // de décision garde exactement les mêmes personnes en copie.
-  const copyEmail = approvalCopyEmailOf(settings);
-  const finalCc = mergeAddresses(approval.cc, [copyEmail])
+  const copyEmails = approvalCopyEmailsOf(settings);
+  const finalCc = mergeAddresses(approval.cc, copyEmails)
     .filter((addr) => addr.toLowerCase() !== String(approval.managerEmail || '').trim().toLowerCase());
   if (finalCc.length !== (approval.cc || []).length || finalCc.some((a, i) => a !== (approval.cc || [])[i])) {
     await prisma.ticketApproval.update({ where: { id: approval.id }, data: { cc: finalCc } })
@@ -256,7 +261,7 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
 
   // Paramètres lus une seule fois : adresse de suivi en copie + destinataires équipe.
   const settings = await getSystemSettings().catch(() => ({}));
-  const copyEmail = approvalCopyEmailOf(settings);
+  const copyEmails = approvalCopyEmailsOf(settings);
 
   // Notification de la décision au demandeur (copie : supérieur + personnes en CC
   // + adresse de suivi configurée) — envoyée en RÉPONSE dans le fil du premier
@@ -264,7 +269,7 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
   const requesterEmail = ticket.requester?.email;
   if (requesterEmail) {
     const decisionLabel = approved ? 'validée' : 'refusée';
-    const ccList = mergeAddresses([record.managerEmail], record.cc, [copyEmail])
+    const ccList = mergeAddresses([record.managerEmail], record.cc, copyEmails)
       .filter((addr) => addr.toLowerCase() !== requesterEmail.toLowerCase());
     const ref = replyRefOf(record);
     const subject = `RE: [Validation][Réf: ${ref}] Votre demande est ${decisionLabel} — Ticket #${ticketId} ${ticket.title}`;
@@ -302,7 +307,7 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
   // Le demandeur, le supérieur et les copies sont exclus (ils ont déjà leur e-mail).
   try {
     const excluded = new Set(
-      [requesterEmail, record.managerEmail, ...(record.cc || []), copyEmail]
+      [requesterEmail, record.managerEmail, ...(record.cc || []), ...copyEmails]
         .filter(Boolean)
         .map((addr) => String(addr).toLowerCase())
     );

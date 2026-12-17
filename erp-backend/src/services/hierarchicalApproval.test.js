@@ -82,18 +82,18 @@ describe('sendManagerApprovalEmail', () => {
     expect(arg.bodyHtml).toContain(`Réf: ${replyRefOf(RECORD)}`);
   });
 
-  it('ajoute l\'adresse de suivi configurée en copie et mémorise le fil de l\'e-mail', async () => {
+  it('ajoute les adresses de suivi configurées en copie et mémorise le fil de l\'e-mail', async () => {
     const { getSystemSettings } = require('./systemSettings');
-    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmail: 'Suivi@x.ci' });
+    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmails: ['Suivi@x.ci', 'suivi2@x.ci'] });
     sendEmail.mockResolvedValueOnce({
       provider: 'OUTLOOK', internetMessageId: '<thread@x.ci>', outlookMessageId: 'AAQk-1', conversationId: 'conv-1',
     });
     await sendManagerApprovalEmail({ ticket: TICKET, approval: RECORD, requesterName: 'Aimee Toho' });
     const arg = sendEmail.mock.calls[0][0];
-    expect(arg.cc).toEqual(['copie@x.ci', 'Suivi@x.ci']);
+    expect(arg.cc).toEqual(['copie@x.ci', 'Suivi@x.ci', 'suivi2@x.ci']);
     expect(prisma.ticketApproval.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 7 },
-      data: { cc: ['copie@x.ci', 'Suivi@x.ci'] },
+      data: { cc: ['copie@x.ci', 'Suivi@x.ci', 'suivi2@x.ci'] },
     }));
     expect(prisma.ticketApproval.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 7 },
@@ -144,9 +144,9 @@ describe('decideApproval — approbation', () => {
     expect(mail.subject).toContain('validée');
   });
 
-  it('réponse dans le même fil de conversation (références + copie conservée)', async () => {
+  it('réponse dans le même fil de conversation (références + copies conservées)', async () => {
     const { getSystemSettings } = require('./systemSettings');
-    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmail: 'Suivi@x.ci' });
+    getSystemSettings.mockResolvedValueOnce({ approvalCopyEmails: ['Suivi@x.ci', 'suivi2@x.ci'] });
     const record = {
       ...RECORD,
       ticket: { requester: { email: 'dem@x.ci', fullName: 'Aimee' } },
@@ -156,7 +156,7 @@ describe('decideApproval — approbation', () => {
     };
     await decideApproval({ record, decision: 'APPROVED', comment: 'OK', actorEmail: 'boss@x.ci' });
     const mail = sendEmail.mock.calls.find(([arg]) => arg.to === 'dem@x.ci')[0];
-    expect(mail.cc).toEqual(['boss@x.ci', 'copie@x.ci', 'Suivi@x.ci']);
+    expect(mail.cc).toEqual(['boss@x.ci', 'copie@x.ci', 'Suivi@x.ci', 'suivi2@x.ci']);
     expect(mail.subject).toMatch(/^RE: \[Validation\]/);
     expect(mail.inReplyToGraphMessageId).toBe('AAQk-1');
     expect(mail.inReplyTo).toBe('<thread@x.ci>');

@@ -1,6 +1,6 @@
-// PATCH /api/system-settings/approval-copy — adresse en copie des échanges de
-// validation hiérarchique. Réservé à la permission « tickets.assign » (onglet
-// Types de demande), et non plus à « automation.manage ».
+// PATCH /api/system-settings/approval-copy — liste d'adresses en copie des
+// échanges de validation hiérarchique. Réservé à la permission « tickets.assign »
+// (onglet Types de demande), et non plus à « automation.manage ».
 jest.mock('../prismaClient', () => ({
   systemSettings: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
   permissionGroup: { findMany: jest.fn() },
@@ -31,11 +31,12 @@ function makeRes() {
     statusCode: 200,
     body: undefined,
     status(code) { this.statusCode = code; return this; },
-    json(payload) { this.body = payload; return this; },
+    json(payload) { this.body = payload; this.responded = true; return this; },
   };
 }
 
-// Exécute toutes les couches de la route (permission, validators, handler).
+// Exécute les couches de la route (permission, validators, handler) dans l'ordre,
+// en attendant chaque middleware (requirePermission est async).
 async function invoke(req) {
   const route = findRoute('patch', '/approval-copy');
   expect(route).toBeTruthy();
@@ -43,19 +44,28 @@ async function invoke(req) {
   req.method = 'PATCH';
   req.body = req.body || {};
   const layers = route.route.stack;
-  let index = 0;
-  const next = async (err) => {
-    if (err) throw err;
-    const layer = layers[index++];
-    if (!layer) return;
-    const result = layer.handle(req, res, next);
-    if (layer.handle.length < 3) {
-      res.finished = true;
-      return result;
+  for (let i = 0; i < layers.length; i += 1) {
+    const layer = layers[i];
+    const isLast = i === layers.length - 1;
+    if (isLast) {
+      await layer.handle(req, res, () => {});
+      break;
     }
-    await result;
-  };
-  await next();
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve();
+      };
+      const p = layer.handle(req, res, done);
+      if (p && typeof p.then === 'function') {
+        p.then(() => done(), (err) => done(err));
+      }
+    });
+    if (res.responded) break;
+  }
   return res;
 }
 
@@ -63,7 +73,7 @@ const HOTLINE = { sub: 5, id: 5, role: 'HOTLINE', email: 'hotline@x.ci' };
 
 beforeEach(() => {
   jest.clearAllMocks();
-  prisma.systemSettings.findUnique.mockResolvedValue({ id: 1, approvalCopyEmail: null });
+  prisma.systemSettings.findUnique.mockResolvedValue({ id: 1, approvalCopyEmails: [] });
   prisma.systemSettings.update.mockImplementation(async ({ data }) => ({ id: 1, ...data }));
   prisma.permissionGroup.findMany.mockResolvedValue([{ permissions: ['tickets.assign'] }]);
 });
@@ -71,39 +81,64 @@ beforeEach(() => {
 describe('PATCH /system-settings/approval-copy', () => {
   it('refuse un utilisateur sans la permission tickets.assign', async () => {
     prisma.permissionGroup.findMany.mockResolvedValue([{ permissions: ['tickets.view'] }]);
-    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmail: 'suivi@x.ci' } });
+    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmails: ['suivi@x.ci'] } });
     expect(res.statusCode).toBe(403);
     expect(prisma.systemSettings.update).not.toHaveBeenCalled();
   });
 
-  it('accepte un HOTLINE porteur de tickets.assign (sans automation.manage)', async () => {
-    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmail: ' Suivi@X.ci ' } });
+  it('enregistre plusieurs adresses (normalisées, dédoublonnées)', async () => {
+    const res = await invoke({
+      user: HOTLINE,
+      body: { approvalCopyEmails: ['Suivi@X.ci', ' boite@x.ci ', 'suivi@x.ci', ''] },
+    });
     expect(res.statusCode).toBe(200);
     expect(prisma.systemSettings.update).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: { approvalCopyEmail: 'suivi@x.ci' },
+      data: { approvalCopyEmails: ['suivi@x.ci', 'boite@x.ci'] },
     });
-    expect(res.body.approvalCopyEmail).toBe('suivi@x.ci');
+    expect(res.body.approvalCopyEmails).toEqual(['suivi@x.ci', 'boite@x.ci']);
     expect(cacheStore.clear).toHaveBeenCalled();
     expect(auditLog).toHaveBeenCalledWith(
       'SYSTEM_SETTINGS_UPDATED',
-      expect.objectContaining({ metadata: expect.objectContaining({ values: { approvalCopyEmail: 'suivi@x.ci' } }) }),
+      expect.objectContaining({
+        metadata: expect.objectContaining({ values: { approvalCopyEmails: ['suivi@x.ci', 'boite@x.ci'] } }),
+      }),
     );
   });
 
-  it('rejette une adresse invalide sans toucher au réglage', async () => {
-    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmail: 'pas-un-email' } });
+  it('rejette une liste contenant une adresse invalide', async () => {
+    const res = await invoke({
+      user: HOTLINE,
+      body: { approvalCopyEmails: ['ok@x.ci', 'pas-un-email'] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toContain('pas-un-email');
+    expect(prisma.systemSettings.update).not.toHaveBeenCalled();
+  });
+
+  it('refuse plus de 20 adresses', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `user${i}@x.ci`);
+    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmails: many } });
     expect(res.statusCode).toBe(400);
     expect(prisma.systemSettings.update).not.toHaveBeenCalled();
   });
 
-  it('permet de retirer l’adresse (null)', async () => {
-    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmail: null } });
+  it('permet de vider la liste', async () => {
+    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmails: [] } });
     expect(res.statusCode).toBe(200);
     expect(prisma.systemSettings.update).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: { approvalCopyEmail: null },
+      data: { approvalCopyEmails: [] },
     });
-    expect(res.body.approvalCopyEmail).toBeNull();
+    expect(res.body.approvalCopyEmails).toEqual([]);
+  });
+
+  it('accepte encore l’ancien champ scalaire approvalCopyEmail', async () => {
+    const res = await invoke({ user: HOTLINE, body: { approvalCopyEmail: ' Ancien@X.ci ' } });
+    expect(res.statusCode).toBe(200);
+    expect(prisma.systemSettings.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { approvalCopyEmails: ['ancien@x.ci'] },
+    });
   });
 });

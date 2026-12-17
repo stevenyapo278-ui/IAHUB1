@@ -1,6 +1,22 @@
 {
-  "currentVersion": "1.17.2",
+  "currentVersion": "1.18.0",
   "releases": [
+    {
+      "version": "1.18.0",
+      "date": "2026-12-17",
+      "title": "Validation : plusieurs adresses en copie",
+      "summary": "Les échanges de validation hiérarchique (demande au supérieur et notification de décision) peuvent désormais mettre plusieurs adresses en copie, dans le même fil de conversation. Les adresses déjà configurées sont conservées automatiquement.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Paramètres > Types de demande : ajoutez autant d'adresses que nécessaire (jusqu'à 20) en copie des demandes de validation et de leur décision — tapez une adresse puis Entrée, ou collez plusieurs adresses séparées par des virgules. Chaque adresse se retire d'un clic."
+        },
+        {
+          "type": "improve",
+          "text": "Toutes les adresses en copie restent dans la même conversation : l'e-mail au supérieur et la notification de décision partent dans le même fil, et les copies s'appliquent aux deux messages."
+        }
+      ]
+    },
     {
       "version": "1.17.2",
       "date": "2026-12-17",

@@ -269,7 +269,6 @@ router.patch(
     body('dailySummaryTime').optional().matches(/^([01]\d|2[0-3]):([0-5]\d)$/),
     body('dailySummaryRecipients').optional().isArray(),
     body('dailySummaryRecipients.*').optional().isEmail(),
-    body('approvalCopyEmail').optional({ nullable: true }).isEmail(),
     body('ticketCreationEmailEnabled').optional().isBoolean(),
     body('ticketCreationEmailRecipients').optional().isArray(),
     body('ticketCreationEmailRecipients.*').optional().isEmail(),
@@ -336,7 +335,6 @@ router.patch(
     if (req.body.dailySummaryTime !== undefined) data.dailySummaryTime = req.body.dailySummaryTime;
     if (req.body.dailySummaryRecipients !== undefined) data.dailySummaryRecipients = req.body.dailySummaryRecipients;
     if (req.body.ticketCreationEmailEnabled !== undefined) data.ticketCreationEmailEnabled = req.body.ticketCreationEmailEnabled;
-    if (req.body.approvalCopyEmail !== undefined) data.approvalCopyEmail = req.body.approvalCopyEmail ? String(req.body.approvalCopyEmail).trim().toLowerCase() : null;
     if (req.body.ticketCreationEmailRecipients !== undefined) data.ticketCreationEmailRecipients = req.body.ticketCreationEmailRecipients;
     if (req.body.notifyTechnicianOnAssignment !== undefined) data.notifyTechnicianOnAssignment = req.body.notifyTechnicianOnAssignment;
     if (req.body.emailFailureNotificationEmail !== undefined) data.emailFailureNotificationEmail = req.body.emailFailureNotificationEmail || null;
@@ -380,27 +378,44 @@ router.patch(
   }
 );
 
-// ── Copie de suivi des validations hiérarchiques ─────────────────────────────
+// ── Copies de suivi des validations hiérarchiques ───────────────────────────
 // Réglage saisi dans Paramètres > Types de demande (permission « tickets.assign »,
 // celle qui ouvre l'onglet) : un gestionnaire de types de demande sans la permission
 // « Automatisation » voyait le champ mais recevait 403 sur le PATCH global.
-// L'adresse est ajoutée en copie de l'e-mail de demande ET de la notification de
-// décision, tous deux dans le même fil de conversation.
+// Les adresses sont ajoutées en copie de l'e-mail de demande ET de la notification
+// de décision, tous deux dans le même fil de conversation. Plusieurs adresses
+// possibles (plafond 20).
+const COPY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 router.patch(
   '/approval-copy',
   requirePermission('tickets.assign', ['ADMIN']),
-  [body('approvalCopyEmail').optional({ nullable: true }).trim().isEmail()],
+  [
+    body('approvalCopyEmails').optional().isArray({ max: 20 }),
+    body('approvalCopyEmails.*').optional().isString(),
+    // Ancien champ scalaire conservé en lecture pour compatibilité.
+    body('approvalCopyEmail').optional({ nullable: true }).isString(),
+  ],
   async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
+    const rawList = req.body.approvalCopyEmails !== undefined
+      ? req.body.approvalCopyEmails
+      : (req.body.approvalCopyEmail ? [req.body.approvalCopyEmail] : []);
+    const emails = [...new Set(
+      (Array.isArray(rawList) ? rawList : [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter(Boolean)
+    )];
+    const invalid = emails.filter((e) => !COPY_EMAIL_RE.test(e));
+    if (invalid.length > 0) {
+      return res.status(400).json({ error: `Adresse e-mail invalide : ${invalid.join(', ')}` });
+    }
+
     await getOrCreateSettings();
-    const email = req.body.approvalCopyEmail
-      ? String(req.body.approvalCopyEmail).trim().toLowerCase()
-      : null;
     const updated = await prisma.systemSettings.update({
       where: { id: 1 },
-      data: { approvalCopyEmail: email },
+      data: { approvalCopyEmails: emails },
     });
     cacheStore.clear();
 
@@ -408,8 +423,8 @@ router.patch(
       actor: req.user,
       targetType: 'SystemSettings',
       targetId: 1,
-      targetLabel: 'Copie des mails de validation',
-      metadata: { changedFields: ['approvalCopyEmail'], values: { approvalCopyEmail: email } },
+      targetLabel: 'Copies des mails de validation',
+      metadata: { changedFields: ['approvalCopyEmails'], values: { approvalCopyEmails: emails } },
     }).catch(() => {});
 
     return res.json(updated);
