@@ -3,6 +3,17 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.21.0 — 2026-12-17
+
+**Exports : dates d'approbation et de résolution**
+
+Les exports de tickets affichent désormais la date d'approbation à côté de la date de résolution, pour suivre le délai entre validation et traitement. La date d'approbation est aussi disponible comme colonne et comme filtre de période dans le tableau personnalisé du tableau de bord.
+
+### Nouveautés
+
+- Export des tickets (XLSX, CSV et JSON) : nouvelle colonne « Approuvé le », placée juste avant « Résolu le ». Les deux dates permettent de mesurer le délai entre l'approbation et la résolution.
+- Tableau personnalisé du tableau de bord : ajout du champ « Approuvé le » (colonnes, regroupements, tri et période), en complément de « Résolu le » et « Clôturé le ».
+
 ## 1.20.0 — 2026-12-17
 
 **Exports et stats : résolveur, escalades et rapports d'intervention**

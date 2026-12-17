@@ -484,6 +484,7 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
     teamId: true,
     locationName: true,
     createdAt: true,
+    approvedAt: true,
     solvedAt: true,
     closedAt: true,
     escalationLevel: true,

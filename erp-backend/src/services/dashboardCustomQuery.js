@@ -125,6 +125,10 @@ const FIELDS = {
     label: 'Créé le', type: 'date', group: 'Dates', groupable: true,
     dbCols: ['createdAt'], value: (t) => t.createdAt,
   },
+  approvedAt: {
+    label: 'Approuvé le', type: 'date', group: 'Dates', groupable: true,
+    dbCols: ['approvedAt'], value: (t) => t.approvedAt,
+  },
   updatedAt: {
     label: 'Mis à jour le', type: 'date', group: 'Dates', groupable: true,
     dbCols: ['updatedAt'], value: (t) => t.updatedAt,
@@ -197,7 +201,7 @@ const DEFAULT_COLUMNS = ['id', 'title', 'priority', 'status', 'teamName', 'assig
 // Colonnes triables côté base (le reste — valeurs calculées — est trié sur la page)
 const SORTABLE_DB = new Set([
   'id', 'title', 'status', 'priority', 'type', 'category', 'locationName', 'source',
-  'origin', 'urgency', 'impact', 'createdAt', 'updatedAt', 'solvedAt', 'closedAt',
+  'origin', 'urgency', 'impact', 'createdAt', 'approvedAt', 'updatedAt', 'solvedAt', 'closedAt',
   'dueDate', 'firstResponseAt', 'slaResolutionDueAt', 'csatScore', 'escalationLevel',
   'aiProcessed',
 ]);
@@ -281,7 +285,7 @@ function buildWhere(query, user) {
   }
 
   // Période : jours glissants ou dates explicites, sur la date de référence choisie
-  const dateField = ['createdAt', 'solvedAt', 'closedAt', 'updatedAt'].includes(query.dateField)
+  const dateField = ['createdAt', 'approvedAt', 'solvedAt', 'closedAt', 'updatedAt'].includes(query.dateField)
     ? query.dateField
     : 'createdAt';
   let since = null;
@@ -308,7 +312,9 @@ function buildWhere(query, user) {
     where[dateField] = range;
     // Les colonnes de résolution/clôture nulles ne matchent jamais : on le dit
     // explicitement pour que `solvedAt >= X` ne renvoie pas les tickets non résolus.
-    if (dateField === 'solvedAt' || dateField === 'closedAt') where[dateField] = { ...range, not: null };
+    if (dateField === 'approvedAt' || dateField === 'solvedAt' || dateField === 'closedAt') {
+      where[dateField] = { ...range, not: null };
+    }
   }
 
   // Statuts : groupe (ouverts/fermés) ou statuts précis

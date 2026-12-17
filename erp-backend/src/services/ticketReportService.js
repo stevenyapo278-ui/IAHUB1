@@ -11,7 +11,7 @@ const REPORT_SELECT = {
   id: true, title: true, status: true, priority: true, category: true, type: true,
   source: true, sourceSubject: true, requesterId: true, assignedToId: true, teamId: true,
   locationName: true,
-  createdAt: true, solvedAt: true, closedAt: true,
+  createdAt: true, approvedAt: true, solvedAt: true, closedAt: true,
   escalationLevel: true, escalatedAt: true,
   slaResponseDueAt: true, slaResolutionDueAt: true, slaBreachedAt: true, firstResponseAt: true,
   aiProcessed: true, approvalStatus: true,
@@ -640,6 +640,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: 'Équipe', key: 'team', width: 20 },
     { header: 'Lieu', key: 'location', width: 18 },
     { header: 'Créé le', key: 'createdAt', width: 18 },
+    { header: 'Approuvé le', key: 'approvedAt', width: 18 },
     { header: 'Résolu le', key: 'solvedAt', width: 18 },
     { header: 'Résolu par', key: 'resolvedBy', width: 30 },
     { header: 'Fermé le', key: 'closedAt', width: 18 },
@@ -667,7 +668,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     ...extras.map(({ key, header, width }) => ({ header, key, width })),
   ];
   for (const col of [
-    'createdAt', 'solvedAt', 'closedAt', 'reopenedAt', 'lastEscalatedAt', 'interventionReportLastAt',
+    'createdAt', 'approvedAt', 'solvedAt', 'closedAt', 'reopenedAt', 'lastEscalatedAt', 'interventionReportLastAt',
     'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt',
   ]) {
     sheet.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
@@ -693,6 +694,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
       team: t.team?.name || '',
       location: t.locationName || '',
       createdAt: t.createdAt,
+      approvedAt: t.approvedAt || null,
       solvedAt: t.solvedAt,
       resolvedBy: t.resolvedByLabel || t.resolvedBy?.label || '',
       closedAt: t.closedAt,
@@ -744,7 +746,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   );
   const header = [
     'id', 'titre', 'statut', 'priorite', 'categorie', 'sous_categorie', 'type', 'source',
-    'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'resolu_le', 'resolu_par', 'ferme_le',
+    'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'approuve_le', 'resolu_le', 'resolu_par', 'ferme_le',
     'resolu_puis_rouvert', 'date_reouverture', 'nombre_reouvertures',
     'escalade', 'nombre_escalades', 'derniere_escalade_le', 'escalade_par',
     'escalade_de', 'escalade_vers', 'motif_escalade', 'historique_escalades',
@@ -764,7 +766,9 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
       t.requester?.fullName ? `${t.requester.fullName} (${t.requester.email})` : (t.requester?.email || ''),
       ...techCells,
       t.team?.name || '',
-      t.locationName || '', t.createdAt?.toISOString() || '', t.solvedAt?.toISOString() || '',
+      t.locationName || '', t.createdAt?.toISOString() || '',
+      t.approvedAt ? new Date(t.approvedAt).toISOString() : '',
+      t.solvedAt?.toISOString() || '',
       cell(t.resolvedByLabel || t.resolvedBy?.label || ''),
       t.closedAt?.toISOString() || '', t.resolvedThenReopened ? 'Oui' : 'Non',
       t.reopenedAt?.toISOString() || '', t.reopenedCount || 0,

@@ -218,7 +218,7 @@ describe('describeFilters — résumé affiché avant confirmation', () => {
 function buildTicket(overrides = {}) {
   return {
     id: 123, title: 'Ticket de test', status: 'OPEN', priority: 'P2', category: 'Système',
-    type: 'incident', source: 'CHATBOT', createdAt: new Date(), solvedAt: null, closedAt: null,
+    type: 'incident', source: 'CHATBOT', createdAt: new Date(), approvedAt: null, solvedAt: null, closedAt: null,
     slaResponseDueAt: null, slaResolutionDueAt: null, slaBreachedAt: null, firstResponseAt: null,
     aiProcessed: true, approvalStatus: null,
     requester: { email: 'user@prosuma.ci', fullName: 'Jean Test', avatarUrl: null },
@@ -503,6 +503,33 @@ describe('résolution, escalades et rapports d\'intervention — colonnes d\'exp
     const [header, line] = csv.split('\n');
     expect(header.split(';')).toContain('resolu_par');
     expect(line).toContain('"Tech Test (tech@prosuma.ci)"');
+  });
+
+  it('exporte la date d\'approbation et la date de résolution', async () => {
+    const approvedAt = new Date('2026-09-30T09:00:00.000Z');
+    const solvedAt = new Date('2026-10-01T10:00:00.000Z');
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+
+    const ticket = buildTicket({ status: 'SOLVED', approvalStatus: 'APPROVED', approvedAt, solvedAt });
+    const buffer = await buildTicketsXlsxBuffer([ticket]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    const row = sheet.getRow(2).values;
+    expect(headers).toContain('Approuvé le');
+    expect(headers).toContain('Résolu le');
+    expect(row[headers.indexOf('Approuvé le') + 1]).toEqual(approvedAt);
+    expect(row[headers.indexOf('Résolu le') + 1]).toEqual(solvedAt);
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'SOLVED', approvalStatus: 'APPROVED', approvedAt, solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toEqual(expect.arrayContaining(['approuve_le', 'resolu_le']));
+    expect(line).toContain('2026-09-30T09:00:00.000Z');
+    expect(line).toContain('2026-10-01T10:00:00.000Z');
   });
 
   it('retombe sur le technicien unique quand l\'historique est absent', async () => {
