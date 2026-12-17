@@ -23,6 +23,9 @@ const DEFAULT_SLA_ADVANCED_CONFIG = {
   businessDays: [1, 2, 3, 4, 5], // 0 = dimanche … 6 = samedi
   startTime: '08:00',
   endTime: '17:00',
+  // Horaires spécifiques par jour (optionnel) : { "1": { startTime: "08:00", endTime: "17:00" } }.
+  // Un jour sans entrée utilise la plage globale startTime/endTime.
+  daySchedules: {},
   holidays: [], // dates locales "YYYY-MM-DD"
 };
 
@@ -80,6 +83,7 @@ function parseSlaAdvanced(raw) {
     businessDays: [...base.businessDays],
     startTime: base.startTime,
     endTime: base.endTime,
+    daySchedules: {},
     holidays: [],
   };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
@@ -98,6 +102,22 @@ function parseSlaAdvanced(raw) {
 
   if (TIME_OF_DAY_RE.test(String(raw.startTime || ''))) result.startTime = raw.startTime;
   if (TIME_OF_DAY_RE.test(String(raw.endTime || ''))) result.endTime = raw.endTime;
+
+  if (raw.daySchedules && typeof raw.daySchedules === 'object' && !Array.isArray(raw.daySchedules)) {
+    const schedules = {};
+    for (const [key, value] of Object.entries(raw.daySchedules)) {
+      const day = Number(key);
+      if (!Number.isInteger(day) || day < 0 || day > 6) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      if (!TIME_OF_DAY_RE.test(String(value.startTime || ''))) continue;
+      if (!TIME_OF_DAY_RE.test(String(value.endTime || ''))) continue;
+      const start = parseTimeOfDay(value.startTime, null);
+      const end = parseTimeOfDay(value.endTime, null);
+      if (!start || !end || start.hours * 60 + start.minutes >= end.hours * 60 + end.minutes) continue;
+      schedules[String(day)] = { startTime: value.startTime, endTime: value.endTime };
+    }
+    result.daySchedules = schedules;
+  }
 
   if (Array.isArray(raw.holidays)) {
     result.holidays = [...new Set(
@@ -183,8 +203,8 @@ function computeBusinessDeadline(start, hours, config) {
   if (!(hours > 0)) return null;
   if (!cfg.enabled) return addHours(from, hours);
 
-  const open = parseTimeOfDay(cfg.startTime, { hours: 8, minutes: 0 });
-  const close = parseTimeOfDay(cfg.endTime, { hours: 17, minutes: 0 });
+  const defaultOpen = parseTimeOfDay(cfg.startTime, { hours: 8, minutes: 0 });
+  const defaultClose = parseTimeOfDay(cfg.endTime, { hours: 17, minutes: 0 });
   const businessDays = new Set(cfg.businessDays);
   const holidays = new Set(cfg.holidays);
 
@@ -194,6 +214,10 @@ function computeBusinessDeadline(start, hours, config) {
   // Garde-fou : 10 ans de jours ouvrables, largement au-delà de tout seuil réaliste.
   for (let guard = 0; guard < 3660 && remainingMs > 0; guard += 1) {
     const parts = getZonedParts(cursor, cfg.timezone);
+    // Horaires propres au jour s'ils existent, sinon plage globale.
+    const daySchedule = cfg.daySchedules?.[String(parts.weekday)];
+    const open = daySchedule ? parseTimeOfDay(daySchedule.startTime, defaultOpen) : defaultOpen;
+    const close = daySchedule ? parseTimeOfDay(daySchedule.endTime, defaultClose) : defaultClose;
     const opensAt = zonedTimeToUtc(parts.year, parts.month, parts.day, open.hours, open.minutes, cfg.timezone);
     const closesAt = zonedTimeToUtc(parts.year, parts.month, parts.day, close.hours, close.minutes, cfg.timezone);
     const isWorkingDay = businessDays.has(parts.weekday) && !holidays.has(formatHolidayKey(parts));

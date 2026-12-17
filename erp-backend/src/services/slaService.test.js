@@ -319,6 +319,7 @@ describe('parseSlaAdvanced — configuration du moteur avancé', () => {
       businessDays: [1, 3, 5],
       startTime: '09:30',
       endTime: '18:00',
+      daySchedules: {},
       holidays: ['2027-01-01'],
     });
   });
@@ -329,6 +330,22 @@ describe('parseSlaAdvanced — configuration du moteur avancé', () => {
     expect(parsed.startTime).toBe('08:00');
     expect(parsed.endTime).toBe('17:00');
     expect(parsed.businessDays).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('accepte des horaires différents par jour et ignore les entrées invalides', () => {
+    const parsed = parseSlaAdvanced({
+      enabled: true,
+      daySchedules: {
+        1: { startTime: '07:30', endTime: '12:00' },
+        6: { startTime: '09:00', endTime: '13:00' },
+        9: { startTime: '08:00', endTime: '17:00' },
+        2: { startTime: '18:00', endTime: '08:00' },
+      },
+    });
+    expect(parsed.daySchedules).toEqual({
+      1: { startTime: '07:30', endTime: '12:00' },
+      6: { startTime: '09:00', endTime: '13:00' },
+    });
   });
 });
 
@@ -396,6 +413,24 @@ describe('computeSlaDeadlines — moteur avancé (heures ouvrées)', () => {
     });
     expect(slaResponseDueAt.toISOString()).toBe('2026-08-17T07:00:00.000Z');
     expect(slaResolutionDueAt.toISOString()).toBe('2026-08-17T10:00:00.000Z');
+  });
+
+  it('utilise les horaires propres à chaque jour quand ils sont définis', () => {
+    const start = new Date('2026-08-17T11:00:00Z'); // lundi
+    const { slaResponseDueAt } = computeSlaDeadlines({
+      start,
+      priority: 'P2', // 2 h de réponse
+      slaHours: null,
+      slaAdvanced: {
+        ...advanced,
+        daySchedules: {
+          1: { startTime: '08:00', endTime: '12:00' }, // lundi : 4 h
+          2: { startTime: '08:00', endTime: '17:00' }, // mardi : 9 h
+        },
+      },
+    });
+    // lundi 11:00 → 12:00 (1 h), puis mardi 08:00 → 09:00 (1 h)
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-18T09:00:00.000Z');
   });
 
   it('conserve le calcul calendaire quand le moteur avancé est désactivé', () => {

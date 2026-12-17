@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.24.0 — 2026-12-17
+
+**SLA avancé : horaires personnalisables jour par jour**
+
+Le moteur SLA avancé se configure désormais jour par jour : chaque journée ouvrée peut avoir ses propres heures d'ouverture, avec gestion des jours fériés sous forme de puces et calcul immédiat du volume hebdomadaire. L'interface de réglage a été entièrement redessinée.
+
+### Nouveautés
+
+- Horaires personnalisables pour chaque jour : activez ou désactivez un jour et définissez ses propres heures de début et de fin (par exemple lundi–jeudi 08:00–17:00 et vendredi 08:00–12:00).
+- Jours fériés : ajout via un sélecteur de date et affichage sous forme de puces supprimables, avec libellé lisible en français.
+
+### Améliorations
+
+- Nouvelle interface du moteur SLA : en-tête avec statut actif/inactif, sélecteur de fuseau horaire, volume hebdomadaire calculé en direct, lignes de jours claires et cartes de seuils par priorité avec code couleur.
+
 ## 1.23.0 — 2026-12-17
 
 **Moteur SLA avancé avec horaires ouvrés**

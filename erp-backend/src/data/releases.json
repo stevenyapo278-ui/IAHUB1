@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.23.0",
+  "currentVersion": "1.24.0",
   "releases": [
+    {
+      "version": "1.24.0",
+      "date": "2026-12-17",
+      "title": "SLA avancé : horaires personnalisables jour par jour",
+      "summary": "Le moteur SLA avancé se configure désormais jour par jour : chaque journée ouvrée peut avoir ses propres heures d'ouverture, avec gestion des jours fériés sous forme de puces et calcul immédiat du volume hebdomadaire. L'interface de réglage a été entièrement redessinée.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Horaires personnalisables pour chaque jour : activez ou désactivez un jour et définissez ses propres heures de début et de fin (par exemple lundi–jeudi 08:00–17:00 et vendredi 08:00–12:00)."
+        },
+        {
+          "type": "improve",
+          "text": "Nouvelle interface du moteur SLA : en-tête avec statut actif/inactif, sélecteur de fuseau horaire, volume hebdomadaire calculé en direct, lignes de jours claires et cartes de seuils par priorité avec code couleur."
+        },
+        {
+          "type": "feat",
+          "text": "Jours fériés : ajout via un sélecteur de date et affichage sous forme de puces supprimables, avec libellé lisible en français."
+        }
+      ]
+    },
     {
       "version": "1.23.0",
       "date": "2026-12-17",

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { X } from 'lucide-react';
 import api from '../../api/client';
 import Toggle from '../../components/Toggle';
 import { Component } from 'react';
@@ -306,7 +307,7 @@ export default function AdvancedTab() {
           calculées à la création du ticket et recalculées à chaque changement de priorité. Une
           valeur de 0 désactive le SLA pour cette priorité. Un dépassement déclenche une alerte
           (notification + email au technicien assigné). Activez le moteur avancé pour ne compter
-          que les heures ouvrées (par défaut lundi–vendredi, 08:00–17:00).
+          que les heures ouvrées, avec des horaires personnalisables jour par jour.
         </p>
 
         <SectionErrorBoundary label="Seuils SLA">
@@ -471,6 +472,7 @@ const DEFAULT_SLA_ADVANCED_CONFIG = {
   businessDays: [1, 2, 3, 4, 5],
   startTime: '08:00',
   endTime: '17:00',
+  daySchedules: {},
   holidays: [],
 };
 
@@ -485,13 +487,13 @@ const SLA_TIMEZONES = [
 ];
 
 const SLA_BUSINESS_DAYS = [
-  { value: 1, label: 'Lun' },
-  { value: 2, label: 'Mar' },
-  { value: 3, label: 'Mer' },
-  { value: 4, label: 'Jeu' },
-  { value: 5, label: 'Ven' },
-  { value: 6, label: 'Sam' },
-  { value: 0, label: 'Dim' },
+  { value: 1, label: 'Lundi', short: 'Lun' },
+  { value: 2, label: 'Mardi', short: 'Mar' },
+  { value: 3, label: 'Mercredi', short: 'Mer' },
+  { value: 4, label: 'Jeudi', short: 'Jeu' },
+  { value: 5, label: 'Vendredi', short: 'Ven' },
+  { value: 6, label: 'Samedi', short: 'Sam' },
+  { value: 0, label: 'Dimanche', short: 'Dim' },
 ];
 
 const PRIORITY_LABELS = {
@@ -501,13 +503,69 @@ const PRIORITY_LABELS = {
   P4: 'P4 — Basse',
 };
 
+const PRIORITY_ACCENTS = {
+  P1: { border: 'border-l-rose-500', chip: 'bg-rose-500/10 text-rose-500 border-rose-500/20' },
+  P2: { border: 'border-l-amber-500', chip: 'bg-amber-500/10 text-amber-500 border-amber-500/20' },
+  P3: { border: 'border-l-sky-500', chip: 'bg-sky-500/10 text-sky-500 border-sky-500/20' },
+  P4: { border: 'border-l-slate-400', chip: 'bg-slate-400/10 text-slate-500 border-slate-400/20' },
+};
+
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function timeToMinutes(value) {
+  const match = TIME_RE.exec(String(value || ''));
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function formatHours(minutes) {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '0 h';
+  const hours = Math.round((minutes / 60) * 10) / 10;
+  return `${hours.toLocaleString('fr-FR')} h`;
+}
+
+function formatHoliday(date) {
+  try {
+    return new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return date;
+  }
+}
+
 function normalizeSlaAdvanced(raw) {
   const stored = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const merged = { ...DEFAULT_SLA_ADVANCED_CONFIG, ...stored };
+
   merged.businessDays = Array.isArray(merged.businessDays) && merged.businessDays.length
-    ? merged.businessDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    ? [...new Set(merged.businessDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))]
     : [...DEFAULT_SLA_ADVANCED_CONFIG.businessDays];
-  merged.holidays = Array.isArray(merged.holidays) ? merged.holidays : [];
+
+  const daySchedules = {};
+  if (stored.daySchedules && typeof stored.daySchedules === 'object' && !Array.isArray(stored.daySchedules)) {
+    for (const [key, value] of Object.entries(stored.daySchedules)) {
+      const day = Number(key);
+      if (!Number.isInteger(day) || day < 0 || day > 6) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      daySchedules[day] = {
+        startTime: TIME_RE.test(String(value.startTime || '')) ? value.startTime : merged.startTime,
+        endTime: TIME_RE.test(String(value.endTime || '')) ? value.endTime : merged.endTime,
+      };
+    }
+  }
+  // Chaque jour ouvré doit disposer d'un horaire affichable.
+  for (const day of merged.businessDays) {
+    if (!daySchedules[day]) {
+      daySchedules[day] = { startTime: merged.startTime, endTime: merged.endTime };
+    }
+  }
+  merged.daySchedules = daySchedules;
+  merged.holidays = Array.isArray(merged.holidays)
+    ? [...new Set(merged.holidays.map(String).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
+    : [];
   return merged;
 }
 
@@ -531,17 +589,66 @@ function SlaThresholdsSection({
     return merged;
   });
   const [advanced, setAdvanced] = useState(() => normalizeSlaAdvanced(slaAdvancedProp));
-  const [holidaysText, setHolidaysText] = useState(() => normalizeSlaAdvanced(slaAdvancedProp).holidays.join('\n'));
+  const [holidayDraft, setHolidayDraft] = useState('');
   const [message, setMessage] = useState('');
   const [recalculating, setRecalculating] = useState(false);
 
-  function toggleBusinessDay(day) {
+  const busy = saving || recalculating;
+
+  function setDayEnabled(day, enabled) {
     setAdvanced((current) => {
-      const selected = new Set(current.businessDays);
-      if (selected.has(day)) selected.delete(day);
-      else selected.add(day);
-      return { ...current, businessDays: [...selected].sort((a, b) => a - b) };
+      const businessDays = enabled
+        ? [...new Set([...current.businessDays, day])].sort((a, b) => a - b)
+        : current.businessDays.filter((value) => value !== day);
+      const daySchedules = { ...current.daySchedules };
+      if (enabled && !daySchedules[day]) {
+        daySchedules[day] = { startTime: current.startTime, endTime: current.endTime };
+      }
+      if (!enabled) delete daySchedules[day];
+      return { ...current, businessDays, daySchedules };
     });
+  }
+
+  function setDayTime(day, field, value) {
+    setAdvanced((current) => ({
+      ...current,
+      daySchedules: {
+        ...current.daySchedules,
+        [day]: { ...(current.daySchedules[day] || { startTime: current.startTime, endTime: current.endTime }), [field]: value },
+      },
+    }));
+  }
+
+  function dayMinutes(day) {
+    const schedule = advanced.daySchedules[day];
+    if (!schedule) return 0;
+    const start = timeToMinutes(schedule.startTime);
+    const end = timeToMinutes(schedule.endTime);
+    if (start == null || end == null || end <= start) return 0;
+    return end - start;
+  }
+
+  const weeklyMinutes = advanced.businessDays.reduce((sum, day) => sum + dayMinutes(day), 0);
+
+  function addHoliday() {
+    setError('');
+    setMessage('');
+    const value = holidayDraft.trim();
+    if (!value) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      setError('Date fériée invalide : utilisez le sélecteur de date (format AAAA-MM-JJ).');
+      return;
+    }
+    if (advanced.holidays.includes(value)) {
+      setHolidayDraft('');
+      return;
+    }
+    setAdvanced((current) => ({ ...current, holidays: [...current.holidays, value].sort() }));
+    setHolidayDraft('');
+  }
+
+  function removeHoliday(value) {
+    setAdvanced((current) => ({ ...current, holidays: current.holidays.filter((date) => date !== value) }));
   }
 
   async function save() {
@@ -549,23 +656,39 @@ function SlaThresholdsSection({
     setError('');
     setMessage('');
     try {
-      const tokens = holidaysText
-        .split(/[\s,;]+/)
-        .map((token) => token.trim())
-        .filter(Boolean);
-      const invalid = tokens.filter((token) => !/^\d{4}-\d{2}-\d{2}$/.test(token));
-      if (invalid.length > 0) {
-        throw new Error(`Date(s) fériée(s) invalide(s) : ${invalid.join(', ')} — format attendu AAAA-MM-JJ.`);
-      }
       if (advanced.businessDays.length === 0) {
         throw new Error('Sélectionnez au moins un jour ouvré.');
       }
-      const holidays = [...new Set(tokens)].sort();
+      const daySchedules = {};
+      for (const day of advanced.businessDays) {
+        const schedule = advanced.daySchedules[day] || { startTime: advanced.startTime, endTime: advanced.endTime };
+        const start = timeToMinutes(schedule.startTime);
+        const end = timeToMinutes(schedule.endTime);
+        if (start == null || end == null) {
+          throw new Error(`Horaires invalides pour ${SLA_BUSINESS_DAYS.find((d) => d.value === day)?.label || 'un jour'}.`);
+        }
+        if (end <= start) {
+          throw new Error(`Pour ${SLA_BUSINESS_DAYS.find((d) => d.value === day)?.label || 'un jour'}, l'heure de fin doit être après l'heure de début.`);
+        }
+        daySchedules[day] = { startTime: schedule.startTime, endTime: schedule.endTime };
+      }
+      // La plage globale sert de repli pour les jours sans horaire spécifique.
+      const firstSchedule = daySchedules[advanced.businessDays[0]];
       await api.patch('/advanced-settings', {
         slaHours,
-        slaAdvancedConfig: { ...advanced, holidays },
+        slaAdvancedConfig: {
+          ...advanced,
+          startTime: firstSchedule.startTime,
+          endTime: firstSchedule.endTime,
+          daySchedules,
+        },
       });
-      setAdvanced((current) => ({ ...current, holidays }));
+      setAdvanced((current) => ({
+        ...current,
+        startTime: firstSchedule.startTime,
+        endTime: firstSchedule.endTime,
+        daySchedules,
+      }));
       setMessage('Réglages SLA enregistrés.');
     } catch (err) {
       setError(err.response?.data?.error || err.message || "Erreur lors de l'enregistrement des seuils SLA");
@@ -593,30 +716,47 @@ function SlaThresholdsSection({
     }
   }
 
-  const busy = saving || recalculating;
-
   return (
-    <motion.div variants={itemVariants} className="bento-card p-lg space-y-md">
-      <div className="flex flex-wrap items-start justify-between gap-md p-md rounded-xl bg-surface-container-low/40 border border-outline-variant/20">
-        <div className="max-w-2xl">
-          <p className="text-sm font-semibold text-on-surface">Moteur SLA avancé (horaires ouvrés)</p>
-          <p className="text-xs text-on-surface-variant mt-1 leading-relaxed">
-            Lorsqu'il est actif, le temps de réponse et de résolution ne s'écoule que pendant les
-            horaires d'ouverture : les soirs, week-ends et jours fériés sont ignorés. Les échéances
-            sont calculées dans le fuseau horaire choisi.
-          </p>
+    <motion.div variants={itemVariants} className="bento-card overflow-hidden">
+      {/* En-tête du moteur */}
+      <div className="relative p-lg bg-gradient-to-br from-primary/10 via-surface-container-lowest to-indigo-500/5 border-b border-outline-variant/30">
+        <div className="flex flex-wrap items-start justify-between gap-md">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-primary/15 border border-primary/20 text-primary flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined">schedule</span>
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h5 className="font-headline-sm text-headline-sm text-on-surface font-bold">Horaires ouvrés</h5>
+                <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${
+                  advanced.enabled
+                    ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
+                    : 'bg-surface-container-high text-on-surface-variant border-outline-variant/40'
+                }`}>
+                  {advanced.enabled ? 'Actif' : 'Inactif'}
+                </span>
+              </div>
+              <p className="text-xs text-on-surface-variant mt-1 leading-relaxed max-w-2xl">
+                Le SLA ne s'écoule que pendant les plages ci-dessous. Les soirs, week-ends et jours
+                fériés sont ignorés. Chaque jour peut avoir ses propres horaires.
+              </p>
+            </div>
+          </div>
+          <Toggle
+            checked={advanced.enabled}
+            onChange={(value) => setAdvanced((current) => ({ ...current, enabled: value }))}
+            disabled={busy}
+          />
         </div>
-        <Toggle
-          checked={advanced.enabled}
-          onChange={(value) => setAdvanced((current) => ({ ...current, enabled: value }))}
-          disabled={busy}
-        />
       </div>
 
-      {advanced.enabled && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-md p-md rounded-xl border border-outline-variant/30 bg-surface-container-lowest">
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Fuseau horaire</label>
+      <div className="p-lg space-y-lg">
+        {/* Fuseau + volume hebdomadaire */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-md">
+          <div className="md:col-span-2 rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">
+              Fuseau horaire de référence
+            </label>
             <select
               value={advanced.timezone}
               onChange={(e) => setAdvanced((current) => ({ ...current, timezone: e.target.value }))}
@@ -627,122 +767,229 @@ function SlaThresholdsSection({
                 <option key={timezone} value={timezone}>{timezone}</option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Début des heures ouvrées</label>
-            <input
-              type="time"
-              value={advanced.startTime}
-              onChange={(e) => setAdvanced((current) => ({ ...current, startTime: e.target.value }))}
-              disabled={busy}
-              className={`${inputClass} w-full disabled:opacity-50`}
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Fin des heures ouvrées</label>
-            <input
-              type="time"
-              value={advanced.endTime}
-              onChange={(e) => setAdvanced((current) => ({ ...current, endTime: e.target.value }))}
-              disabled={busy}
-              className={`${inputClass} w-full disabled:opacity-50`}
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Jours ouvrés</label>
-            <div className="flex flex-wrap gap-1.5">
-              {SLA_BUSINESS_DAYS.map((day) => {
-                const active = advanced.businessDays.includes(day.value);
-                return (
-                  <button
-                    key={day.value}
-                    type="button"
-                    onClick={() => toggleBusinessDay(day.value)}
-                    disabled={busy}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all disabled:opacity-50 ${
-                      active
-                        ? 'bg-primary text-on-primary border-primary'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant/40 hover:border-primary/40'
-                    }`}
-                  >
-                    {day.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="md:col-span-2 xl:col-span-4">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">
-              Jours fériés (un par ligne, format AAAA-MM-JJ)
-            </label>
-            <textarea
-              rows={3}
-              value={holidaysText}
-              onChange={(e) => setHolidaysText(e.target.value)}
-              disabled={busy}
-              placeholder={'2027-01-01\n2027-04-05'}
-              className={`${inputClass} w-full font-mono text-xs disabled:opacity-50`}
-            />
-            <p className="text-[11px] text-on-surface-variant mt-1">
-              Ces journées ne comptent pas dans le SLA. Laissez vide si vous n'en avez pas.
+            <p className="text-[11px] text-on-surface-variant mt-1.5">
+              Les heures saisies sont interprétées dans ce fuseau.
             </p>
           </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-md">
-        {Object.keys(DEFAULT_SLA_HOURS).map((priority) => (
-          <div key={priority} className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4">
-            <div className="font-headline-sm text-headline-sm text-on-surface font-bold mb-3">{PRIORITY_LABELS[priority]}</div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Réponse (heures)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={720}
-                  value={slaHours[priority].response}
-                  onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], response: Math.max(0, Number(e.target.value) || 0) } }))}
-                  disabled={busy}
-                  className={`${inputClass} w-full disabled:opacity-50`}
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Résolution (heures)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={2160}
-                  value={slaHours[priority].resolution}
-                  onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], resolution: Math.max(0, Number(e.target.value) || 0) } }))}
-                  disabled={busy}
-                  className={`${inputClass} w-full disabled:opacity-50`}
-                />
-              </div>
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[20px]">avg_pace</span>
+            </div>
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">Volume hebdomadaire</div>
+              <div className="text-xl font-bold text-on-surface leading-tight">{formatHours(weeklyMinutes)}</div>
+              <div className="text-[11px] text-on-surface-variant">{advanced.businessDays.length} jour(s) ouvré(s)</div>
             </div>
           </div>
-        ))}
-      </div>
+        </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <motion.button
-          whileTap={{ scale: 0.97 }}
-          onClick={save}
-          disabled={busy}
-          className="px-4 py-2 rounded-xl bg-primary text-on-primary font-bold text-body-sm hover:opacity-90 transition-all disabled:opacity-50 cursor-pointer"
-        >
-          {saving ? 'Enregistrement...' : 'Enregistrer les seuils SLA'}
-        </motion.button>
-        <motion.button
-          whileTap={{ scale: 0.97 }}
-          onClick={recalculate}
-          disabled={busy}
-          className="px-4 py-2 rounded-xl bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 font-bold text-body-sm transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
-        >
-          <span className="material-symbols-outlined text-[18px]">restart_alt</span>
-          {recalculating ? 'Recalcul en cours...' : 'Recalculer les tickets existants'}
-        </motion.button>
-        {message && <span className="text-xs font-medium text-on-surface-variant">{message}</span>}
+        {/* Jours et horaires */}
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+              Jours et horaires d'ouverture
+            </label>
+            <span className="text-[11px] text-on-surface-variant">Heure locale du fuseau sélectionné</span>
+          </div>
+          <div className="space-y-2">
+            {SLA_BUSINESS_DAYS.map((day) => {
+              const enabled = advanced.businessDays.includes(day.value);
+              const schedule = advanced.daySchedules[day.value] || {
+                startTime: advanced.startTime,
+                endTime: advanced.endTime,
+              };
+              const minutes = dayMinutes(day.value);
+              return (
+                <div
+                  key={day.value}
+                  className={`flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl border transition-all duration-200 ${
+                    enabled
+                      ? 'bg-surface-container-lowest border-outline-variant/40'
+                      : 'bg-surface-container-low/30 border-transparent'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 sm:w-48 shrink-0">
+                    <Toggle
+                      checked={enabled}
+                      onChange={(value) => setDayEnabled(day.value, value)}
+                      disabled={busy}
+                    />
+                    <div className="min-w-0">
+                      <div className={`text-sm font-semibold ${enabled ? 'text-on-surface' : 'text-on-surface-variant'}`}>
+                        {day.label}
+                      </div>
+                      <div className="text-[11px] text-on-surface-variant">
+                        {enabled ? (minutes > 0 ? `${formatHours(minutes)} ouvrées` : 'Horaires à définir') : 'Fermé'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-1">
+                    <input
+                      type="time"
+                      value={schedule.startTime}
+                      onChange={(e) => setDayTime(day.value, 'startTime', e.target.value)}
+                      disabled={!enabled || busy}
+                      aria-label={`Heure de début — ${day.label}`}
+                      className={`${inputClass} w-full sm:w-32 disabled:opacity-40`}
+                    />
+                    <span className="text-on-surface-variant text-sm shrink-0">→</span>
+                    <input
+                      type="time"
+                      value={schedule.endTime}
+                      onChange={(e) => setDayTime(day.value, 'endTime', e.target.value)}
+                      disabled={!enabled || busy}
+                      aria-label={`Heure de fin — ${day.label}`}
+                      className={`${inputClass} w-full sm:w-32 disabled:opacity-40`}
+                    />
+                    <span className={`ml-auto text-xs font-semibold tabular-nums shrink-0 ${enabled ? 'text-on-surface' : 'text-on-surface-variant/60'}`}>
+                      {enabled ? formatHours(minutes) : '—'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Jours fériés */}
+        <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold text-on-surface flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px] text-primary">event_busy</span>
+                Jours fériés
+              </div>
+              <p className="text-[11px] text-on-surface-variant mt-0.5">
+                Ces dates ne comptent pas dans le SLA.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={holidayDraft}
+                onChange={(e) => setHolidayDraft(e.target.value)}
+                disabled={busy}
+                className={`${inputClass} disabled:opacity-50`}
+              />
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={addHoliday}
+                disabled={busy || !holidayDraft}
+                className="px-3 py-2 rounded-xl bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 font-semibold text-xs transition-all disabled:opacity-40 flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                Ajouter
+              </motion.button>
+            </div>
+          </div>
+          {advanced.holidays.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {advanced.holidays.map((date) => (
+                <span
+                  key={date}
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 text-xs font-semibold"
+                >
+                  <span className="material-symbols-outlined text-[14px]">event</span>
+                  {formatHoliday(date)}
+                  <button
+                    type="button"
+                    onClick={() => removeHoliday(date)}
+                    disabled={busy}
+                    aria-label={`Retirer le jour férié ${date}`}
+                    className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-primary/20 transition-colors disabled:opacity-40"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[11px] text-on-surface-variant italic">Aucun jour férié configuré.</p>
+          )}
+        </div>
+
+        {/* Seuils par priorité */}
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+              Seuils SLA par priorité
+            </label>
+            <span className="text-[11px] text-on-surface-variant">
+              {advanced.enabled ? 'Heures ouvrées' : 'Heures calendaires'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-md">
+            {Object.keys(DEFAULT_SLA_HOURS).map((priority) => (
+              <div
+                key={priority}
+                className={`rounded-2xl border border-outline-variant/40 border-l-4 ${PRIORITY_ACCENTS[priority].border} bg-surface-container-lowest p-4`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${PRIORITY_ACCENTS[priority].chip}`}>
+                    {priority}
+                  </span>
+                  <span className="text-[11px] font-semibold text-on-surface-variant">{PRIORITY_LABELS[priority].split('—')[1]?.trim()}</span>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Réponse (heures)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={720}
+                      value={slaHours[priority].response}
+                      onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], response: Math.max(0, Number(e.target.value) || 0) } }))}
+                      disabled={busy}
+                      className={`${inputClass} w-full disabled:opacity-50`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Résolution (heures)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2160}
+                      value={slaHours[priority].resolution}
+                      onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], resolution: Math.max(0, Number(e.target.value) || 0) } }))}
+                      disabled={busy}
+                      className={`${inputClass} w-full disabled:opacity-50`}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center gap-3 pt-md border-t border-outline-variant/40">
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={save}
+            disabled={busy}
+            className="px-4 py-2 rounded-xl btn-gradient font-bold text-body-sm shadow-md shadow-primary/10 transition-all disabled:opacity-50 flex items-center gap-2"
+          >
+            <span className="material-symbols-outlined text-[18px]">save</span>
+            {saving ? 'Enregistrement...' : 'Enregistrer les réglages SLA'}
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.97 }}
+            onClick={recalculate}
+            disabled={busy}
+            className="px-4 py-2 rounded-xl bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 font-semibold text-body-sm transition-all disabled:opacity-50 flex items-center gap-2"
+          >
+            <span className="material-symbols-outlined text-[18px]">restart_alt</span>
+            {recalculating ? 'Recalcul en cours...' : 'Recalculer les tickets existants'}
+          </motion.button>
+          {message && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
+              <span className="material-symbols-outlined text-[16px]">check_circle</span>
+              {message}
+            </span>
+          )}
+        </div>
       </div>
     </motion.div>
   );
