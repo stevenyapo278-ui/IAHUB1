@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.23.0 — 2026-12-17
+
+**Moteur SLA avancé avec horaires ouvrés**
+
+Le moteur SLA dispose d'un mode avancé : les délais de réponse et de résolution ne s'écoulent que pendant les heures ouvrées (lundi–vendredi, 08:00–17:00 par défaut). Fuseau horaire, jours ouvrés et jours fériés sont configurables, et un bouton applique immédiatement la configuration aux tickets existants.
+
+### Nouveautés
+
+- Paramètres > Avancé > Moteur SLA : nouvel interrupteur « Moteur SLA avancé (horaires ouvrés) ». Une fois activé, le temps de réponse et de résolution ne s'écoule que pendant les plages d'ouverture ; les soirs, week-ends et jours fériés sont ignorés.
+- Configuration complète : fuseau horaire, heure de début et de fin, jours ouvrés (lundi à dimanche) et liste des jours fériés. Les valeurs par défaut sont lundi–vendredi, 08:00–17:00, fuseau Africa/Abidjan.
+- Bouton « Recalculer les tickets existants » : applique la configuration SLA courante aux tickets en cours, remplace les échéances déjà calculées et nettoie les dépassements devenus obsolètes.
+
+### Améliorations
+
+- Le rapport d'analyse SLA par technicien utilise le même moteur de calcul (mode simple ou avancé), pour des échéances cohérentes avec les tickets.
+
 ## 1.22.0 — 2026-12-17
 
 **Exports : colonne « Attribué le »**

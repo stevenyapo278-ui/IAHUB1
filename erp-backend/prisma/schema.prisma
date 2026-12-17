@@ -797,6 +797,11 @@ model SystemSettings {
   //     P3: { response: 4, resolution: 24 }, P4: { response: 8, resolution: 72 } }
   // slaMonitorIntervalSeconds = fréquence de détection des dépassements (0 = désactivé)
   slaHours                  Json? // seuils par priorité, ex: {"P1":{"response":1,"resolution":4}}
+  // Moteur SLA avancé (horaires ouvrés) : quand enabled = true, les délais ne
+  // s'écoulent que pendant les plages d'ouverture (jours + heures + fuseau),
+  // hors week-end et jours fériés. Structure :
+  //   { enabled, timezone, businessDays: [1..5], startTime: "08:00", endTime: "17:00", holidays: ["YYYY-MM-DD"] }
+  slaAdvancedConfig         Json?
   slaMonitorIntervalSeconds Int   @default(60)
 
   // Échéances manuelles des tickets — fréquence de détection des dépassements de dueDate (0 = désactivé)

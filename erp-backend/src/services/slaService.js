@@ -5,14 +5,29 @@ const { sendSlaBreachEmail } = require('./emailSender');
 const { runEscalationMonitor } = require('./escalationService');
 
 // Seuils SLA par défaut (en heures), appliqués si SystemSettings.slaHours est vide ou partiel.
-// Simple par conception : un seul seuil de réponse et un seul seuil de résolution par priorité,
-// sans horaires ouvrés ni pauses (choix du plan Phase 1).
+// Un seul seuil de réponse et un seul seuil de résolution par priorité. Le mode simple
+// compte en heures calendaires ; le mode avancé (slaAdvancedConfig.enabled) ne compte
+// que les heures ouvrées.
 const DEFAULT_SLA_HOURS = {
   P1: { response: 1, resolution: 4 },
   P2: { response: 2, resolution: 8 },
   P3: { response: 4, resolution: 24 },
   P4: { response: 8, resolution: 72 },
 };
+
+// Configuration par défaut du moteur avancé : lundi-vendredi, 08:00-17:00, Abidjan (UTC+0).
+// Le mode avancé est désactivé par défaut : aucune régression pour les installations existantes.
+const DEFAULT_SLA_ADVANCED_CONFIG = {
+  enabled: false,
+  timezone: 'Africa/Abidjan',
+  businessDays: [1, 2, 3, 4, 5], // 0 = dimanche … 6 = samedi
+  startTime: '08:00',
+  endTime: '17:00',
+  holidays: [], // dates locales "YYYY-MM-DD"
+};
+
+const TIME_OF_DAY_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const HOLIDAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const ACTIVE_STATUSES = ['NEW', 'OPEN', 'PLANNED', 'PENDING'];
 const CLOSED_STATUSES = ['SOLVED', 'CLOSED'];
@@ -35,15 +50,183 @@ function addHours(date, hours) {
   return new Date(date.getTime() + hours * 3600 * 1000);
 }
 
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function isValidTimeZone(timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone.trim()) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseTimeOfDay(value, fallback) {
+  const match = TIME_OF_DAY_RE.exec(String(value || ''));
+  if (!match) return fallback;
+  return { hours: Number(match[1]), minutes: Number(match[2]) };
+}
+
+// Fusionne/normalise la configuration du moteur avancé. Toute valeur invalide retombe
+// sur le défaut, ce qui évite qu'un réglage corrompu bloque le calcul des échéances.
+function parseSlaAdvanced(raw) {
+  const base = DEFAULT_SLA_ADVANCED_CONFIG;
+  const result = {
+    enabled: base.enabled,
+    timezone: base.timezone,
+    businessDays: [...base.businessDays],
+    startTime: base.startTime,
+    endTime: base.endTime,
+    holidays: [],
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
+
+  if (typeof raw.enabled === 'boolean') result.enabled = raw.enabled;
+  if (isValidTimeZone(raw.timezone)) result.timezone = raw.timezone;
+
+  if (Array.isArray(raw.businessDays)) {
+    const days = [...new Set(
+      raw.businessDays
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )].sort((a, b) => a - b);
+    if (days.length > 0) result.businessDays = days;
+  }
+
+  if (TIME_OF_DAY_RE.test(String(raw.startTime || ''))) result.startTime = raw.startTime;
+  if (TIME_OF_DAY_RE.test(String(raw.endTime || ''))) result.endTime = raw.endTime;
+
+  if (Array.isArray(raw.holidays)) {
+    result.holidays = [...new Set(
+      raw.holidays
+        .map((d) => String(d || '').trim())
+        .filter((d) => HOLIDAY_RE.test(d))
+    )].sort();
+  }
+
+  // Une plage vide ou inversée revient aux horaires par défaut (pas de plage 24 h implicite).
+  const start = parseTimeOfDay(result.startTime, { hours: 8, minutes: 0 });
+  const end = parseTimeOfDay(result.endTime, { hours: 17, minutes: 0 });
+  if (start.hours * 60 + start.minutes >= end.hours * 60 + end.minutes) {
+    result.startTime = base.startTime;
+    result.endTime = base.endTime;
+  }
+
+  return result;
+}
+
+// ── Conversions de fuseau horaire (sans dépendance externe) ──────────────────
+// Retourne les composantes « heure locale » d'un instant dans le fuseau demandé.
+function getZonedParts(date, timeZone) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const parts = {};
+  for (const part of formatter.formatToParts(date)) {
+    if (part.type !== 'literal') parts[part.type] = part.value;
+  }
+  const year = Number(parts.year);
+  const month = Number(parts.month);
+  const day = Number(parts.day);
+  return {
+    year,
+    month,
+    day,
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+  };
+}
+
+// Décalage (ms) entre l'heure locale du fuseau et UTC à cet instant.
+function timeZoneOffsetMs(date, timeZone) {
+  const parts = getZonedParts(date, timeZone);
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return asUtc - (date.getTime() - date.getMilliseconds());
+}
+
+// Convertit une heure murale (année/mois/jour/heure/minute dans le fuseau) en instant UTC.
+function zonedTimeToUtc(year, month, day, hour, minute, timeZone) {
+  const wall = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  let offset = timeZoneOffsetMs(new Date(wall), timeZone);
+  let timestamp = wall - offset;
+  // Deuxième passe : couvre les transitions d'heure d'été où le décalage change.
+  const refined = timeZoneOffsetMs(new Date(timestamp), timeZone);
+  if (refined !== offset) timestamp = wall - refined;
+  return new Date(timestamp);
+}
+
+function startOfNextLocalDay(parts, timeZone) {
+  return zonedTimeToUtc(parts.year, parts.month, parts.day + 1, 0, 0, timeZone);
+}
+
+function formatHolidayKey(parts) {
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+// Ajoute `hours` heures ouvrées à `start`, en sautant les périodes fermées.
+// Fonction pure et testable. `config` = config brute ou normalisée.
+function computeBusinessDeadline(start, hours, config) {
+  const cfg = parseSlaAdvanced(config);
+  const from = start instanceof Date ? start : new Date(start);
+  if (!(hours > 0)) return null;
+  if (!cfg.enabled) return addHours(from, hours);
+
+  const open = parseTimeOfDay(cfg.startTime, { hours: 8, minutes: 0 });
+  const close = parseTimeOfDay(cfg.endTime, { hours: 17, minutes: 0 });
+  const businessDays = new Set(cfg.businessDays);
+  const holidays = new Set(cfg.holidays);
+
+  let remainingMs = hours * 3600 * 1000;
+  let cursor = new Date(from);
+
+  // Garde-fou : 10 ans de jours ouvrables, largement au-delà de tout seuil réaliste.
+  for (let guard = 0; guard < 3660 && remainingMs > 0; guard += 1) {
+    const parts = getZonedParts(cursor, cfg.timezone);
+    const opensAt = zonedTimeToUtc(parts.year, parts.month, parts.day, open.hours, open.minutes, cfg.timezone);
+    const closesAt = zonedTimeToUtc(parts.year, parts.month, parts.day, close.hours, close.minutes, cfg.timezone);
+    const isWorkingDay = businessDays.has(parts.weekday) && !holidays.has(formatHolidayKey(parts));
+
+    if (!isWorkingDay) {
+      cursor = startOfNextLocalDay(parts, cfg.timezone);
+      continue;
+    }
+    if (cursor < opensAt) cursor = opensAt;
+    if (cursor >= closesAt) {
+      cursor = startOfNextLocalDay(parts, cfg.timezone);
+      continue;
+    }
+
+    const availableMs = closesAt.getTime() - cursor.getTime();
+    if (remainingMs <= availableMs) return new Date(cursor.getTime() + remainingMs);
+    remainingMs -= availableMs;
+    cursor = startOfNextLocalDay(parts, cfg.timezone);
+  }
+
+  return cursor;
+}
+
 // Calcule les échéances SLA à partir d'un point de départ et de la priorité.
 // `start` (date d'approbation) prime sur `createdAt` : le SLA ne démarre qu'une fois
 // le ticket approuvé. Fonction pure et testable. Seuil à 0 = SLA désactivé.
-function computeSlaDeadlines({ createdAt, start, priority, slaHours }) {
+// `slaAdvanced` active le décompte en heures ouvrées.
+function computeSlaDeadlines({ createdAt, start, priority, slaHours, slaAdvanced }) {
   const cfg = parseSlaHours(slaHours)[priority] || DEFAULT_SLA_HOURS[priority] || { response: 0, resolution: 0 };
   const from = start || createdAt || new Date();
   return {
-    slaResponseDueAt: cfg.response > 0 ? addHours(from, cfg.response) : null,
-    slaResolutionDueAt: cfg.resolution > 0 ? addHours(from, cfg.resolution) : null,
+    slaResponseDueAt: cfg.response > 0 ? computeBusinessDeadline(from, cfg.response, slaAdvanced) : null,
+    slaResolutionDueAt: cfg.resolution > 0 ? computeBusinessDeadline(from, cfg.resolution, slaAdvanced) : null,
   };
 }
 
@@ -78,7 +261,12 @@ async function applySla(ticket) {
   const start = resolveSlaStart({ approvalStatus, approvedAt, createdAt });
   const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
   const deadlines = start
-    ? computeSlaDeadlines({ start, priority: ticket.priority, slaHours: settings?.slaHours })
+    ? computeSlaDeadlines({
+      start,
+      priority: ticket.priority,
+      slaHours: settings?.slaHours,
+      slaAdvanced: settings?.slaAdvancedConfig,
+    })
     : { slaResponseDueAt: null, slaResolutionDueAt: null };
   // Première réponse déjà donnée : l'échéance de réponse n'a plus lieu d'être.
   if (ticket.firstResponseAt) deadlines.slaResponseDueAt = null;
@@ -211,7 +399,12 @@ async function realignSlaWithApproval() {
   for (const t of candidates) {
     const start = resolveSlaStart(t);
     const deadlines = start
-      ? computeSlaDeadlines({ start, priority: t.priority, slaHours: settings?.slaHours })
+      ? computeSlaDeadlines({
+        start,
+        priority: t.priority,
+        slaHours: settings?.slaHours,
+        slaAdvanced: settings?.slaAdvancedConfig,
+      })
       : { slaResponseDueAt: null, slaResolutionDueAt: null };
     // Première réponse déjà donnée : plus d'échéance de réponse ni de dépassement valable.
     if (t.firstResponseAt) deadlines.slaResponseDueAt = null;
@@ -234,14 +427,72 @@ async function realignSlaWithApproval() {
   return { scannedCount: candidates.length, updatedCount };
 }
 
+// Recalcule en masse les échéances SLA des tickets existants avec la configuration
+// courante (seuils + moteur avancé). Utilisé par le bouton « Recalculer » des
+// paramètres : c'est une reprise de données, donc pas d'événement SLA_UPDATED.
+async function recalculateSlaForTickets({ includeClosed = false } = {}) {
+  const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
+  const now = new Date();
+  const where = { deletedAt: null };
+  if (!includeClosed) where.status = { notIn: CLOSED_STATUSES };
+
+  const tickets = await prisma.ticket.findMany({
+    where,
+    select: {
+      id: true, status: true, priority: true,
+      approvalStatus: true, approvedAt: true, createdAt: true,
+      slaResponseDueAt: true, slaResolutionDueAt: true, slaBreachedAt: true, firstResponseAt: true,
+    },
+  });
+
+  let updatedCount = 0;
+  for (const ticket of tickets) {
+    const start = resolveSlaStart(ticket);
+    const deadlines = start
+      ? computeSlaDeadlines({
+        start,
+        priority: ticket.priority,
+        slaHours: settings?.slaHours,
+        slaAdvanced: settings?.slaAdvancedConfig,
+      })
+      : { slaResponseDueAt: null, slaResolutionDueAt: null };
+    if (ticket.firstResponseAt) deadlines.slaResponseDueAt = null;
+
+    const changed =
+      (ticket.slaResponseDueAt?.getTime() || null) !== (deadlines.slaResponseDueAt?.getTime() || null) ||
+      (ticket.slaResolutionDueAt?.getTime() || null) !== (deadlines.slaResolutionDueAt?.getTime() || null);
+    const breachStale = !!ticket.slaBreachedAt && (
+      !start ||
+      !!ticket.firstResponseAt ||
+      (deadlines.slaResponseDueAt && deadlines.slaResponseDueAt > now)
+    );
+    if (!changed && !breachStale) continue;
+
+    const data = { ...deadlines };
+    if (breachStale) data.slaBreachedAt = null;
+    await prisma.ticket.update({ where: { id: ticket.id }, data });
+    updatedCount += 1;
+  }
+
+  return {
+    scannedCount: tickets.length,
+    updatedCount,
+    advancedEnabled: parseSlaAdvanced(settings?.slaAdvancedConfig).enabled,
+  };
+}
+
 module.exports = {
   DEFAULT_SLA_HOURS,
+  DEFAULT_SLA_ADVANCED_CONFIG,
   ACTIVE_STATUSES,
   parseSlaHours,
+  parseSlaAdvanced,
+  computeBusinessDeadline,
   computeSlaDeadlines,
   resolveSlaStart,
   applySla,
   realignSlaWithApproval,
+  recalculateSlaForTickets,
   recordFirstResponse,
   runSlaMonitor,
 };

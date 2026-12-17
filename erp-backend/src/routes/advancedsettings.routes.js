@@ -9,6 +9,7 @@ const { auditLog } = require('../services/auditLogService');
 const { purgeTickets, freshStart } = require('../services/ticketPurge');
 const cacheStore = require('../services/cacheStore');
 const { getIO } = require('../utils/socket');
+const { parseSlaAdvanced, recalculateSlaForTickets } = require('../services/slaService');
 
 // Mot de passe secret pour marquer le départ en prod
 const PROD_START_PASSWORD = 'JeMarqueLeDebut';
@@ -124,7 +125,7 @@ const PUT_FIELDS = [
   'emailAcknowledgementEnabled', 'emailKnownIncidentEnabled', 'emailAssignmentEnabled',
   'emailSlaBreachEnabled', 'emailDueDateBreachEnabled', 'emailStatusChangeEnabled',
   'emailResolvedEnabled', 'emailEscalationEnabled', 'emailMajorIncidentResolvedEnabled',
-  'emailApprovalEnabled', 'slaHours', 'navigationConfig',
+  'emailApprovalEnabled', 'slaHours', 'slaAdvancedConfig', 'navigationConfig',
   'portalAllowNewRequest',
   'loginThemeMode', 'loginThemeFixedVariant', 'loginThemeEnabledVariants',
   'aiEnabled', 'aiDailyTokenBudget', 'aiTokenAlertThreshold', 'aiTokenAlertRecipients',
@@ -151,6 +152,24 @@ function normalizeSessionPolicyField(field, raw) {
   return { value: parsed };
 }
 
+// ── Recalcul des échéances SLA des tickets existants ─────────────────────
+// Applique la configuration courante (seuils + moteur avancé) aux tickets déjà
+// présents. Reprise de données idempotente : aucun événement SLA_UPDATED.
+router.post('/sla/recalculate', async (req, res) => {
+  const includeClosed = req.body?.includeClosed === true;
+  const result = await recalculateSlaForTickets({ includeClosed });
+
+  auditLog('SLA_RECOMPUTED', {
+    actor: req.user,
+    targetType: 'SystemSettings',
+    targetId: 1,
+    targetLabel: 'Recalcul des échéances SLA',
+    metadata: { ...result, includeClosed },
+  }).catch(() => {});
+
+  return res.json(result);
+});
+
 async function handleSaveSettings(req, res) {
   const data = {};
   for (const field of PUT_FIELDS) {
@@ -158,6 +177,17 @@ async function handleSaveSettings(req, res) {
   }
   if (Object.keys(data).length === 0) {
     return res.status(400).json({ error: 'Aucun réglage à sauvegarder (champs non reconnus)' });
+  }
+
+  if (data.slaAdvancedConfig !== undefined) {
+    if (data.slaAdvancedConfig === null) {
+      data.slaAdvancedConfig = null;
+    } else if (typeof data.slaAdvancedConfig === 'object' && !Array.isArray(data.slaAdvancedConfig)) {
+      // Normalise et borne la configuration : valeurs invalides → défauts.
+      data.slaAdvancedConfig = parseSlaAdvanced(data.slaAdvancedConfig);
+    } else {
+      return res.status(400).json({ error: 'Configuration du moteur SLA avancé invalide' });
+    }
   }
 
   for (const field of Object.keys(SESSION_POLICY_BOUNDS)) {

@@ -30,6 +30,7 @@ const { getTemplateOverride } = require('../services/emailTemplates');
 const { buildTemplateSample } = require('../services/emailTemplateSamples');
 const { invalidatePolicyCache } = require('../services/toolPolicy');
 const { closeAllVoiceSessions } = require('./voiceLive.routes');
+const { parseSlaAdvanced } = require('../services/slaService');
 
 const router = express.Router();
 router.use(authenticate);
@@ -277,6 +278,7 @@ router.patch(
     body('emailFailureNotificationRecipients').optional().isArray(),
     body('emailFailureNotificationRecipients.*').optional().isEmail(),
     body('slaHours').optional().isObject(),
+    body('slaAdvancedConfig').optional({ nullable: true }).isObject(),
     body('slaMonitorIntervalSeconds').optional().isInt({ min: 0, max: 3600 }),
     body('enableAutoCreateSkills').optional().isBoolean(),
     body('emailAcknowledgementEnabled').optional().isBoolean(),
@@ -341,6 +343,11 @@ router.patch(
     if (req.body.emailFailureNotificationRecipients !== undefined) data.emailFailureNotificationRecipients = req.body.emailFailureNotificationRecipients;
     if (req.body.enableAutoCreateSkills !== undefined) data.enableAutoCreateSkills = req.body.enableAutoCreateSkills;
     if (req.body.slaHours !== undefined) data.slaHours = req.body.slaHours;
+    if (req.body.slaAdvancedConfig !== undefined) {
+      data.slaAdvancedConfig = req.body.slaAdvancedConfig === null
+        ? null
+        : parseSlaAdvanced(req.body.slaAdvancedConfig);
+    }
     if (req.body.slaMonitorIntervalSeconds !== undefined) data.slaMonitorIntervalSeconds = req.body.slaMonitorIntervalSeconds;
     if (req.body.solvedAutoCloseDays !== undefined) data.solvedAutoCloseDays = req.body.solvedAutoCloseDays;
     if (req.body.emailAcknowledgementEnabled !== undefined) data.emailAcknowledgementEnabled = req.body.emailAcknowledgementEnabled;

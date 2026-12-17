@@ -14,7 +14,9 @@ const { sendSlaBreachEmail } = require('./emailSender');
 const { runEscalationMonitor } = require('./escalationService');
 const {
   applySla, recordFirstResponse, runSlaMonitor, DEFAULT_SLA_HOURS,
-  parseSlaHours, computeSlaDeadlines, resolveSlaStart,
+  DEFAULT_SLA_ADVANCED_CONFIG, parseSlaHours, parseSlaAdvanced,
+  computeBusinessDeadline, computeSlaDeadlines, resolveSlaStart,
+  recalculateSlaForTickets,
 } = require('./slaService');
 
 describe('parseSlaHours — fusion config JSON + défauts', () => {
@@ -294,5 +296,184 @@ describe('runSlaMonitor — détection des dépassements', () => {
     }));
     expect(result.breachedCount).toBe(0);
     expect(DEFAULT_SLA_HOURS.P1).toEqual({ response: 1, resolution: 4 });
+  });
+});
+
+describe('parseSlaAdvanced — configuration du moteur avancé', () => {
+  it('retourne les valeurs par défaut (lundi-vendredi 08:00-17:00, Abidjan) sans config', () => {
+    expect(parseSlaAdvanced(null)).toEqual(DEFAULT_SLA_ADVANCED_CONFIG);
+  });
+
+  it('normalise les jours, les heures et les jours fériés', () => {
+    const parsed = parseSlaAdvanced({
+      enabled: true,
+      timezone: 'Europe/Paris',
+      businessDays: [5, 1, 1, 3],
+      startTime: '09:30',
+      endTime: '18:00',
+      holidays: ['2027-01-01', '2027-01-01', 'invalide'],
+    });
+    expect(parsed).toEqual({
+      enabled: true,
+      timezone: 'Europe/Paris',
+      businessDays: [1, 3, 5],
+      startTime: '09:30',
+      endTime: '18:00',
+      holidays: ['2027-01-01'],
+    });
+  });
+
+  it('retombe sur les défauts pour un fuseau ou une plage invalide', () => {
+    const parsed = parseSlaAdvanced({ timezone: 'Mars/Olympus', startTime: '18:00', endTime: '08:00' });
+    expect(parsed.timezone).toBe('Africa/Abidjan');
+    expect(parsed.startTime).toBe('08:00');
+    expect(parsed.endTime).toBe('17:00');
+    expect(parsed.businessDays).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe('computeSlaDeadlines — moteur avancé (heures ouvrées)', () => {
+  const advanced = {
+    enabled: true,
+    timezone: 'Africa/Abidjan',
+    businessDays: [1, 2, 3, 4, 5],
+    startTime: '08:00',
+    endTime: '17:00',
+    holidays: [],
+  };
+
+  it('reste identique au mode simple quand tout tient dans la journée ouvrée', () => {
+    const start = new Date('2026-08-17T08:00:00Z'); // lundi
+    const { slaResponseDueAt, slaResolutionDueAt } = computeSlaDeadlines({
+      start, priority: 'P1', slaHours: null, slaAdvanced: advanced,
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-17T09:00:00.000Z');
+    expect(slaResolutionDueAt.toISOString()).toBe('2026-08-17T12:00:00.000Z');
+  });
+
+  it('reporte au lendemain ouvré quand la journée se termine', () => {
+    const start = new Date('2026-08-17T16:00:00Z'); // lundi 16:00
+    const { slaResponseDueAt, slaResolutionDueAt } = computeSlaDeadlines({
+      start, priority: 'P2', slaHours: null, slaAdvanced: advanced,
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-18T09:00:00.000Z');
+    expect(slaResolutionDueAt.toISOString()).toBe('2026-08-18T15:00:00.000Z');
+  });
+
+  it('saute le week-end (vendredi 16:30 → lundi)', () => {
+    const start = new Date('2026-08-21T16:30:00Z'); // vendredi
+    const { slaResponseDueAt, slaResolutionDueAt } = computeSlaDeadlines({
+      start, priority: 'P1', slaHours: null, slaAdvanced: advanced,
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-24T08:30:00.000Z');
+    expect(slaResolutionDueAt.toISOString()).toBe('2026-08-24T11:30:00.000Z');
+  });
+
+  it('un ticket créé le week-end démarre à la prochaine ouverture', () => {
+    const start = new Date('2026-08-15T10:00:00Z'); // samedi
+    const { slaResponseDueAt } = computeSlaDeadlines({
+      start, priority: 'P1', slaHours: null, slaAdvanced: advanced,
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-17T09:00:00.000Z');
+  });
+
+  it('ignore les jours fériés configurés', () => {
+    const start = new Date('2026-08-21T16:30:00Z'); // vendredi
+    const { slaResponseDueAt } = computeSlaDeadlines({
+      start,
+      priority: 'P1',
+      slaHours: null,
+      slaAdvanced: { ...advanced, holidays: ['2026-08-24'] }, // lundi férié
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-25T08:30:00.000Z');
+  });
+
+  it('calcule dans le fuseau configuré (Europe/Paris)', () => {
+    const start = new Date('2026-08-17T06:00:00Z'); // 08:00 à Paris (UTC+2)
+    const { slaResponseDueAt, slaResolutionDueAt } = computeSlaDeadlines({
+      start, priority: 'P1', slaHours: null,
+      slaAdvanced: { ...advanced, timezone: 'Europe/Paris' },
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-17T07:00:00.000Z');
+    expect(slaResolutionDueAt.toISOString()).toBe('2026-08-17T10:00:00.000Z');
+  });
+
+  it('conserve le calcul calendaire quand le moteur avancé est désactivé', () => {
+    const start = new Date('2026-08-21T16:00:00Z'); // vendredi
+    const { slaResponseDueAt } = computeSlaDeadlines({
+      start, priority: 'P1', slaHours: null, slaAdvanced: { ...advanced, enabled: false },
+    });
+    expect(slaResponseDueAt.toISOString()).toBe('2026-08-21T17:00:00.000Z');
+  });
+
+  it('retourne null quand le seuil est nul, même en mode avancé', () => {
+    expect(computeBusinessDeadline(new Date('2026-08-17T08:00:00Z'), 0, advanced)).toBeNull();
+  });
+});
+
+describe('recalculateSlaForTickets — application aux tickets existants', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('recalcule les échéances des tickets en cours avec le moteur avancé', async () => {
+    prisma.systemSettings.findUnique = jest.fn(async () => ({
+      slaHours: null,
+      slaAdvancedConfig: {
+        enabled: true,
+        timezone: 'Africa/Abidjan',
+        businessDays: [1, 2, 3, 4, 5],
+        startTime: '08:00',
+        endTime: '17:00',
+        holidays: [],
+      },
+    }));
+    prisma.ticket.findMany = jest.fn(async () => [{
+      id: 42,
+      status: 'OPEN',
+      priority: 'P1',
+      approvalStatus: 'NOT_REQUIRED',
+      approvedAt: null,
+      createdAt: new Date('2026-08-21T16:30:00Z'),
+      slaResponseDueAt: null,
+      slaResolutionDueAt: null,
+      slaBreachedAt: null,
+      firstResponseAt: null,
+    }]);
+    prisma.ticket.update = jest.fn(async ({ data }) => data);
+
+    const result = await recalculateSlaForTickets();
+
+    expect(prisma.ticket.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { deletedAt: null, status: { notIn: ['SOLVED', 'CLOSED'] } },
+    }));
+    expect(prisma.ticket.update).toHaveBeenCalledWith({
+      where: { id: 42 },
+      data: {
+        slaResponseDueAt: new Date('2026-08-24T08:30:00.000Z'),
+        slaResolutionDueAt: new Date('2026-08-24T11:30:00.000Z'),
+      },
+    });
+    expect(result).toEqual({ scannedCount: 1, updatedCount: 1, advancedEnabled: true });
+  });
+
+  it('ne met rien à jour quand les échéances sont déjà correctes', async () => {
+    prisma.systemSettings.findUnique = jest.fn(async () => ({ slaHours: null, slaAdvancedConfig: null }));
+    prisma.ticket.findMany = jest.fn(async () => [{
+      id: 43,
+      status: 'OPEN',
+      priority: 'P1',
+      approvalStatus: 'NOT_REQUIRED',
+      approvedAt: null,
+      createdAt: new Date('2026-08-17T08:00:00Z'),
+      slaResponseDueAt: new Date('2026-08-17T09:00:00Z'),
+      slaResolutionDueAt: new Date('2026-08-17T12:00:00Z'),
+      slaBreachedAt: null,
+      firstResponseAt: null,
+    }]);
+    prisma.ticket.update = jest.fn();
+
+    const result = await recalculateSlaForTickets();
+
+    expect(prisma.ticket.update).not.toHaveBeenCalled();
+    expect(result).toEqual({ scannedCount: 1, updatedCount: 0, advancedEnabled: false });
   });
 });

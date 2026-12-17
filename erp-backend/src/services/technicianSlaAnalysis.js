@@ -1,7 +1,7 @@
 const prisma = require('../prismaClient');
 const { getActiveProviders, callProviderWithFallback, callAiWithRetry } = require('./mailAnalyzer');
 const { getPrompt } = require('./promptTemplates');
-const { parseSlaHours, resolveSlaStart } = require('./slaService');
+const { parseSlaHours, parseSlaAdvanced, computeSlaDeadlines, resolveSlaStart } = require('./slaService');
 
 // Rôles considérés comme « support » pour la prise en charge et la première réponse.
 const STAFF_ROLES = ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'];
@@ -41,6 +41,7 @@ function median(values) {
  * @param {Date|null} ctx.validationAt     approbation hiérarchique (TicketApproval) si approvedAt vide
  * @param {Date|null} ctx.takeoverAt       premier suivi/mail d'un membre du support
  * @param {object} ctx.slaHours            seuils SLA fusionnés (parseSlaHours)
+ * @param {object} [ctx.slaAdvanced]       config du moteur SLA avancé (horaires ouvrés)
  * @param {Date} [ctx.now]                 horloge de référence (tests)
  */
 function computeTicketTimeline(ticket, {
@@ -48,6 +49,7 @@ function computeTicketTimeline(ticket, {
   validationAt = null,
   takeoverAt = null,
   slaHours = {},
+  slaAdvanced = null,
   now = new Date(),
 } = {}) {
   const createdAt = ticket.createdAt ? new Date(ticket.createdAt) : null;
@@ -70,15 +72,14 @@ function computeTicketTimeline(ticket, {
     approvedAt,
     createdAt,
   });
-  const cfg = parseSlaHours(slaHours)[ticket.priority] || { response: 0, resolution: 0 };
-  const responseDueAt = slaStart && cfg.response > 0
-    ? new Date(new Date(slaStart).getTime() + cfg.response * HOUR_MS)
-    : null;
+  // Échéances calculées avec le même moteur que les tickets (mode simple ou avancé).
+  const computedDeadlines = slaStart
+    ? computeSlaDeadlines({ start: slaStart, priority: ticket.priority, slaHours, slaAdvanced })
+    : { slaResponseDueAt: null, slaResolutionDueAt: null };
+  const responseDueAt = computedDeadlines.slaResponseDueAt;
   const resolutionDueAt = ticket.slaResolutionDueAt
     ? new Date(ticket.slaResolutionDueAt)
-    : slaStart && cfg.resolution > 0
-      ? new Date(new Date(slaStart).getTime() + cfg.resolution * HOUR_MS)
-      : null;
+    : computedDeadlines.slaResolutionDueAt;
 
   // true = respecté, false = dépassé, null = encore en cours / non applicable.
   const responseRespected = takeover
@@ -392,6 +393,7 @@ async function analyzeTeamSla({ teamId, since, until, assignedToId = null, withA
   };
 
   const allSlaHours = parseSlaHours(settings?.slaHours);
+  const allSlaAdvanced = parseSlaAdvanced(settings?.slaAdvancedConfig);
   const now = new Date();
 
   const rows = tickets.map((ticket) => computeTicketTimeline(
@@ -405,6 +407,7 @@ async function analyzeTeamSla({ teamId, since, until, assignedToId = null, withA
         ...(staffInboundByTicket.get(ticket.id) || []),
       ),
       slaHours: allSlaHours,
+      slaAdvanced: allSlaAdvanced,
       now,
     }
   ));

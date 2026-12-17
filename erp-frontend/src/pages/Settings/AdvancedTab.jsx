@@ -305,11 +305,18 @@ export default function AdvancedTab() {
           Délais de première réponse et de résolution par priorité, en heures. Les échéances sont
           calculées à la création du ticket et recalculées à chaque changement de priorité. Une
           valeur de 0 désactive le SLA pour cette priorité. Un dépassement déclenche une alerte
-          (notification + email au technicien assigné).
+          (notification + email au technicien assigné). Activez le moteur avancé pour ne compter
+          que les heures ouvrées (par défaut lundi–vendredi, 08:00–17:00).
         </p>
 
         <SectionErrorBoundary label="Seuils SLA">
-          <SlaThresholdsSection slaHours={settings?.slaHours} saving={saving} setSaving={setSaving} setError={setError} />
+          <SlaThresholdsSection
+            slaHours={settings?.slaHours}
+            slaAdvancedConfig={settings?.slaAdvancedConfig}
+            saving={saving}
+            setSaving={setSaving}
+            setError={setError}
+          />
         </SectionErrorBoundary>
       </div>
 
@@ -458,6 +465,35 @@ const DEFAULT_SLA_HOURS = {
   P4: { response: 8, resolution: 72 },
 };
 
+const DEFAULT_SLA_ADVANCED_CONFIG = {
+  enabled: false,
+  timezone: 'Africa/Abidjan',
+  businessDays: [1, 2, 3, 4, 5],
+  startTime: '08:00',
+  endTime: '17:00',
+  holidays: [],
+};
+
+const SLA_TIMEZONES = [
+  'Africa/Abidjan',
+  'Africa/Accra',
+  'Africa/Dakar',
+  'Africa/Lagos',
+  'Africa/Nairobi',
+  'Europe/Paris',
+  'UTC',
+];
+
+const SLA_BUSINESS_DAYS = [
+  { value: 1, label: 'Lun' },
+  { value: 2, label: 'Mar' },
+  { value: 3, label: 'Mer' },
+  { value: 4, label: 'Jeu' },
+  { value: 5, label: 'Ven' },
+  { value: 6, label: 'Sam' },
+  { value: 0, label: 'Dim' },
+];
+
 const PRIORITY_LABELS = {
   P1: 'P1 — Critique',
   P2: 'P2 — Haute',
@@ -465,7 +501,23 @@ const PRIORITY_LABELS = {
   P4: 'P4 — Basse',
 };
 
-function SlaThresholdsSection({ slaHours: slaHoursProp, saving, setSaving, setError }) {
+function normalizeSlaAdvanced(raw) {
+  const stored = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const merged = { ...DEFAULT_SLA_ADVANCED_CONFIG, ...stored };
+  merged.businessDays = Array.isArray(merged.businessDays) && merged.businessDays.length
+    ? merged.businessDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : [...DEFAULT_SLA_ADVANCED_CONFIG.businessDays];
+  merged.holidays = Array.isArray(merged.holidays) ? merged.holidays : [];
+  return merged;
+}
+
+function SlaThresholdsSection({
+  slaHours: slaHoursProp,
+  slaAdvancedConfig: slaAdvancedProp,
+  saving,
+  setSaving,
+  setError,
+}) {
   const [slaHours, setSlaHours] = useState(() => {
     const stored = slaHoursProp && typeof slaHoursProp === 'object' ? slaHoursProp : {};
     const merged = JSON.parse(JSON.stringify(DEFAULT_SLA_HOURS));
@@ -478,22 +530,166 @@ function SlaThresholdsSection({ slaHours: slaHoursProp, saving, setSaving, setEr
     }
     return merged;
   });
-  const [loaded] = useState(true);
+  const [advanced, setAdvanced] = useState(() => normalizeSlaAdvanced(slaAdvancedProp));
+  const [holidaysText, setHolidaysText] = useState(() => normalizeSlaAdvanced(slaAdvancedProp).holidays.join('\n'));
+  const [message, setMessage] = useState('');
+  const [recalculating, setRecalculating] = useState(false);
+
+  function toggleBusinessDay(day) {
+    setAdvanced((current) => {
+      const selected = new Set(current.businessDays);
+      if (selected.has(day)) selected.delete(day);
+      else selected.add(day);
+      return { ...current, businessDays: [...selected].sort((a, b) => a - b) };
+    });
+  }
 
   async function save() {
     setSaving(true);
     setError('');
+    setMessage('');
     try {
-      await api.patch('/advanced-settings', { slaHours });
+      const tokens = holidaysText
+        .split(/[\s,;]+/)
+        .map((token) => token.trim())
+        .filter(Boolean);
+      const invalid = tokens.filter((token) => !/^\d{4}-\d{2}-\d{2}$/.test(token));
+      if (invalid.length > 0) {
+        throw new Error(`Date(s) fériée(s) invalide(s) : ${invalid.join(', ')} — format attendu AAAA-MM-JJ.`);
+      }
+      if (advanced.businessDays.length === 0) {
+        throw new Error('Sélectionnez au moins un jour ouvré.');
+      }
+      const holidays = [...new Set(tokens)].sort();
+      await api.patch('/advanced-settings', {
+        slaHours,
+        slaAdvancedConfig: { ...advanced, holidays },
+      });
+      setAdvanced((current) => ({ ...current, holidays }));
+      setMessage('Réglages SLA enregistrés.');
     } catch (err) {
-      setError(err.response?.data?.error || "Erreur lors de l'enregistrement des seuils SLA");
+      setError(err.response?.data?.error || err.message || "Erreur lors de l'enregistrement des seuils SLA");
     } finally {
       setSaving(false);
     }
   }
 
+  async function recalculate() {
+    const confirmed = window.confirm(
+      "Recalculer les échéances SLA de tous les tickets en cours avec la configuration actuelle ?\n\n"
+      + 'Les dates d\'échéance déjà enregistrées seront remplacées.'
+    );
+    if (!confirmed) return;
+    setRecalculating(true);
+    setError('');
+    setMessage('');
+    try {
+      const { data } = await api.post('/advanced-settings/sla/recalculate', { includeClosed: false });
+      setMessage(`Recalcul terminé : ${data.updatedCount} ticket(s) mis à jour sur ${data.scannedCount} examiné(s).`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Erreur lors du recalcul des échéances SLA');
+    } finally {
+      setRecalculating(false);
+    }
+  }
+
+  const busy = saving || recalculating;
+
   return (
-    <motion.div variants={itemVariants} className="bento-card p-lg">
+    <motion.div variants={itemVariants} className="bento-card p-lg space-y-md">
+      <div className="flex flex-wrap items-start justify-between gap-md p-md rounded-xl bg-surface-container-low/40 border border-outline-variant/20">
+        <div className="max-w-2xl">
+          <p className="text-sm font-semibold text-on-surface">Moteur SLA avancé (horaires ouvrés)</p>
+          <p className="text-xs text-on-surface-variant mt-1 leading-relaxed">
+            Lorsqu'il est actif, le temps de réponse et de résolution ne s'écoule que pendant les
+            horaires d'ouverture : les soirs, week-ends et jours fériés sont ignorés. Les échéances
+            sont calculées dans le fuseau horaire choisi.
+          </p>
+        </div>
+        <Toggle
+          checked={advanced.enabled}
+          onChange={(value) => setAdvanced((current) => ({ ...current, enabled: value }))}
+          disabled={busy}
+        />
+      </div>
+
+      {advanced.enabled && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-md p-md rounded-xl border border-outline-variant/30 bg-surface-container-lowest">
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Fuseau horaire</label>
+            <select
+              value={advanced.timezone}
+              onChange={(e) => setAdvanced((current) => ({ ...current, timezone: e.target.value }))}
+              disabled={busy}
+              className={`${inputClass} w-full disabled:opacity-50`}
+            >
+              {SLA_TIMEZONES.map((timezone) => (
+                <option key={timezone} value={timezone}>{timezone}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Début des heures ouvrées</label>
+            <input
+              type="time"
+              value={advanced.startTime}
+              onChange={(e) => setAdvanced((current) => ({ ...current, startTime: e.target.value }))}
+              disabled={busy}
+              className={`${inputClass} w-full disabled:opacity-50`}
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Fin des heures ouvrées</label>
+            <input
+              type="time"
+              value={advanced.endTime}
+              onChange={(e) => setAdvanced((current) => ({ ...current, endTime: e.target.value }))}
+              disabled={busy}
+              className={`${inputClass} w-full disabled:opacity-50`}
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">Jours ouvrés</label>
+            <div className="flex flex-wrap gap-1.5">
+              {SLA_BUSINESS_DAYS.map((day) => {
+                const active = advanced.businessDays.includes(day.value);
+                return (
+                  <button
+                    key={day.value}
+                    type="button"
+                    onClick={() => toggleBusinessDay(day.value)}
+                    disabled={busy}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-all disabled:opacity-50 ${
+                      active
+                        ? 'bg-primary text-on-primary border-primary'
+                        : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant/40 hover:border-primary/40'
+                    }`}
+                  >
+                    {day.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="md:col-span-2 xl:col-span-4">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant mb-1">
+              Jours fériés (un par ligne, format AAAA-MM-JJ)
+            </label>
+            <textarea
+              rows={3}
+              value={holidaysText}
+              onChange={(e) => setHolidaysText(e.target.value)}
+              disabled={busy}
+              placeholder={'2027-01-01\n2027-04-05'}
+              className={`${inputClass} w-full font-mono text-xs disabled:opacity-50`}
+            />
+            <p className="text-[11px] text-on-surface-variant mt-1">
+              Ces journées ne comptent pas dans le SLA. Laissez vide si vous n'en avez pas.
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-md">
         {Object.keys(DEFAULT_SLA_HOURS).map((priority) => (
           <div key={priority} className="rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4">
@@ -507,7 +703,7 @@ function SlaThresholdsSection({ slaHours: slaHoursProp, saving, setSaving, setEr
                   max={720}
                   value={slaHours[priority].response}
                   onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], response: Math.max(0, Number(e.target.value) || 0) } }))}
-                  disabled={saving}
+                  disabled={busy}
                   className={`${inputClass} w-full disabled:opacity-50`}
                 />
               </div>
@@ -519,7 +715,7 @@ function SlaThresholdsSection({ slaHours: slaHoursProp, saving, setSaving, setEr
                   max={2160}
                   value={slaHours[priority].resolution}
                   onChange={(e) => setSlaHours((s) => ({ ...s, [priority]: { ...s[priority], resolution: Math.max(0, Number(e.target.value) || 0) } }))}
-                  disabled={saving}
+                  disabled={busy}
                   className={`${inputClass} w-full disabled:opacity-50`}
                 />
               </div>
@@ -527,20 +723,27 @@ function SlaThresholdsSection({ slaHours: slaHoursProp, saving, setSaving, setEr
           </div>
         ))}
       </div>
-      <motion.button
-        whileTap={{ scale: 0.97 }}
-        onClick={save}
-        disabled={saving}
-        className="mt-4 px-4 py-2 rounded-xl bg-primary text-on-primary font-bold text-body-sm hover:opacity-90 transition-all disabled:opacity-50 cursor-pointer"
-      >
-        {saving ? 'Enregistrement...' : 'Enregistrer les seuils SLA'}
-      </motion.button>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          onClick={save}
+          disabled={busy}
+          className="px-4 py-2 rounded-xl bg-primary text-on-primary font-bold text-body-sm hover:opacity-90 transition-all disabled:opacity-50 cursor-pointer"
+        >
+          {saving ? 'Enregistrement...' : 'Enregistrer les seuils SLA'}
+        </motion.button>
+        <motion.button
+          whileTap={{ scale: 0.97 }}
+          onClick={recalculate}
+          disabled={busy}
+          className="px-4 py-2 rounded-xl bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 font-bold text-body-sm transition-all disabled:opacity-50 cursor-pointer flex items-center gap-2"
+        >
+          <span className="material-symbols-outlined text-[18px]">restart_alt</span>
+          {recalculating ? 'Recalcul en cours...' : 'Recalculer les tickets existants'}
+        </motion.button>
+        {message && <span className="text-xs font-medium text-on-surface-variant">{message}</span>}
+      </div>
     </motion.div>
   );
 }
-
-
-
-
-
-
