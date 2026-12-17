@@ -521,10 +521,112 @@ async function decorateOriginalSubjects(tickets) {
   return tickets;
 }
 
+// ── Tickets résolus puis rouverts (colonnes d'export) ────────────────────────
+// « Résolu puis rouvert » = le ticket a été passé en SOLVED/CLOSED puis rouvert au
+// moins une fois. On reconstruit l'historique depuis TicketEvent (une seule requête
+// pour tout le lot) : STATUS_CHANGED / STATUS_UPDATED (from/to), CLOSURE_VALIDATED,
+// CLOSED_AUTO, REOPENED et REPLY_ON_CLOSED_REOPENED. Les événements REOPENED émis
+// sur un ticket jamais résolu (ex. relance sur WAITING_FOR_USER) ne comptent pas.
+// Repli pour les anciens tickets sans événements : un ticket non clôturé qui garde
+// un solvedAt a forcément été rouvert après résolution.
+const RESOLVED_TICKET_STATUSES = new Set(['SOLVED', 'CLOSED']);
+const REOPEN_EVENT_TYPES = [
+  'STATUS_CHANGED', 'STATUS_UPDATED', 'REOPENED',
+  'REPLY_ON_CLOSED_REOPENED', 'CLOSURE_VALIDATED', 'CLOSED_AUTO',
+];
+
+function isResolvedStatus(status) {
+  return typeof status === 'string' && RESOLVED_TICKET_STATUSES.has(status);
+}
+
+function computeReopeningInfo(ticket, events) {
+  let wasResolved = false;
+  let count = 0;
+  let firstAt = null;
+  let lastReopenedFromSolvedAt = null;
+
+  for (const ev of Array.isArray(events) ? events : []) {
+    const p = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+    const at = ev.createdAt ? new Date(ev.createdAt) : null;
+    const markReopened = () => {
+      count += 1;
+      if (!firstAt && at) firstAt = at;
+      if (ticket?.solvedAt && at && at >= new Date(ticket.solvedAt)) lastReopenedFromSolvedAt = at;
+      wasResolved = false;
+    };
+
+    if (ev.type === 'STATUS_CHANGED' || ev.type === 'STATUS_UPDATED') {
+      const from = p.from ?? p.oldStatus ?? null;
+      const to = p.to ?? p.newStatus ?? null;
+      if (isResolvedStatus(to)) {
+        wasResolved = true;
+      } else if (to && (wasResolved || isResolvedStatus(from))) {
+        markReopened();
+      }
+    } else if (ev.type === 'CLOSURE_VALIDATED' || ev.type === 'CLOSED_AUTO') {
+      wasResolved = true;
+    } else if (ev.type === 'REPLY_ON_CLOSED_REOPENED') {
+      if (wasResolved || isResolvedStatus(p.originalStatus) || Boolean(ticket?.solvedAt)) {
+        markReopened();
+      }
+    } else if (ev.type === 'REOPENED') {
+      if (wasResolved || Boolean(ticket?.solvedAt)) {
+        markReopened();
+      }
+    }
+  }
+
+  // Repli : ancien ticket rouvert sans historique exploitable (ex. events purgés)
+  if (count === 0 && ticket?.solvedAt && !isResolvedStatus(ticket.status)) {
+    count = 1;
+    firstAt = lastReopenedFromSolvedAt || null;
+  }
+
+  return {
+    resolvedThenReopened: count > 0,
+    reopenedAt: firstAt,
+    reopenedCount: count,
+  };
+}
+
+// Attache resolvedThenReopened / reopenedAt / reopenedCount à chaque ticket.
+async function attachReopeningInfo(tickets) {
+  if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
+  const ids = tickets.map((t) => Number(t.id)).filter((id) => Number.isFinite(id));
+  const eventsByTicket = new Map();
+
+  if (ids.length > 0) {
+    try {
+      const events = await prisma.ticketEvent.findMany({
+        where: { ticketId: { in: ids }, type: { in: REOPEN_EVENT_TYPES } },
+        orderBy: [{ ticketId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        select: { ticketId: true, type: true, payload: true, createdAt: true },
+      });
+      for (const ev of events) {
+        const list = eventsByTicket.get(ev.ticketId) || [];
+        list.push(ev);
+        eventsByTicket.set(ev.ticketId, list);
+      }
+    } catch (err) {
+      // Colonnes d'information : un échec ne doit jamais faire échouer l'export.
+      console.error("[ticketReport] Chargement de l'historique de réouverture impossible:", err.message);
+    }
+  }
+
+  for (const t of tickets) {
+    const info = computeReopeningInfo(t, eventsByTicket.get(Number(t.id)) || []);
+    t.resolvedThenReopened = info.resolvedThenReopened;
+    t.reopenedAt = info.reopenedAt;
+    t.reopenedCount = info.reopenedCount;
+  }
+  return tickets;
+}
+
 // ── Génération XLSX (mêmes colonnes que l'export serveur) ────────────────────
 async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
   await decorateOriginalSubjects(tickets);
+  await attachReopeningInfo(tickets);
   const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const workbook = new ExcelJS.Workbook();
@@ -549,6 +651,9 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: 'Créé le', key: 'createdAt', width: 18 },
     { header: 'Résolu le', key: 'solvedAt', width: 18 },
     { header: 'Fermé le', key: 'closedAt', width: 18 },
+    { header: 'Résolu puis rouvert', key: 'resolvedThenReopened', width: 18 },
+    { header: 'Date de réouverture', key: 'reopenedAt', width: 18 },
+    { header: 'Nombre de réouvertures', key: 'reopenedCount', width: 14 },
     { header: 'SLA réponse due', key: 'slaResponseDueAt', width: 18 },
     { header: 'SLA résolution due', key: 'slaResolutionDueAt', width: 18 },
     { header: 'SLA dépassé le', key: 'slaBreachedAt', width: 18 },
@@ -558,7 +663,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: "Objet du mail d'origine", key: 'sourceSubject', width: 50 },
     ...extras.map(({ key, header, width }) => ({ header, key, width })),
   ];
-  for (const col of ['createdAt', 'solvedAt', 'closedAt', 'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt']) {
+  for (const col of ['createdAt', 'solvedAt', 'closedAt', 'reopenedAt', 'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt']) {
     sheet.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
   }
   const headerRow = sheet.getRow(1);
@@ -584,6 +689,9 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
       createdAt: t.createdAt,
       solvedAt: t.solvedAt,
       closedAt: t.closedAt,
+      resolvedThenReopened: t.resolvedThenReopened ? 'Oui' : 'Non',
+      reopenedAt: t.reopenedAt || null,
+      reopenedCount: t.reopenedCount || 0,
       slaResponseDueAt: t.slaResponseDueAt,
       slaResolutionDueAt: t.slaResolutionDueAt,
       slaBreachedAt: t.slaBreachedAt,
@@ -608,6 +716,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
 async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   await decorateCategoryPaths(tickets);
   await decorateOriginalSubjects(tickets);
+  await attachReopeningInfo(tickets);
   const extras = resolveExtraColumns(extraColumns);
   const techCount = maxTechnicianCount(tickets);
   const techHeaders = Array.from(
@@ -617,6 +726,7 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   const header = [
     'id', 'titre', 'statut', 'priorite', 'categorie', 'sous_categorie', 'type', 'source',
     'demandeur', ...techHeaders, 'equipe', 'lieu', 'cree_le', 'resolu_le', 'ferme_le',
+    'resolu_puis_rouvert', 'date_reouverture', 'nombre_reouvertures',
     'sla_reponse_due', 'sla_resolution_due', 'sla_depasse_le', 'premiere_reponse', 'ia', 'approbation',
     'objet_mail_origine',
     ...extras.map((extra) => extra.csvHeader),
@@ -633,7 +743,9 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
       ...techCells,
       t.team?.name || '',
       t.locationName || '', t.createdAt?.toISOString() || '', t.solvedAt?.toISOString() || '',
-      t.closedAt?.toISOString() || '', t.slaResponseDueAt?.toISOString() || '', t.slaResolutionDueAt?.toISOString() || '',
+      t.closedAt?.toISOString() || '', t.resolvedThenReopened ? 'Oui' : 'Non',
+      t.reopenedAt?.toISOString() || '', t.reopenedCount || 0,
+      t.slaResponseDueAt?.toISOString() || '', t.slaResolutionDueAt?.toISOString() || '',
       t.slaBreachedAt?.toISOString() || '', t.firstResponseAt?.toISOString() || '', t.aiProcessed ? 'oui' : 'non',
       frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
       cell(t.sourceSubject || ''),
@@ -746,6 +858,8 @@ module.exports = {
   decorateCategoryPaths,
   attachRecentMessages,
   needsRecentMessages,
+  attachReopeningInfo,
+  computeReopeningInfo,
   MAIL_COLUMN_KEYS,
   MAIL_COLUMN_COUNT,
   sendTicketsExport,

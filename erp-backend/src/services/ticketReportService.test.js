@@ -6,6 +6,8 @@ jest.mock('../prismaClient', () => ({
   ticket: { findMany: jest.fn(async () => []) },
   // Requête brute utilisée pour reconstruire l'objet du mail d'origine.
   $queryRaw: jest.fn(async () => []),
+  // Historique des réouvertures (TicketEvent).
+  ticketEvent: { findMany: jest.fn(async () => []) },
   // Arbre minimal : « Système » est une sous-catégorie de « Matériel » →
   // l'extraction doit sortir racine + sous-chemin dans deux colonnes distinctes.
   ticketCategory: {
@@ -33,6 +35,8 @@ const {
   describeFilters,
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
+  attachReopeningInfo,
+  computeReopeningInfo,
   previewReport,
   sendTicketReportEmail,
 } = require('./ticketReportService');
@@ -387,6 +391,86 @@ describe("objet du mail d'origine", () => {
     prisma.$queryRaw.mockResolvedValueOnce([{ ticketId: 123, subject: 'Demande initiale par email' }]);
     const csv = await buildTicketsCsv([buildTicket()]);
     expect(csv.split('\n')[1]).toContain('"Demande initiale par email"');
+  });
+});
+
+
+describe('tickets résolus puis rouverts — colonnes d\'export', () => {
+  const solvedAt = new Date('2026-10-01T10:00:00.000Z');
+  const reopenedAt = new Date('2026-10-02T08:30:00.000Z');
+
+  it('détecte un passage SOLVED → OPEN via STATUS_CHANGED', () => {
+    const info = computeReopeningInfo(
+      { status: 'OPEN', solvedAt },
+      [
+        { type: 'STATUS_CHANGED', createdAt: new Date('2026-10-01T09:00:00.000Z'), payload: { from: 'OPEN', to: 'SOLVED' } },
+        { type: 'STATUS_CHANGED', createdAt: reopenedAt, payload: { from: 'SOLVED', to: 'OPEN' } },
+      ],
+    );
+    expect(info).toEqual({ resolvedThenReopened: true, reopenedAt, reopenedCount: 1 });
+  });
+
+  it('compte plusieurs réouvertures et garde la première date', () => {
+    const info = computeReopeningInfo(
+      { status: 'OPEN', solvedAt },
+      [
+        { type: 'CLOSURE_VALIDATED', createdAt: new Date('2026-10-01T10:00:00.000Z'), payload: {} },
+        { type: 'STATUS_CHANGED', createdAt: reopenedAt, payload: { oldStatus: 'SOLVED', newStatus: 'OPEN' } },
+        { type: 'STATUS_CHANGED', createdAt: new Date('2026-10-03T10:00:00.000Z'), payload: { from: 'OPEN', to: 'CLOSED' } },
+        { type: 'REPLY_ON_CLOSED_REOPENED', createdAt: new Date('2026-10-04T11:00:00.000Z'), payload: { originalStatus: 'CLOSED' } },
+      ],
+    );
+    expect(info.resolvedThenReopened).toBe(true);
+    expect(info.reopenedCount).toBe(2);
+    expect(info.reopenedAt).toEqual(reopenedAt);
+  });
+
+  it('ignore un événement REOPENED sur un ticket jamais résolu', () => {
+    const info = computeReopeningInfo(
+      { status: 'OPEN', solvedAt: null },
+      [{ type: 'REOPENED', createdAt: reopenedAt, payload: { via: 'ai' } }],
+    );
+    expect(info).toEqual({ resolvedThenReopened: false, reopenedAt: null, reopenedCount: 0 });
+  });
+
+  it('repli sans historique : solvedAt + statut non clôturé = rouvert', () => {
+    const info = computeReopeningInfo({ status: 'OPEN', solvedAt }, []);
+    expect(info.resolvedThenReopened).toBe(true);
+    expect(info.reopenedCount).toBe(1);
+  });
+
+  it('ajoute les colonnes dans le XLSX et le CSV', async () => {
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([
+      { ticketId: 123, type: 'CLOSURE_VALIDATED', createdAt: new Date('2026-10-01T10:00:00.000Z'), payload: {} },
+      { ticketId: 123, type: 'STATUS_CHANGED', createdAt: reopenedAt, payload: { from: 'SOLVED', to: 'OPEN' } },
+    ]);
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([
+      { ticketId: 123, type: 'CLOSURE_VALIDATED', createdAt: new Date('2026-10-01T10:00:00.000Z'), payload: {} },
+      { ticketId: 123, type: 'STATUS_CHANGED', createdAt: reopenedAt, payload: { from: 'SOLVED', to: 'OPEN' } },
+    ]);
+
+    const buffer = await buildTicketsXlsxBuffer([buildTicket({ status: 'OPEN', solvedAt })]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    expect(headers).toContain('Résolu puis rouvert');
+    expect(headers).toContain('Date de réouverture');
+    const row = sheet.getRow(2).values;
+    expect(row[headers.indexOf('Résolu puis rouvert') + 1]).toBe('Oui');
+
+    const csv = await buildTicketsCsv([buildTicket({ status: 'OPEN', solvedAt })]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toEqual(expect.arrayContaining(['resolu_puis_rouvert', 'date_reouverture', 'nombre_reouvertures']));
+    expect(line).toContain(';Oui;');
+    expect(line).toContain(reopenedAt.toISOString());
+  });
+
+  it('exporte Non et date vide pour un ticket jamais rouvert', async () => {
+    prisma.ticketEvent.findMany.mockResolvedValueOnce([]);
+    const tickets = [buildTicket({ status: 'SOLVED', solvedAt })];
+    await attachReopeningInfo(tickets);
+    expect(tickets[0]).toMatchObject({ resolvedThenReopened: false, reopenedAt: null, reopenedCount: 0 });
   });
 });
 

@@ -13,6 +13,7 @@ const ADMIN_DEFAULT_PERMISSIONS = [
   'tickets.delete',
   'tickets.bulkDelete',
   'tickets.assign',
+  'tickets.escalate',
   'tickets.approve',
   'tickets.timesheet',
   'tickets.manage',
@@ -42,8 +43,11 @@ const TECHNICIAN_DEFAULT_PERMISSIONS = [
 
 const HOTLINE_DEFAULT_PERMISSIONS = [
   'tickets.view', // indispensable : la config navigation affiche /tickets aux HOTLINE, sans ça ProtectedRoute bloquait la page
+  'tickets.delete',
+  'tickets.bulkDelete',
   'tickets.approve',
   'tickets.assign',
+  'tickets.escalate',
   'tickets.manage',
   'teams.manage',
   'aiweeklyreports.manage',

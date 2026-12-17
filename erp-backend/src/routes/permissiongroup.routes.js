@@ -3,7 +3,7 @@ const { body, validationResult } = require('express-validator');
 const prisma = require('../prismaClient');
 const { authenticate, authorizeAdmin } = require('../middleware/auth');
 const { requireSuperAdmin } = require('../middleware/permissions');
-const { PERMISSION_KEYS, GROUP_NAME_TO_ROLE, canAssignRole } = require('../config/permissions');
+const { GROUP_NAME_TO_ROLE, canAssignRole, sanitizePermissions } = require('../config/permissions');
 const { auditLog } = require('../services/auditLogService');
 const { emitUserUpdated } = require('../utils/socket');
 
@@ -15,10 +15,6 @@ router.use(authorizeAdmin);
 // SUPERADMIN — un ADMIN ne fait qu'assigner des utilisateurs à des groupes déjà définis, il ne
 // décide pas du contenu de ces groupes.
 
-function invalidKeys(permissions) {
-  return (permissions || []).filter((p) => !PERMISSION_KEYS.includes(p));
-}
-
 router.get('/', async (req, res) => {
   const groups = await prisma.permissionGroup.findMany({
     include: {
@@ -27,7 +23,9 @@ router.get('/', async (req, res) => {
     },
     orderBy: { name: 'asc' },
   });
-  return res.json(groups);
+  // Les clés obsolètes (supprimées du registre) restent éventuellement en base sur
+  // d'anciens groupes : on ne les expose jamais à l'interface (compteurs, toggles…).
+  return res.json(groups.map((g) => ({ ...g, permissions: sanitizePermissions(g.permissions) })));
 });
 
 router.get('/:id', async (req, res) => {
@@ -36,7 +34,7 @@ router.get('/:id', async (req, res) => {
     include: { members: { select: { id: true, fullName: true, email: true, role: true, avatarUrl: true } } },
   });
   if (!group) return res.status(404).json({ error: 'Groupe introuvable' });
-  return res.json(group);
+  return res.json({ ...group, permissions: sanitizePermissions(group.permissions) });
 });
 
 router.post('/', requireSuperAdmin, [body('name').notEmpty()], async (req, res) => {
@@ -45,15 +43,24 @@ router.post('/', requireSuperAdmin, [body('name').notEmpty()], async (req, res) 
 
   const { name, description, permissions } = req.body;
 
-  const bad = invalidKeys(permissions);
-  if (bad.length > 0) return res.status(400).json({ error: `Permission(s) inconnue(s) : ${bad.join(', ')}` });
+  // On ignore les clés inconnues au lieu de rejeter toute la requête : un groupe
+  // existant peut encore porter d'anciennes permissions supprimées (tickets.create,
+  // dashboard.view, glpi.manage…), et l'interface renvoie la liste complète du groupe
+  // à chaque bascule — bloquer empêchait par exemple d'activer tickets.escalate.
+  const cleanedPermissions = sanitizePermissions(permissions);
+  const droppedPermissions = Array.isArray(permissions)
+    ? [...new Set(permissions.filter((p) => typeof p === 'string' && !cleanedPermissions.includes(p)))]
+    : [];
 
   const existing = await prisma.permissionGroup.findUnique({ where: { name } });
   if (existing) return res.status(409).json({ error: 'Un groupe avec ce nom existe déjà' });
 
   const group = await prisma.permissionGroup.create({
-    data: { name, description: description || null, permissions: permissions || [] },
+    data: { name, description: description || null, permissions: cleanedPermissions },
   });
+  if (droppedPermissions.length > 0) {
+    auditLog('PERMISSION_GROUP_UNKNOWN_KEYS_DROPPED', { actor: req.user, targetType: 'PermissionGroup', targetId: group.id, targetLabel: group.name, metadata: { droppedPermissions, source: 'create' } }).catch(() => {});
+  }
   return res.status(201).json(group);
   auditLog('PERMISSION_GROUP_CREATED', { actor: req.user, targetType: 'PermissionGroup', targetId: group.id, targetLabel: group.name }).catch(() => {});
 });
@@ -61,20 +68,23 @@ router.post('/', requireSuperAdmin, [body('name').notEmpty()], async (req, res) 
 router.patch('/:id', requireSuperAdmin, async (req, res) => {
   const { name, description, permissions } = req.body;
 
+  let droppedPermissions = [];
   if (permissions !== undefined) {
-    const bad = invalidKeys(permissions);
-    if (bad.length > 0) return res.status(400).json({ error: `Permission(s) inconnue(s) : ${bad.join(', ')}` });
+    const cleanedPermissions = sanitizePermissions(permissions);
+    if (Array.isArray(permissions)) {
+      droppedPermissions = [...new Set(permissions.filter((p) => typeof p === 'string' && !cleanedPermissions.includes(p)))];
+    }
   }
 
   const data = {};
   if (name !== undefined) data.name = name;
   if (description !== undefined) data.description = description;
-  if (permissions !== undefined) data.permissions = permissions;
+  if (permissions !== undefined) data.permissions = sanitizePermissions(permissions);
 
   try {
     const group = await prisma.permissionGroup.update({ where: { id: Number(req.params.id) }, data });
     // Journalisation (était du code mort avant le return — jamais exécuté)
-    auditLog('PERMISSION_GROUP_UPDATED', { actor: req.user, targetType: 'PermissionGroup', targetId: group.id, targetLabel: group.name, metadata: { changedFields: Object.keys(data) } }).catch(() => {});
+    auditLog('PERMISSION_GROUP_UPDATED', { actor: req.user, targetType: 'PermissionGroup', targetId: group.id, targetLabel: group.name, metadata: { changedFields: Object.keys(data), ...(droppedPermissions.length > 0 ? { droppedPermissions } : {}) } }).catch(() => {});
     // Notifier en temps réel les membres du groupe : leurs menus/permissions côté frontend
     // se mettent à jour instantanément via l'event auth:user-updated (retirer un droit lié
     // à un menu fait disparaître ce menu sans reconnexion).

@@ -17,7 +17,14 @@ import {
   ChevronRight, Settings, Sparkles, FolderOpen, UserCog
 } from 'lucide-react';
 
-const fetcher = (url) => api.get(url).then((r) => r.data);
+const KNOWN_PERMISSION_KEYS = new Set(PERMISSION_DEFINITIONS.map((p) => p.key));
+// Les groupes existants peuvent porter d'anciennes clés supprimées du registre
+// (tickets.create, dashboard.view, glpi.manage…) : on les ignore partout (compteurs,
+// progression, bascule) pour que l'enregistrement n'envoie que des clés valides.
+const sanitizePermissions = (permissions) => (Array.isArray(permissions) ? permissions.filter((p) => KNOWN_PERMISSION_KEYS.has(p)) : []);
+const fetcher = (url) => api.get(url).then((r) => (Array.isArray(r.data)
+  ? r.data.map((g) => ({ ...g, permissions: sanitizePermissions(g.permissions) }))
+  : r.data));
 const emptyForm = { name: '', description: '', permissions: [] };
 
 function initials(name) {
@@ -297,9 +304,10 @@ export default function PermissionGroups() {
   }
 
   async function toggleGroupPermission(group, key) {
-    const permissions = group.permissions.includes(key)
-      ? group.permissions.filter((p) => p !== key)
-      : [...group.permissions, key];
+    const current = sanitizePermissions(group.permissions);
+    const permissions = current.includes(key)
+      ? current.filter((p) => p !== key)
+      : [...current, key];
     mutate((prev) => prev.map((g) => g.id === group.id ? { ...g, permissions } : g), { revalidate: false });
     try {
       await api.patch(`/permission-groups/${group.id}`, { permissions });

@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.19.0 — 2026-12-17
+
+**Exports : tickets résolus puis rouverts ; droits fiabilisés**
+
+L'export des tickets (XLSX, CSV et JSON) indique désormais quels tickets ont déjà été résolus puis rouverts, avec la date de réouverture et le nombre de réouvertures. La gestion des groupes de droits est réparée : les anciennes permissions obsolètes ne bloquent plus l'enregistrement et l'attribution de « Escalader un ticket » fonctionne.
+
+### Nouveautés
+
+- Export des tickets : nouvelles colonnes « Résolu puis rouvert » (Oui/Non), « Date de réouverture » et « Nombre de réouvertures », disponibles en XLSX, CSV et JSON, déduites de l'historique des changements de statut.
+
+### Corrections
+
+- Groupes de droits : les permissions obsolètes encore stockées (tickets.create, dashboard.view, glpi.manage…) sont ignorées et nettoyées automatiquement ; elles ne bloquent plus l'enregistrement, ce qui permet enfin d'accorder « Escalader un ticket » (tickets.escalate) et les autres droits.
+- Droits des tickets : la suppression unitaire et la suppression en masse respectent réellement les permissions tickets.delete et tickets.bulkDelete (accordées par défaut aux groupes Administrateurs et Équipe Hotline), et l'écran de détail n'exige plus la permission inexistante tickets.edit.
+- Statistiques d'apprentissage des compétences : la route n'exige plus la permission inexistante skills.view et reste protégée par settings.ai.
+
 ## 1.18.1 — 2026-12-17
 
 **API & exports : exemples d'appel HTTPS complets**

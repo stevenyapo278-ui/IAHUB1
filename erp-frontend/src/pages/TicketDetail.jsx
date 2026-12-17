@@ -588,12 +588,11 @@ export default function TicketDetail() {
   const canEscalate = canEditTicketsRole
     && hasPermission(user, 'tickets.escalate')
     && ESCALATABLE_STATUSES.includes(ticket?.status);
-  const canDeleteRole = ['SUPERADMIN', 'ADMIN', 'HOTLINE'].includes(user?.role);
-  const canDelete = canEditTicketsRole && (canDeleteRole || hasPermission(user, 'tickets.delete'));
+  const canDelete = canEditTicketsRole && hasPermission(user, 'tickets.delete');
   const canManageProblems = canEditTicketsRole && (hasPermission(user, 'problems.manage') || user?.role === 'SUPERADMIN');
   // Titre/description jamais éditables par un TECHNICIAN (le backend rejette tout
   // champ hors statut) — miroir serveur : seul le statut d'un ticket de son équipe.
-  const canEdit = canEditTicketsRole && (hasPermission(user, 'tickets.edit') || user?.role === 'ADMIN' || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
+  const canEdit = canEditTicketsRole && (hasPermission(user, 'tickets.assign') || user?.role === 'ADMIN' || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
   const isRequesterOfTicket = ticket?.requesterIds?.includes(user?.id);
   const canForward = isAssignedTechnician || isRequesterOfTicket || ['SUPERADMIN', 'ADMIN'].includes(user?.role);
 

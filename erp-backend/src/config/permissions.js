@@ -97,4 +97,32 @@ function canAssignRole(actorRole, targetRole) {
   return (ASSIGNABLE_ROLES_BY_ACTOR[actorRole] || []).includes(targetRole);
 }
 
-module.exports = { PERMISSION_KEYS, PERMISSION_LABELS, ADMIN_LIKE_ROLES, SUPERADMIN_ONLY_KEY, ROLE_DEFAULT_GROUP_NAME, GROUP_NAME_TO_ROLE, ASSIGNABLE_ROLES_BY_ACTOR, canAssignRole };
+const PERMISSION_KEY_SET = new Set(PERMISSION_KEYS);
+
+// Nettoie une liste de permissions : ne conserve que les clés connues (dédupliquées,
+// ordre conservé). Les anciennes clés supprimées (ex. tickets.create, dashboard.view,
+// glpi.manage) restent parfois stockées en base sur des groupes existants : elles ne
+// doivent ni bloquer l'enregistrement d'une modification ni être renvoyées à l'UI.
+function sanitizePermissions(permissions) {
+  if (!Array.isArray(permissions)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const key of permissions) {
+    if (typeof key !== 'string' || !PERMISSION_KEY_SET.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+module.exports = {
+  PERMISSION_KEYS,
+  PERMISSION_LABELS,
+  ADMIN_LIKE_ROLES,
+  SUPERADMIN_ONLY_KEY,
+  ROLE_DEFAULT_GROUP_NAME,
+  GROUP_NAME_TO_ROLE,
+  ASSIGNABLE_ROLES_BY_ACTOR,
+  canAssignRole,
+  sanitizePermissions,
+};

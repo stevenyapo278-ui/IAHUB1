@@ -1,4 +1,5 @@
 const prisma = require('../prismaClient');
+const { sanitizePermissions } = require('../config/permissions');
 
 // Permissions par défaut pour chaque groupe de rôle.
 // Le seeder crée les groupes s'ils n'existent pas, et ajoute les permissions manquantes.
@@ -24,6 +25,7 @@ const DEFAULT_GROUPS = [
       // Présent aussi dans HOTLINE_DEFAULT_PERMISSIONS (prisma/seed.js) : indispensable pour
       // la liste /tickets ET pour la lecture du Centre de Validation (GET /dashboard/pending-ai-drafts).
       'tickets.view',
+      'tickets.delete', 'tickets.bulkDelete',
       'tickets.approve', 'tickets.assign', 'tickets.escalate', 'tickets.manage', 'problems.manage', 'teams.manage',
       'aiweeklyreports.manage', 'emaildrafts.manage', 'locations.manage',
     ],
@@ -55,9 +57,13 @@ async function seedPermissionGroups() {
         });
         console.log(`[permissionGroupSeeder] Groupe "${name}" créé avec ${permissions.length} permissions.`);
       } else {
-        // Ajouter les permissions manquantes (jamais retirer)
-        const currentSet = new Set(group.permissions);
-        let updated = false;
+        // Ajouter les permissions manquantes des groupes par défaut, sans jamais retirer
+        // une permission valide personnalisée par l'admin. On retire en revanche les clés
+        // obsolètes (supprimées du registre PERMISSION_KEYS) qui faisaient échouer les
+        // enregistrements de l'écran Groupes de droits (tickets.create, dashboard.view…).
+        const original = Array.isArray(group.permissions) ? group.permissions : [];
+        const currentSet = new Set(sanitizePermissions(original));
+        let updated = currentSet.size !== original.length;
         for (const p of permissions) {
           if (!currentSet.has(p)) {
             currentSet.add(p);
@@ -71,6 +77,20 @@ async function seedPermissionGroups() {
           });
           console.log(`[permissionGroupSeeder] Permissions du groupe "${name}" mises à jour.`);
         }
+      }
+    }
+
+    // Nettoyage des groupes personnalisés : retirer les clés inconnues/obsolètes.
+    const allGroups = await prisma.permissionGroup.findMany({ select: { id: true, name: true, permissions: true } });
+    for (const group of allGroups) {
+      const original = Array.isArray(group.permissions) ? group.permissions : [];
+      const cleaned = sanitizePermissions(original);
+      if (cleaned.length !== original.length || cleaned.some((k, i) => k !== original[i])) {
+        await prisma.permissionGroup.update({
+          where: { id: group.id },
+          data: { permissions: cleaned },
+        });
+        console.log(`[permissionGroupSeeder] Clés de permission obsolètes retirées du groupe "${group.name}".`);
       }
     }
 

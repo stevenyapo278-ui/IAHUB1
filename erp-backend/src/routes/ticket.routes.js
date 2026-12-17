@@ -15,6 +15,7 @@ const {
   decorateCategoryPaths,
   attachRecentMessages,
   needsRecentMessages,
+  attachReopeningInfo,
   MAIL_COLUMN_KEYS,
 } = require('../services/ticketReportService');
 const { autoAssignTechnician } = require('../services/ticketAutoAssign');
@@ -524,6 +525,10 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
 
   // Catégorie racine + sous-catégorie pour le CSV et le JSON (le XLSX se décore lui-même)
   await decorateCategoryPaths(tickets);
+
+  // Historique « résolu puis rouvert » : exposé aussi en JSON (colonnes calculées),
+  // le XLSX et le CSV l'attachent eux-mêmes via leurs builders.
+  await attachReopeningInfo(tickets);
 
   // Colonnes « mails » (dernier mail, 2ème, 3ème, 4ème) : 4 derniers messages du
   // fil email du ticket, chargés en une seule requête pour tout le lot.
@@ -3677,15 +3682,22 @@ router.post('/:id/csat', async (req, res) => {
 });
 
 // ── Corbeille (soft delete) ─────────────────────────────────────────────────
-// Seuls SUPERADMIN, ADMIN et HOTLINE peuvent supprimer/restaurer des tickets (les techniciens et demandeurs sont strictement interdits).
-function requireDeleteTicketPermission(req, res, next) {
-  if (!req.user) return res.status(401).json({ error: 'Authentification requise' });
-  if (['SUPERADMIN', 'ADMIN', 'HOTLINE'].includes(req.user.role)) return next();
-  return res.status(403).json({ error: 'Seuls les administrateurs et la hotline peuvent supprimer un ticket.' });
+// Seuls SUPERADMIN, ADMIN et HOTLINE peuvent supprimer/restaurer des tickets (les techniciens
+// et demandeurs sont strictement interdits par rôle), ET le groupe de droits doit accorder la
+// permission correspondante : tickets.delete (unitaire) ou tickets.bulkDelete (masse).
+// Les groupes par défaut Administrateurs et Équipe Hotline portent ces deux clés.
+function requireDeleteTicketPermission(permissionKey) {
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ error: 'Authentification requise' });
+    if (!['SUPERADMIN', 'ADMIN', 'HOTLINE'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Seuls les administrateurs et la hotline peuvent supprimer un ticket.' });
+    }
+    return requirePermission(permissionKey)(req, res, next);
+  };
 }
 
 // DELETE /:id → met à la corbeille (restaurable). Suppression définitive : DELETE /:id?permanent=true
-router.delete('/:id', forbidTechnicianTicketEdits, requireDeleteTicketPermission, async (req, res) => {
+router.delete('/:id', forbidTechnicianTicketEdits, requireDeleteTicketPermission('tickets.delete'), async (req, res) => {
   const id = Number(req.params.id);
   try {
     const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true, deletedAt: true } });
@@ -3722,7 +3734,7 @@ router.delete('/:id', forbidTechnicianTicketEdits, requireDeleteTicketPermission
 });
 
 // Restaure un ticket depuis la corbeille
-router.post('/:id/restore', forbidTechnicianTicketEdits, requireDeleteTicketPermission, async (req, res) => {
+router.post('/:id/restore', forbidTechnicianTicketEdits, requireDeleteTicketPermission('tickets.delete'), async (req, res) => {
   const id = Number(req.params.id);
   const ticket = await prisma.ticket.findUnique({ where: { id }, select: { id: true, deletedAt: true } });
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
@@ -3735,7 +3747,7 @@ router.post('/:id/restore', forbidTechnicianTicketEdits, requireDeleteTicketPerm
 });
 
 // Delete tickets in bulk — body: { ids: [1, 2, 3] }
-router.post('/bulk-delete', forbidTechnicianTicketEdits, requireDeleteTicketPermission, [body('ids').isArray({ min: 1 })], async (req, res) => {
+router.post('/bulk-delete', forbidTechnicianTicketEdits, requireDeleteTicketPermission('tickets.bulkDelete'), [body('ids').isArray({ min: 1 })], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
@@ -3765,7 +3777,7 @@ router.post('/bulk-delete', forbidTechnicianTicketEdits, requireDeleteTicketPerm
 });
 
 // Restore tickets in bulk — body: { ids: [1, 2, 3] }
-router.post('/bulk-restore', forbidTechnicianTicketEdits, requireDeleteTicketPermission, [body('ids').isArray({ min: 1 })], async (req, res) => {
+router.post('/bulk-restore', forbidTechnicianTicketEdits, requireDeleteTicketPermission('tickets.bulkDelete'), [body('ids').isArray({ min: 1 })], async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 

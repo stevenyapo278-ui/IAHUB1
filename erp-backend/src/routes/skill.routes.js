@@ -187,7 +187,7 @@ router.get('/stats/accuracy', async (req, res) => {
 });
 
 // ── Statistiques d'apprentissage automatique ────────────────────────────
-router.get('/learning-stats', requirePermission('skills.view', ['ADMIN', 'SUPERADMIN']), async (req, res) => {
+router.get('/learning-stats', async (req, res) => {
   try {
     const { getLearningStats } = require('../services/skillLearningService');
     const stats = await getLearningStats();

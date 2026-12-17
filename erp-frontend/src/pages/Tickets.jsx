@@ -1256,9 +1256,8 @@ export default function Tickets() {
   const canEditTicketsRole = canEditTickets(user);
   const canAssign = canEditTicketsRole && (hasPermission(user, 'tickets.assign') || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
   const canApprove = canEditTicketsRole && (hasPermission(user, 'tickets.approve') || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
-  const canDeleteRole = ['SUPERADMIN', 'ADMIN', 'HOTLINE'].includes(user?.role);
-  const canDelete = canEditTicketsRole && (canDeleteRole || hasPermission(user, 'tickets.delete'));
-  const canBulkDelete = canEditTicketsRole && (canDeleteRole || hasPermission(user, 'tickets.bulkDelete'));
+  const canDelete = canEditTicketsRole && hasPermission(user, 'tickets.delete');
+  const canBulkDelete = canEditTicketsRole && hasPermission(user, 'tickets.bulkDelete');
   const canViewTeams = user?.role === 'TECHNICIAN' || canEditTicketsRole;
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
