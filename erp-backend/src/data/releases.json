@@ -1,6 +1,18 @@
 {
-  "currentVersion": "1.17.1",
+  "currentVersion": "1.17.2",
   "releases": [
+    {
+      "version": "1.17.2",
+      "date": "2026-12-17",
+      "title": "Copie des mails de validation : enregistrement pour les gestionnaires de demandes",
+      "summary": "L'adresse de suivi en copie des demandes de validation (Paramètres > Types de demande) peut désormais être enregistrée par toute personne autorisée à gérer les types de demande, sans exiger en plus le droit d'automatisation.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Paramètres > Types de demande : le champ « Copie des mails de validation » s'enregistre maintenant pour les gestionnaires de types de demande (ex. Hotline) qui n'avaient pas la permission Automatisation — le bouton répondait « Accès refusé »."
+        }
+      ]
+    },
     {
       "version": "1.17.1",
       "date": "2026-12-16",

@@ -3,6 +3,16 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.17.2 — 2026-12-17
+
+**Copie des mails de validation : enregistrement pour les gestionnaires de demandes**
+
+L'adresse de suivi en copie des demandes de validation (Paramètres > Types de demande) peut désormais être enregistrée par toute personne autorisée à gérer les types de demande, sans exiger en plus le droit d'automatisation.
+
+### Corrections
+
+- Paramètres > Types de demande : le champ « Copie des mails de validation » s'enregistre maintenant pour les gestionnaires de types de demande (ex. Hotline) qui n'avaient pas la permission Automatisation — le bouton répondait « Accès refusé ».
+
 ## 1.17.1 — 2026-12-16
 
 **Cartes : un clic ouvre le bon lieu**

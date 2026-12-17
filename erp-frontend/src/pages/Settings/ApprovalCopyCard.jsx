@@ -46,7 +46,7 @@ export default function ApprovalCopyCard() {
     }
     setSaving(true);
     try {
-      const { data } = await api.patch('/system-settings', { approvalCopyEmail: trimmed || null });
+      const { data } = await api.patch('/system-settings/approval-copy', { approvalCopyEmail: trimmed || null });
       const email = data?.approvalCopyEmail || '';
       setValue(email);
       setSaved(email);

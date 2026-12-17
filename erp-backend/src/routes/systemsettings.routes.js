@@ -380,6 +380,42 @@ router.patch(
   }
 );
 
+// ── Copie de suivi des validations hiérarchiques ─────────────────────────────
+// Réglage saisi dans Paramètres > Types de demande (permission « tickets.assign »,
+// celle qui ouvre l'onglet) : un gestionnaire de types de demande sans la permission
+// « Automatisation » voyait le champ mais recevait 403 sur le PATCH global.
+// L'adresse est ajoutée en copie de l'e-mail de demande ET de la notification de
+// décision, tous deux dans le même fil de conversation.
+router.patch(
+  '/approval-copy',
+  requirePermission('tickets.assign', ['ADMIN']),
+  [body('approvalCopyEmail').optional({ nullable: true }).trim().isEmail()],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    await getOrCreateSettings();
+    const email = req.body.approvalCopyEmail
+      ? String(req.body.approvalCopyEmail).trim().toLowerCase()
+      : null;
+    const updated = await prisma.systemSettings.update({
+      where: { id: 1 },
+      data: { approvalCopyEmail: email },
+    });
+    cacheStore.clear();
+
+    auditLog('SYSTEM_SETTINGS_UPDATED', {
+      actor: req.user,
+      targetType: 'SystemSettings',
+      targetId: 1,
+      targetLabel: 'Copie des mails de validation',
+      metadata: { changedFields: ['approvalCopyEmail'], values: { approvalCopyEmail: email } },
+    }).catch(() => {});
+
+    return res.json(updated);
+  }
+);
+
 // ── Fond de carte des vues Sorties / Lieux ─────────────────────────────────
 // GET ouvert à tout utilisateur authentifié : le navigateur a besoin des URL de
 // tuiles pour dessiner la carte (une clé de tuilage est publique par nature).
