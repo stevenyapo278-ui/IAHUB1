@@ -1,6 +1,30 @@
 {
-  "currentVersion": "1.24.0",
+  "currentVersion": "1.25.0",
   "releases": [
+    {
+      "version": "1.25.0",
+      "date": "2026-12-19",
+      "title": "Tâches planifiées : envoi automatique d'extractions de tickets",
+      "summary": "Une nouvelle rubrique « Tâches planifiées » permet de programmer l'envoi d'extractions de tickets par email, à une date précise ou de façon récurrente. Chaque tâche choisit ses destinataires, ses filtres, son format (Excel ou CSV), son fuseau horaire, et conserve l'historique de ses exécutions.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Paramètres > Tâches planifiées : créez des envois automatiques d'extractions de tickets, ponctuels ou récurrents (toutes les X minutes, chaque jour, chaque semaine ou chaque mois), avec fuseau horaire et aperçu des prochaines exécutions."
+        },
+        {
+          "type": "feat",
+          "text": "Chaque tâche définit ses destinataires et copies, son format (XLSX ou CSV), l'objet et le message de l'email (variables {count}, {date}, {filters}) ainsi que les filtres de tickets : période ou dates personnalisées, statut, priorité, catégorie, équipe et mot-clé."
+        },
+        {
+          "type": "feat",
+          "text": "Bouton « Envoyer maintenant » pour tester immédiatement une tâche, interrupteur actif/inactif, et historique des 30 dernières exécutions avec statut, nombre de tickets et message d'erreur éventuel."
+        },
+        {
+          "type": "improve",
+          "text": "Les rapports de tickets par email acceptent désormais plusieurs destinataires, un objet personnalisé, un message d'introduction et une pièce jointe CSV en plus du format Excel."
+        }
+      ]
+    },
     {
       "version": "1.24.0",
       "date": "2026-12-17",

@@ -826,15 +826,42 @@ async function previewReport(user, args = {}) {
   };
 }
 
-// ── Envoi : fetch → XLSX → email avec pièce jointe ───────────────────────────
-async function sendTicketReportEmail({ user, args = {}, cc, to }) {
-  const recipient = resolveRecipient(user, args, to);
-  if (!recipient) throw new Error('Adresse email du destinataire introuvable');
+// ── Envoi : fetch → XLSX/CSV → email avec pièce jointe ───────────────────────
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const REPORT_MIME = {
+  xlsx: XLSX_MIME,
+  csv: 'text/csv; charset=utf-8',
+};
+
+async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx', subject: subjectTpl = null, message = null }) {
+  // Destinataires : un ou plusieurs. Un email invalide fait échouer l'envoi
+  // explicitement (comportement identique à resolveRecipient).
+  const rawTo = to !== undefined && to !== null ? to : (args.to !== undefined && args.to !== null ? args.to : user?.email);
+  const toList = [...new Set(
+    (Array.isArray(rawTo) ? rawTo : [rawTo])
+      .map((value) => String(value || '').trim().toLowerCase())
+      .filter(Boolean)
+  )];
+  if (toList.length === 0) throw new Error('Adresse email du destinataire introuvable');
+  for (const addr of toList) {
+    if (!EMAIL_RE.test(addr)) {
+      const err = new Error(`Adresse email du destinataire invalide : « ${addr} »`);
+      err.code = 'INVALID_RECIPIENT';
+      throw err;
+    }
+  }
 
   const query = await resolveReportQuery(args);
   const tickets = await fetchReportTickets(user, query);
   if (tickets.length === 0) {
-    return { count: 0, sent: false, filtersLabel: describeFilters(query), cc: [], to: recipient };
+    return { count: 0, sent: false, filtersLabel: describeFilters(query), cc: [], to: toList.length === 1 ? toList[0] : toList };
   }
 
   const account = await getActiveEmailAccount();
@@ -842,42 +869,70 @@ async function sendTicketReportEmail({ user, args = {}, cc, to }) {
   if (!user?.email) throw new Error('Adresse email de l\'expéditeur introuvable');
 
   // Copie : adresses explicites (param cc) + membres des équipes citées (ccTeams)
-  const ccList = await resolveCcEmails(cc && cc.length > 0 ? { ...args, cc } : args, recipient);
+  const ccList = (await resolveCcEmails(cc && cc.length > 0 ? { ...args, cc } : args, toList[0]))
+    .filter((addr) => !toList.includes(addr));
 
+  const normalizedFormat = format === 'csv' ? 'csv' : 'xlsx';
   const day = new Date().toISOString().slice(0, 10);
-  const filename = `rapport_tickets_${day}.xlsx`;
-  const buffer = await buildTicketsXlsxBuffer(tickets);
+  const filename = `rapport_tickets_${day}.${normalizedFormat}`;
   const filtersLabel = describeFilters(query);
-  const subject = `Rapport de tickets — ${tickets.length} ticket(s) — ${day}`;
+
+  // Support des variables {count}, {date}, {filters} dans un objet personnalisé.
+  const defaultSubject = `Rapport de tickets — ${tickets.length} ticket(s) — ${day}`;
+  const subject = String(subjectTpl || defaultSubject)
+    .replaceAll('{count}', String(tickets.length))
+    .replaceAll('{date}', day)
+    .replaceAll('{filters}', filtersLabel);
+
+  let buffer;
+  if (normalizedFormat === 'csv') {
+    buffer = Buffer.from('\uFEFF' + await buildTicketsCsv(tickets), 'utf8');
+  } else {
+    buffer = await buildTicketsXlsxBuffer(tickets);
+  }
+
+  const introHtml = message
+    ? escapeHtml(message).replace(/\n/g, '<br/>')
+    : "Bonjour, voici le rapport de tickets demandé depuis l'assistant IA.";
 
   const html = buildEmailLayout({
     headerTitle: 'Rapport de tickets',
     headerSubtitle: `${tickets.length} ticket(s) · généré le ${day}`,
     children: `
       <p style="color:#374151;font-size:14px;line-height:1.6;margin:0 0 12px">
-        Bonjour, voici le rapport de tickets demandé depuis l'assistant IA.
+        ${introHtml}
       </p>
       <p style="color:#6b7280;font-size:13px;margin:0 0 4px"><strong>Filtres appliqués :</strong></p>
-      <p style="color:#374151;font-size:13px;margin:0 0 16px">${filtersLabel}</p>
+      <p style="color:#374151;font-size:13px;margin:0 0 16px">${escapeHtml(filtersLabel)}</p>
       <p style="color:#6b7280;font-size:13px;margin:0">
-        Le fichier <strong>${filename}</strong> est en pièce jointe (format XLSX).
+        Le fichier <strong>${escapeHtml(filename)}</strong> est en pièce jointe (format ${normalizedFormat.toUpperCase()}).
       </p>`,
   });
 
   // sendEmail route selon le provider du compte actif (API Graph pour OUTLOOK, SMTP sinon) :
   // partir de sendEmailViaSmtp échouait systématiquement sur un compte Outlook (aucun hôte
   // SMTP → nodemailer retombe sur localhost:587 → ECONNREFUSED).
+  const mailTo = toList.length === 1 ? toList[0] : toList;
   await sendEmail({
-    to: recipient,
+    to: mailTo,
     cc: ccList,
     subject,
     bodyHtml: html,
-    attachments: [{ filename, content: buffer, contentType: XLSX_MIME }],
+    attachments: [{ filename, content: buffer, contentType: REPORT_MIME[normalizedFormat] }],
     saveAsMessage: false,
   });
 
-  console.log(`[ticketReport] Rapport envoyé à ${recipient}${ccList.length ? ` (cc: ${ccList.join(', ')})` : ''} — ${tickets.length} ticket(s)`);
-  return { count: tickets.length, sent: true, filename, subject, filtersLabel, cc: ccList, to: recipient };
+  console.log(`[ticketReport] Rapport envoyé à ${toList.join(', ')}${ccList.length ? ` (cc: ${ccList.join(', ')})` : ''} — ${tickets.length} ticket(s)`);
+  return {
+    count: tickets.length,
+    sent: true,
+    filename,
+    subject,
+    filtersLabel,
+    cc: ccList,
+    to: mailTo,
+    format: normalizedFormat,
+  };
 }
 
 module.exports = {

@@ -369,6 +369,7 @@ app.use('/api/assets', apiCache(30), require('./routes/asset.routes'));
 app.use('/api/cache', require('./routes/cache.routes'));
 app.use('/api/dashboards', require('./routes/dashboardConfigs.routes'));
 app.use('/api/releases', require('./routes/releases.routes'));
+app.use('/api/scheduled-tasks', require('./routes/scheduledTasks.routes'));
 
 // Serve frontend static files in production
 const isProduction = process.env.NODE_ENV === 'production';

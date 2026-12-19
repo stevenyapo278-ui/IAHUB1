@@ -215,6 +215,7 @@ model User {
   dashboards                   Dashboard[]
   formSubmissions              FormSubmission[]
   slaAnalyses                  SlaAnalysis[]           @relation("SlaAnalysisAuthor")
+  scheduledTasks               ScheduledTask[]         @relation("ScheduledTaskCreator")
 
   @@index([teamId])
 }
@@ -2298,5 +2299,56 @@ model SlaAnalysis {
 
   @@index([teamId])
   @@index([createdById])
+  @@index([createdAt])
+}
+
+
+// ── Tâches planifiées (Paramètres > Tâches planifiées) ───────────────────────
+// Permet aux administrateurs de programmer des actions automatiques, par ex.
+// l'envoi récurrent ou ponctuel d'une extraction de tickets par email.
+model ScheduledTask {
+  id              Int       @id @default(autoincrement())
+  name            String
+  type            String    @default("TICKET_EXPORT") // TICKET_EXPORT (extensible)
+  isActive        Boolean   @default(true)
+  scheduleType    String    // ONCE | RECURRING
+  recurrence      String?   // INTERVAL | DAILY | WEEKLY | MONTHLY
+  runAt           DateTime? // exécution unique (ONCE)
+  timeOfDay       String?   // "HH:mm" pour DAILY / WEEKLY / MONTHLY
+  dayOfWeek       Int?      // 0 = dimanche … 6 = samedi (WEEKLY)
+  dayOfMonth      Int?      // 1-31 (MONTHLY, borné au dernier jour du mois)
+  intervalMinutes Int?      // INTERVAL
+  timezone        String    @default("Africa/Abidjan")
+  config          Json      // filtres d'export, format, destinataires, objet, message…
+  nextRunAt       DateTime?
+  lastRunAt       DateTime?
+  lastStatus      String?   // success | skipped | error
+  lastError       String?   @db.Text
+  runCount        Int       @default(0)
+  createdById     Int?
+  createdBy       User?     @relation("ScheduledTaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  runs            ScheduledTaskRun[]
+
+  @@index([isActive, nextRunAt])
+  @@index([type])
+}
+
+// Historique d'exécution d'une tâche planifiée (30 derniers jours conservés
+// côté purge applicative ; la relation cascade à la suppression de la tâche).
+model ScheduledTaskRun {
+  id          Int           @id @default(autoincrement())
+  taskId      Int
+  task        ScheduledTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  startedAt   DateTime      @default(now())
+  finishedAt  DateTime?
+  status      String        // success | skipped | error
+  message     String?       @db.Text
+  ticketCount Int?
+  triggeredBy String?       // SCHEDULER | MANUAL
+  createdAt   DateTime      @default(now())
+
+  @@index([taskId, startedAt])
   @@index([createdAt])
 }

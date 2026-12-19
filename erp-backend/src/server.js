@@ -362,3 +362,24 @@ trackedIdempotencyCleanup().catch((err) => logger.error('Erreur purge idempotenc
 setInterval(() => {
   trackedIdempotencyCleanup().catch((err) => logger.error('Erreur purge idempotence:', { error: err.message, stack: err.stack }));
 }, AUTH_CLEANUP_INTERVAL_MS);
+
+// ── Tâches planifiées (Paramètres > Tâches planifiées) ───────────────────────
+// Envoi récurrent ou ponctuel d'extractions de tickets (et futurs types de tâches).
+// Vérification toutes les 30 s : chaque tâche porte son propre nextRunAt calculé
+// dans son fuseau horaire ; une tâche n'est exécutée que si nextRunAt <= maintenant.
+const { runDueScheduledTasks } = require('./services/scheduledTaskService');
+const SCHEDULED_TASKS_CHECK_INTERVAL_MS = 30 * 1000;
+let scheduledTasksRunning = false;
+const trackedScheduledTasks = withHealthTracking('tâches planifiées', async () => {
+  if (scheduledTasksRunning) return;
+  scheduledTasksRunning = true;
+  try {
+    await runDueScheduledTasks();
+  } finally {
+    scheduledTasksRunning = false;
+  }
+});
+trackedScheduledTasks().catch((err) => logger.error('Erreur tâches planifiées:', { error: err.message, stack: err.stack }));
+setInterval(() => {
+  trackedScheduledTasks().catch((err) => logger.error('Erreur tâches planifiées:', { error: err.message, stack: err.stack }));
+}, SCHEDULED_TASKS_CHECK_INTERVAL_MS);

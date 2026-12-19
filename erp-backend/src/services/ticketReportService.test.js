@@ -796,3 +796,65 @@ describe('sendTicketReportEmail — envoi avec pièce jointe', () => {
     expect(mail.subject).toContain('1 ticket');
   });
 });
+
+describe('sendTicketReportEmail — tâches planifiées (multi-destinataires, sujet, CSV)', () => {
+  const sampleTicket = {
+    id: 51, title: 'Imprimante HS', status: 'OPEN', priority: 'P2', category: 'Matériel',
+    type: 'incident', source: 'EMAIL', createdAt: new Date(), solvedAt: null, closedAt: null,
+    slaResponseDueAt: null, slaResolutionDueAt: null, slaBreachedAt: null, firstResponseAt: null,
+    aiProcessed: false, approvalStatus: null,
+    requester: null, assignedTo: null, assignees: [], team: null, locationName: null, observers: [],
+  };
+
+  it('envoie à plusieurs destinataires avec un sujet personnalisé et ses variables', async () => {
+    getActiveEmailAccount.mockResolvedValue({ provider: 'SMTP', id: 1, name: 'defaut' });
+    prisma.ticket.findMany.mockResolvedValue([sampleTicket]);
+    const result = await sendTicketReportEmail({
+      user: requester,
+      args: { period: '7d' },
+      to: ['Dest1@Prosuma.ci', 'dest2@prosuma.ci'],
+      cc: ['dest1@prosuma.ci', 'cc@prosuma.ci'],
+      subject: 'Export auto {count} tickets ({date}) — {filters}',
+      message: 'Bonjour,\nVoici l\'extraction <auto>.',
+    });
+    expect(result.sent).toBe(true);
+    expect(result.to).toEqual(['dest1@prosuma.ci', 'dest2@prosuma.ci']);
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.to).toEqual(['dest1@prosuma.ci', 'dest2@prosuma.ci']);
+    expect(mail.cc).toEqual(['cc@prosuma.ci']);
+    expect(mail.subject).toMatch(/^Export auto 1 tickets \(\d{4}-\d{2}-\d{2}\)/);
+    expect(mail.subject).toContain('période : du');
+    expect(mail.bodyHtml).toContain("Voici l'extraction");
+    expect(mail.bodyHtml).toContain('<br/>');
+    expect(mail.bodyHtml).toContain('&lt;auto&gt;');
+    expect(mail.bodyHtml).not.toContain('<script');
+  });
+
+  it('génère une pièce jointe CSV (BOM UTF-8) quand format = csv', async () => {
+    getActiveEmailAccount.mockResolvedValue({ provider: 'SMTP', id: 1, name: 'defaut' });
+    prisma.ticket.findMany.mockResolvedValue([sampleTicket]);
+    const result = await sendTicketReportEmail({
+      user: requester,
+      args: { period: 'today' },
+      to: ['dest@prosuma.ci'],
+      format: 'csv',
+    });
+    expect(result.sent).toBe(true);
+    expect(result.format).toBe('csv');
+    expect(result.filename).toMatch(/\.csv$/);
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.attachments[0].filename).toMatch(/\.csv$/);
+    expect(mail.attachments[0].contentType).toContain('text/csv');
+    expect(mail.attachments[0].content.slice(0, 3).toString('hex')).toBe('efbbbf');
+    expect(mail.bodyHtml).toContain('CSV');
+  });
+
+  it('rejette un destinataire invalide explicitement', async () => {
+    await expect(sendTicketReportEmail({
+      user: requester,
+      args: {},
+      to: ['pas-un-email'],
+    })).rejects.toMatchObject({ code: 'INVALID_RECIPIENT' });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+});

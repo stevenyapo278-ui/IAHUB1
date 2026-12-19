@@ -7,6 +7,7 @@ import AiProvidersTab from './AiProvidersTab';
 import EmailAccountsTab from './EmailAccountsTab';
 import OtherApisTab from './OtherApisTab';
 import AutomationTab from './AutomationTab';
+import ScheduledTasksTab from './ScheduledTasksTab';
 import AdvancedTab from './AdvancedTab';
 import TemplatesTab from './TemplatesTab';
 import RequestTypesTab from './RequestTypesTab';
@@ -14,7 +15,7 @@ import CustomFieldsTab from './CustomFieldsTab';
 import EmailNotificationsTab from './EmailNotificationsTab';
 import NavigationTab from './NavigationTab';
 import PageShell from '../../components/PageShell';
-import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette, KeyRound, ClipboardList } from 'lucide-react';
+import { Settings as SettingsIcon, Cpu, Mail, Zap, Globe, Sliders, FileText, ListChecks, Bell, LayoutGrid, Palette, KeyRound, ClipboardList, CalendarClock } from 'lucide-react';
 import AppearanceTab from './AppearanceTab';
 import ApiTab from './ApiTab';
 
@@ -23,6 +24,7 @@ const BASE_TABS = [
   { id: 'email', label: 'Comptes Emails', desc: 'Outlook, Microsoft 365, IMAP / SMTP', icon: Mail, permission: 'settings.email' },
   { id: 'other', label: 'Autres intégrations', desc: 'Services & APIs, Supabase et webhooks n8n', icon: Globe, permission: 'settings.integrations' },
   { id: 'automation', label: 'Automatisation', desc: 'Relances, intelligence IA & triage', icon: Zap, permission: 'automation.manage' },
+  { id: 'scheduled-tasks', label: 'Tâches planifiées', desc: 'Envois automatiques d\'extractions de tickets', icon: CalendarClock, permission: 'automation.manage' },
   { id: 'notifications', label: 'Notifications', desc: 'Contenus des emails, toggles, récapitulatif, sons', icon: Bell, permission: 'automation.manage' },
   { id: 'templates', label: 'Modèles de tickets', desc: 'Modèles réutilisables + champs du formulaire des demandes de reporting', icon: FileText, permission: 'tickets.assign' },
   { id: 'requests', label: 'Types de demande', desc: 'Types de demande proposés dans la rubrique « Demandes »', icon: ClipboardList, permission: 'tickets.assign' },
@@ -136,6 +138,7 @@ export default function Settings() {
                 {activeTab === 'email' && "Configurez les boîtes mail utilisées pour la réception/réponse aux tickets (Outlook / M365, IMAP/SMTP)."}
                 {activeTab === 'other' && "Gérez les services externes (Supabase, APIs) et connectez des webhooks n8n."}
                 {activeTab === 'automation' && "Configurez l'intelligence IA de triage, les relances automatiques et la clôture de tickets."}
+                {activeTab === 'scheduled-tasks' && "Programmez l'envoi automatique d'extractions de tickets par email : une seule fois ou de façon récurrente (intervalle, jour, semaine, mois)."}
                 {activeTab === 'notifications' && "Personnalisez le contenu de chaque email (accusé, signature, gabarits), puis gérez les toggles par type, le récapitulatif, le navigateur et les sons."}
                 {activeTab === 'templates' && "Modèles de tickets réutilisables par l'équipe, et configuration des sections/champs des demandes de reporting."}
                 {activeTab === 'requests' && "Créez les types de demande (champs, affectation automatique du ticket, validation hiérarchique) proposés aux utilisateurs dans la rubrique « Demandes »."}
@@ -154,6 +157,7 @@ export default function Settings() {
             {activeTab === 'email' && <EmailAccountsTab />}
             {activeTab === 'other' && <OtherApisTab />}
             {activeTab === 'automation' && <AutomationTab />}
+            {activeTab === 'scheduled-tasks' && <ScheduledTasksTab />}
             {activeTab === 'notifications' && <EmailNotificationsTab />}
             {activeTab === 'templates' && <TemplatesTab />}
             {activeTab === 'requests' && <RequestTypesTab />}

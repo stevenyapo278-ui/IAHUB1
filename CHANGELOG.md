@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.25.0 — 2026-12-19
+
+**Tâches planifiées : envoi automatique d'extractions de tickets**
+
+Une nouvelle rubrique « Tâches planifiées » permet de programmer l'envoi d'extractions de tickets par email, à une date précise ou de façon récurrente. Chaque tâche choisit ses destinataires, ses filtres, son format (Excel ou CSV), son fuseau horaire, et conserve l'historique de ses exécutions.
+
+### Nouveautés
+
+- Paramètres > Tâches planifiées : créez des envois automatiques d'extractions de tickets, ponctuels ou récurrents (toutes les X minutes, chaque jour, chaque semaine ou chaque mois), avec fuseau horaire et aperçu des prochaines exécutions.
+- Chaque tâche définit ses destinataires et copies, son format (XLSX ou CSV), l'objet et le message de l'email (variables {count}, {date}, {filters}) ainsi que les filtres de tickets : période ou dates personnalisées, statut, priorité, catégorie, équipe et mot-clé.
+- Bouton « Envoyer maintenant » pour tester immédiatement une tâche, interrupteur actif/inactif, et historique des 30 dernières exécutions avec statut, nombre de tickets et message d'erreur éventuel.
+
+### Améliorations
+
+- Les rapports de tickets par email acceptent désormais plusieurs destinataires, un objet personnalisé, un message d'introduction et une pièce jointe CSV en plus du format Excel.
+
 ## 1.24.0 — 2026-12-17
 
 **SLA avancé : horaires personnalisables jour par jour**
