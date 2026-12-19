@@ -1,6 +1,6 @@
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { requirePermission } = require('../middleware/permissions');
+const { hasPermission } = require('../middleware/permissions');
 const { auditLog } = require('../services/auditLogService');
 const {
   normalizeScheduledTaskInput,
@@ -16,7 +16,18 @@ const {
 
 const router = express.Router();
 router.use(authenticate);
-router.use(requirePermission('automation.manage'));
+// Gestion des envois planifiés : accessible aux profils qui gèrent l'automatisation
+// ou les tickets (la vue Tickets ouvre ce volet à tous ceux qui peuvent exporter).
+router.use(async (req, res, next) => {
+  try {
+    const allowed = (await hasPermission(req.user, 'automation.manage'))
+      || (await hasPermission(req.user, 'tickets.manage'));
+    if (allowed) return next();
+    return res.status(403).json({ error: 'Accès refusé' });
+  } catch (err) {
+    return next(err);
+  }
+});
 
 function actorFrom(req) {
   const id = Number(req.user?.sub);

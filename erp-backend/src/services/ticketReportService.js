@@ -131,6 +131,26 @@ async function resolveReportQuery(args = {}) {
   if (args.priority) query.priority = args.priority;
   if (args.category) query.category = args.category;
   if (args.search || args.query) query.search = args.search || args.query;
+  // Filtres avancés de la vue Tickets (mêmes clés que buildTicketWhereClause).
+  if (args.teamId) query.teamId = args.teamId;
+  if (args.assignedToId) query.assignedToId = args.assignedToId;
+  if (args.source) query.source = args.source;
+  if (args.origin) query.origin = args.origin;
+  if (args.approvalStatus) query.approvalStatus = args.approvalStatus;
+  if (args.aiProcessed !== undefined && args.aiProcessed !== null && args.aiProcessed !== '') {
+    query.aiProcessed = String(args.aiProcessed);
+  }
+  if (args.closeSuggested !== undefined && args.closeSuggested !== null && args.closeSuggested !== '') {
+    query.closeSuggested = String(args.closeSuggested);
+  }
+  if (args.slaBreached !== undefined && args.slaBreached !== null && args.slaBreached !== '') {
+    query.slaBreached = String(args.slaBreached);
+  }
+  if (args.mine !== undefined && args.mine !== null && args.mine !== '') {
+    query.mine = String(args.mine);
+  }
+  if (args.resolutionFrom) query.resolutionFrom = args.resolutionFrom;
+  if (args.resolutionTo) query.resolutionTo = args.resolutionTo;
 
   if (args.team) {
     const name = String(args.team).trim();
@@ -214,14 +234,23 @@ function resolveRecipient(user, args = {}, explicitTo = null) {
 }
 
 // ── Récupération des tickets (même périmètre RBAC que GET /export) ───────────
-async function fetchReportTickets(user, query) {
+async function fetchReportTickets(user, query, extraColumns = []) {
   const where = buildTicketWhereClause(user, query);
-  return prisma.ticket.findMany({
+  const extras = Array.isArray(extraColumns) ? extraColumns : [];
+  const select = { ...REPORT_SELECT };
+  if (extras.includes('description') || extras.includes('description_courte')) {
+    select.content = true;
+  }
+  const tickets = await prisma.ticket.findMany({
     where,
     take: 10000,
     orderBy: { createdAt: 'desc' },
-    select: REPORT_SELECT,
+    select,
   });
+  if (needsRecentMessages(extras)) {
+    await attachRecentMessages(tickets);
+  }
+  return tickets;
 }
 
 // ── Résumé lisible des filtres (affiché avant confirmation) ──────────────────
@@ -234,6 +263,14 @@ function describeFilters(query) {
   if (query.category) parts.push(`catégorie : « ${query.category} »`);
   if (query.status) parts.push(`statut : ${STATUS_FILTER_LABELS[query.status] || query.status}`);
   if (query.priority) parts.push(`priorité : ${query.priority}`);
+  if (query.source) parts.push(`source : ${query.source}`);
+  if (query.origin) parts.push(`origine : ${query.origin}`);
+  if (query.assignedToId) parts.push(`assigné : ${query.assignedToId}`);
+  if (query.approvalStatus) parts.push(`approbation : ${query.approvalStatus}`);
+  if (query.aiProcessed) parts.push(`traité IA : ${query.aiProcessed}`);
+  if (query.closeSuggested) parts.push(`fermeture suggérée : ${query.closeSuggested}`);
+  if (query.slaBreached) parts.push(`SLA dépassé : ${query.slaBreached}`);
+  if (query.mine) parts.push('mes tickets uniquement');
   if (query.search) parts.push(`mot-clé : « ${query.search} »`);
   return parts.length > 0 ? parts.join(' · ') : 'tous les tickets visibles pour vous';
 }
@@ -840,7 +877,7 @@ const REPORT_MIME = {
   csv: 'text/csv; charset=utf-8',
 };
 
-async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx', subject: subjectTpl = null, message = null }) {
+async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx', subject: subjectTpl = null, message = null, extraColumns = [] }) {
   // Destinataires : un ou plusieurs. Un email invalide fait échouer l'envoi
   // explicitement (comportement identique à resolveRecipient).
   const rawTo = to !== undefined && to !== null ? to : (args.to !== undefined && args.to !== null ? args.to : user?.email);
@@ -859,7 +896,8 @@ async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx',
   }
 
   const query = await resolveReportQuery(args);
-  const tickets = await fetchReportTickets(user, query);
+  const normalizedExtras = Array.isArray(extraColumns) ? extraColumns : [];
+  const tickets = await fetchReportTickets(user, query, normalizedExtras);
   if (tickets.length === 0) {
     return { count: 0, sent: false, filtersLabel: describeFilters(query), cc: [], to: toList.length === 1 ? toList[0] : toList };
   }
@@ -886,9 +924,9 @@ async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx',
 
   let buffer;
   if (normalizedFormat === 'csv') {
-    buffer = Buffer.from('\uFEFF' + await buildTicketsCsv(tickets), 'utf8');
+    buffer = Buffer.from('\uFEFF' + await buildTicketsCsv(tickets, { extraColumns: normalizedExtras }), 'utf8');
   } else {
-    buffer = await buildTicketsXlsxBuffer(tickets);
+    buffer = await buildTicketsXlsxBuffer(tickets, { extraColumns: normalizedExtras });
   }
 
   const introHtml = message

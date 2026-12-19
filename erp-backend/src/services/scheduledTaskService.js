@@ -1,5 +1,5 @@
 const prisma = require('../prismaClient');
-const { sendTicketReportEmail } = require('./ticketReportService');
+const { sendTicketReportEmail, MAIL_COLUMN_KEYS } = require('./ticketReportService');
 const {
   isValidTimeZone,
   parseTimeOfDay,
@@ -19,7 +19,9 @@ const REPORT_STATUSES = [
 ];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+const EXTRA_COLUMN_KEYS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS];
+const SCOPES = ['filtered', 'all'];
 
 class ValidationError extends Error {
   constructor(message, details = []) {
@@ -54,6 +56,9 @@ function normalizeEmailList(raw, { fieldLabel = 'Destinataires', required = fals
 }
 
 // Normalise la configuration métier d'une tâche (pour l'instant : extraction de tickets).
+// Les filtres reprennent ceux de la vue Tickets : période/dates, statut, priorité, catégorie,
+// équipe, assigné, source, origine, approbation, IA, fermeture suggérée, SLA, « mes tickets »,
+// recherche — ainsi que le périmètre, les colonnes supplémentaires et le format d'export.
 function normalizeTaskConfig(rawConfig, { existing = null } = {}) {
   const raw = rawConfig !== undefined ? rawConfig : existing;
   if (!isPlainObject(raw)) {
@@ -65,17 +70,33 @@ function normalizeTaskConfig(rawConfig, { existing = null } = {}) {
     throw new ValidationError('Format d\'extraction invalide (xlsx ou csv attendu)');
   }
 
+  const scope = raw.scope === 'all' ? 'all' : 'filtered';
+  if (raw.scope !== undefined && raw.scope !== null && raw.scope !== '' && !SCOPES.includes(raw.scope)) {
+    throw new ValidationError('Périmètre d\'extraction invalide');
+  }
+
   const recipients = normalizeEmailList(raw.recipients, { fieldLabel: 'Destinataires', required: true });
   const cc = normalizeEmailList(raw.cc, { fieldLabel: 'Copie (CC)', required: false })
     .filter((email) => !recipients.includes(email));
 
-  const periodRaw = raw.period === undefined || raw.period === null ? '7d' : String(raw.period);
+  // Colonnes supplémentaires : uniquement celles comprises par le générateur XLSX/CSV.
+  const rawColumns = Array.isArray(raw.columns)
+    ? raw.columns
+    : (raw.columns ? String(raw.columns).split(',') : []);
+  const columns = [...new Set(
+    rawColumns.map((c) => String(c || '').trim()).filter((c) => EXTRA_COLUMN_KEYS.includes(c))
+  )];
+
+  const periodRaw = raw.period === undefined ? '7d' : raw.period;
   let period = null;
-  if (periodRaw && periodRaw !== 'custom') {
-    if (!REPORT_PERIODS.includes(periodRaw)) {
-      throw new ValidationError('Période d\'extraction invalide');
+  if (periodRaw !== null && periodRaw !== '') {
+    if (String(periodRaw) !== 'custom') {
+      const value = String(periodRaw);
+      if (!REPORT_PERIODS.includes(value)) {
+        throw new ValidationError('Période d\'extraction invalide');
+      }
+      period = value;
     }
-    period = periodRaw;
   }
 
   const dateFrom = raw.dateFrom ? String(raw.dateFrom).trim() : null;
@@ -85,24 +106,25 @@ function normalizeTaskConfig(rawConfig, { existing = null } = {}) {
   if (dateFrom && dateTo && dateFrom > dateTo) {
     throw new ValidationError('La date de début doit précéder la date de fin');
   }
-  if (periodRaw === 'custom' && !dateFrom && !dateTo) {
+  if (String(periodRaw) === 'custom' && !dateFrom && !dateTo) {
     throw new ValidationError('Renseignez au moins une date pour une période personnalisée');
   }
-  // Une période prédéfinie prime sur les dates explicites (le front n'envoie que l'un des deux).
+  // Une période prédéfinie prime sur les dates explicites.
   const finalDateFrom = period ? null : dateFrom;
   const finalDateTo = period ? null : dateTo;
 
-  let status = raw.status ? String(raw.status).trim().toUpperCase() : null;
-  if (status && !REPORT_STATUSES.includes(status)) {
-    throw new ValidationError('Filtre de statut invalide');
-  }
-  if (!status) status = null;
+  const normalizeMulti = (value, allowed, label) => {
+    if (value === undefined || value === null || value === '') return null;
+    const list = Array.isArray(value) ? value : String(value).split(',');
+    const tokens = [...new Set(list.map((v) => String(v || '').trim().toUpperCase()).filter(Boolean))];
+    if (tokens.length === 0) return null;
+    const invalid = tokens.filter((t) => !allowed.includes(t));
+    if (invalid.length > 0) throw new ValidationError(`${label} invalide`);
+    return tokens.join(',');
+  };
 
-  let priority = raw.priority ? String(raw.priority).trim().toUpperCase() : null;
-  if (priority && !['P1', 'P2', 'P3', 'P4'].includes(priority)) {
-    throw new ValidationError('Filtre de priorité invalide');
-  }
-  if (!priority) priority = null;
+  const status = normalizeMulti(raw.status, REPORT_STATUSES, 'Filtre de statut');
+  const priority = normalizeMulti(raw.priority, ['P1', 'P2', 'P3', 'P4'], 'Filtre de priorité');
 
   const cleanText = (value, max = 200) => {
     if (value === undefined || value === null) return null;
@@ -112,15 +134,26 @@ function normalizeTaskConfig(rawConfig, { existing = null } = {}) {
 
   return {
     format,
+    scope,
+    columns,
     recipients,
     cc,
-    period: period || (finalDateFrom || finalDateTo ? null : '7d'),
+    period,
     dateFrom: finalDateFrom,
     dateTo: finalDateTo,
     status,
     priority,
     category: cleanText(raw.category, 200),
     team: cleanText(raw.team, 200),
+    teamId: cleanText(raw.teamId, 200),
+    assignedToId: cleanText(raw.assignedToId, 200),
+    source: cleanText(raw.source, 200),
+    origin: cleanText(raw.origin, 200),
+    approvalStatus: cleanText(raw.approvalStatus, 100),
+    aiProcessed: cleanText(raw.aiProcessed, 20),
+    closeSuggested: cleanText(raw.closeSuggested, 20),
+    slaBreached: cleanText(raw.slaBreached, 20),
+    mine: cleanText(raw.mine, 20),
     search: cleanText(raw.search, 200),
     subject: cleanText(raw.subject, 200),
     message: cleanText(raw.message, 2000),
@@ -330,6 +363,8 @@ async function resolveExecutionUser(task) {
 }
 
 function buildTicketReportArgs(config) {
+  // Périmètre « tous les tickets » : aucun filtre de la vue n'est repris.
+  if (config.scope === 'all') return {};
   const args = {};
   if (config.dateFrom || config.dateTo) {
     if (config.dateFrom) args.dateFrom = config.dateFrom;
@@ -337,11 +372,14 @@ function buildTicketReportArgs(config) {
   } else if (config.period) {
     args.period = config.period;
   }
-  if (config.status) args.status = config.status;
-  if (config.priority) args.priority = config.priority;
-  if (config.category) args.category = config.category;
-  if (config.team) args.team = config.team;
-  if (config.search) args.search = config.search;
+  const passthrough = [
+    'status', 'priority', 'category', 'team', 'teamId', 'assignedToId',
+    'source', 'origin', 'approvalStatus', 'aiProcessed', 'closeSuggested',
+    'slaBreached', 'mine', 'search',
+  ];
+  for (const key of passthrough) {
+    if (config[key]) args[key] = config[key];
+  }
   return args;
 }
 
@@ -362,6 +400,7 @@ async function runTaskAction(task) {
     format: config.format,
     subject: config.subject,
     message: config.message,
+    extraColumns: config.columns,
   });
 
   if (!result.sent) {

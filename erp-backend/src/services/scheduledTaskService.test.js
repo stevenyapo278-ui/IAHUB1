@@ -19,6 +19,7 @@ jest.mock('../prismaClient', () => ({
 }));
 
 jest.mock('./ticketReportService', () => ({
+  MAIL_COLUMN_KEYS: ['dernier_mail', 'deuxieme_mail', 'troisieme_mail', 'quatrieme_mail'],
   sendTicketReportEmail: jest.fn(async () => ({
     count: 3,
     sent: true,
@@ -99,6 +100,45 @@ describe('normalizeTaskConfig', () => {
     expect(config.period).toBeNull();
     expect(config.dateFrom).toBe('2026-12-01');
     expect(config.dateTo).toBe('2026-12-10');
+  });
+
+  it('conserve les filtres avancés de la vue, le périmètre et les colonnes reconnues', () => {
+    const config = normalizeTaskConfig({
+      recipients: ['a@b.ci'],
+      scope: 'filtered',
+      columns: ['description', 'dernier_mail', 'inconnue'],
+      status: 'open_group,solved',
+      priority: 'p1,p2',
+      teamId: '4',
+      assignedToId: '7',
+      source: 'email',
+      origin: 'glpi',
+      approvalStatus: 'APPROVED',
+      aiProcessed: 'true',
+      closeSuggested: 'false',
+      slaBreached: 'true',
+      mine: 'true',
+      search: 'facture',
+    });
+    expect(config.scope).toBe('filtered');
+    expect(config.columns).toEqual(['description', 'dernier_mail']);
+    expect(config.status).toBe('OPEN_GROUP,SOLVED');
+    expect(config.priority).toBe('P1,P2');
+    expect(config.teamId).toBe('4');
+    expect(config.assignedToId).toBe('7');
+    expect(config.source).toBe('email');
+    expect(config.origin).toBe('glpi');
+    expect(config.approvalStatus).toBe('APPROVED');
+    expect(config.aiProcessed).toBe('true');
+    expect(config.closeSuggested).toBe('false');
+    expect(config.slaBreached).toBe('true');
+    expect(config.mine).toBe('true');
+    expect(config.search).toBe('facture');
+  });
+
+  it('accepte le périmètre « tous les tickets » et rejette un périmètre inconnu', () => {
+    expect(normalizeTaskConfig({ recipients: ['a@b.ci'], scope: 'all' }).scope).toBe('all');
+    expect(() => normalizeTaskConfig({ recipients: ['a@b.ci'], scope: 'other' })).toThrow(ValidationError);
   });
 
   it('ignore les dates explicites lorsqu\'une période prédéfinie est choisie', () => {
@@ -242,6 +282,41 @@ describe('executeScheduledTask', () => {
     timezone: 'Africa/Abidjan',
     createdById: 1,
     config: normalizeTaskConfig(baseInput.config),
+  });
+
+  it('transmet filtres, colonnes supplémentaires et périmètre au service d\'export', async () => {
+    const task = recurringTask();
+    task.config = normalizeTaskConfig({
+      recipients: ['dest@prosuma.ci'],
+      columns: ['description', 'deuxieme_mail'],
+      status: 'OPEN,PENDING',
+      priority: 'P1',
+      teamId: '2',
+      search: 'imprimante',
+    });
+    await executeScheduledTask(task);
+    expect(sendTicketReportEmail).toHaveBeenCalledWith(expect.objectContaining({
+      args: expect.objectContaining({
+        status: 'OPEN,PENDING',
+        priority: 'P1',
+        teamId: '2',
+        search: 'imprimante',
+      }),
+      extraColumns: ['description', 'deuxieme_mail'],
+    }));
+
+    sendTicketReportEmail.mockClear();
+    const allTask = recurringTask();
+    allTask.config = normalizeTaskConfig({
+      recipients: ['dest@prosuma.ci'],
+      scope: 'all',
+      status: 'OPEN',
+      search: 'ignoré',
+    });
+    await executeScheduledTask(allTask);
+    const call = sendTicketReportEmail.mock.calls[0][0];
+    expect(call.args.status).toBeUndefined();
+    expect(call.args.search).toBeUndefined();
   });
 
   it('envoie l\'extraction, journalise le run et planifie la suite', async () => {

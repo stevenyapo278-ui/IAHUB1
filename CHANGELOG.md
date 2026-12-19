@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.26.0 — 2026-12-19
+
+**Volet d'export repensé : programmation des envois directement depuis la vue Tickets**
+
+Le volet d'export de la vue Tickets a été entièrement redessiné : plus large, plus lisible et organisé en trois onglets (Exporter maintenant, Programmer un envoi, Tâches planifiées). La programmation des envois automatiques d'extractions de tickets se fait désormais directement depuis ce volet, avec les filtres, colonnes et le format de la vue courante.
+
+### Nouveautés
+
+- Volet d'export redessiné dans la vue Tickets : format choisi (Excel, CSV, JSON, PDF), filtres actifs affichés, colonnes supplémentaires cochables, pied de page récapitulatif et fenêtre agrandie pour travailler confortablement.
+- Nouvel onglet « Programmer un envoi » dans le volet d'export : créez un envoi automatique par email (ponctuel ou récurrent) qui reprend automatiquement les filtres, la recherche, les colonnes et le format de la vue en cours.
+- Onglet « Tâches planifiées » intégré au volet d'export : suivez les tâches, leur prochaine exécution, leur historique, et agissez (envoyer maintenant, mettre en pause, modifier, supprimer) sans quitter la vue Tickets.
+
+### Améliorations
+
+- Les envois planifiés reprennent l'ensemble des filtres de la vue Tickets (statut, priorité, catégorie, équipe, assigné, source, origine, approbation, traité IA, fermeture suggérée, SLA dépassé, « mes tickets », recherche, dates) et les colonnes supplémentaires (description, mails).
+- Les envois planifiés sont accessibles aux profils autorisés à gérer les tickets en plus de ceux qui gèrent l'automatisation, et la rubrique correspondante a été retirée des Paramètres.
+
 ## 1.25.0 — 2026-12-19
 
 **Tâches planifiées : envoi automatique d'extractions de tickets**
