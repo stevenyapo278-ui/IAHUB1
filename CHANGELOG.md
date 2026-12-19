@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.27.0 — 2026-12-19
+
+**Envois planifiés : périodes dynamiques (semaine, mois, X derniers jours)**
+
+Les tâches planifiées d'extraction de tickets peuvent désormais utiliser une période dynamique, recalculée à chaque exécution (aujourd'hui, hier, 7/30/90 derniers jours, semaine en cours ou précédente, mois en cours ou précédent) au lieu de figer les dates de la vue. Une planification mensuelle avec « 7 derniers jours » envoie ainsi les 7 derniers jours au moment de chaque envoi.
+
+### Nouveautés
+
+- Nouveau sélecteur « Période des tickets » dans l'onglet Programmer un envoi : conserver les dates de la vue, retirer toute limite de date, ou choisir une période dynamique recalculée à chaque envoi.
+- Périodes dynamiques disponibles : aujourd'hui, hier, 7, 30 ou 90 derniers jours, semaine en cours (lundi → dimanche), semaine précédente, mois en cours et mois précédent.
+
+### Améliorations
+
+- Les filtres enregistrés affichent la période choisie et un encart explique que les dates sont recalculées au moment de l'exécution, évitant d'envoyer les mêmes tickets à chaque échéance.
+
 ## 1.26.0 — 2026-12-19
 
 **Volet d'export repensé : programmation des envois directement depuis la vue Tickets**

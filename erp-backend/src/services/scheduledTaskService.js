@@ -12,7 +12,7 @@ const TASK_TYPES = ['TICKET_EXPORT'];
 const SCHEDULE_TYPES = ['ONCE', 'RECURRING'];
 const RECURRENCES = ['INTERVAL', 'DAILY', 'WEEKLY', 'MONTHLY'];
 const REPORT_FORMATS = ['xlsx', 'csv'];
-const REPORT_PERIODS = ['today', 'yesterday', '7d', '30d', '90d', 'this_month', 'last_month'];
+const REPORT_PERIODS = ['today', 'yesterday', '7d', '30d', '90d', 'this_week', 'last_week', 'this_month', 'last_month'];
 const REPORT_STATUSES = [
   'OPEN_GROUP', 'PENDING_GROUP', 'CLOSED_GROUP', 'NOT_CLOSED', 'SOLVED_GROUP',
   'NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER', 'SOLVED', 'CLOSED',

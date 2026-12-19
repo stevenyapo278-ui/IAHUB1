@@ -73,6 +73,25 @@ describe('periodToRange — périodes en langage naturel', () => {
     expect(Number(dateTo.slice(8))).toBe(new Date(Number(dateTo.slice(0, 4)), Number(dateTo.slice(5, 7)), 0).getDate());
   });
 
+  it('this_week couvre le lundi au dimanche de la semaine courante', () => {
+    const { dateFrom, dateTo } = periodToRange('this_week');
+    const from = new Date(`${dateFrom}T00:00:00`);
+    const to = new Date(`${dateTo}T00:00:00`);
+    expect((from.getDay() + 6) % 7).toBe(0); // lundi
+    expect((to.getDay() + 6) % 7).toBe(6); // dimanche
+    expect((to - from) / 86400000).toBe(6);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    expect(dateFrom <= today && today <= dateTo).toBe(true);
+  });
+
+  it('last_week précède immédiatement this_week', () => {
+    const current = periodToRange('this_week');
+    const previous = periodToRange('last_week');
+    expect(previous.dateTo < current.dateFrom).toBe(true);
+    expect((new Date(current.dateFrom) - new Date(previous.dateFrom)) / 86400000).toBe(7);
+  });
+
   it('last_month est strictement antérieur à ce mois', () => {
     const { dateFrom, dateTo } = periodToRange('last_month');
     expect(dateTo < periodToRange('this_month').dateFrom).toBe(true);
@@ -89,6 +108,8 @@ describe('periodToRange — périodes en langage naturel', () => {
     expect(periodLabel('today')).toBe("aujourd'hui");
     expect(periodLabel('7d')).toBe('les 7 derniers jours');
     expect(periodLabel('last_month')).toBe('le mois dernier');
+    expect(periodLabel('this_week')).toBe('cette semaine');
+    expect(periodLabel('last_week')).toBe('la semaine dernière');
   });
 });
 

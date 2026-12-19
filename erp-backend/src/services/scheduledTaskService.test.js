@@ -136,6 +136,18 @@ describe('normalizeTaskConfig', () => {
     expect(config.search).toBe('facture');
   });
 
+  it('accepte une période dynamique et efface les dates fixes', () => {
+    const config = normalizeTaskConfig({
+      recipients: ['a@b.ci'],
+      period: 'this_week',
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-05',
+    });
+    expect(config.period).toBe('this_week');
+    expect(config.dateFrom).toBeNull();
+    expect(config.dateTo).toBeNull();
+  });
+
   it('accepte le périmètre « tous les tickets » et rejette un périmètre inconnu', () => {
     expect(normalizeTaskConfig({ recipients: ['a@b.ci'], scope: 'all' }).scope).toBe('all');
     expect(() => normalizeTaskConfig({ recipients: ['a@b.ci'], scope: 'other' })).toThrow(ValidationError);
@@ -285,6 +297,7 @@ describe('executeScheduledTask', () => {
   });
 
   it('transmet filtres, colonnes supplémentaires et périmètre au service d\'export', async () => {
+
     const task = recurringTask();
     task.config = normalizeTaskConfig({
       recipients: ['dest@prosuma.ci'],
@@ -317,6 +330,23 @@ describe('executeScheduledTask', () => {
     const call = sendTicketReportEmail.mock.calls[0][0];
     expect(call.args.status).toBeUndefined();
     expect(call.args.search).toBeUndefined();
+  });
+
+  it('une tâche à période dynamique transmet la période relative sans dates figées', async () => {
+    const task = recurringTask();
+    task.config = normalizeTaskConfig({
+      recipients: ['dest@prosuma.ci'],
+      period: '7d',
+      status: 'OPEN',
+      dateFrom: '2026-01-01',
+      dateTo: '2026-01-07',
+    });
+    await executeScheduledTask(task);
+    const call = sendTicketReportEmail.mock.calls[0][0];
+    expect(call.args.period).toBe('7d');
+    expect(call.args.dateFrom).toBeUndefined();
+    expect(call.args.dateTo).toBeUndefined();
+    expect(call.args.status).toBe('OPEN');
   });
 
   it('envoie l\'extraction, journalise le run et planifie la suite', async () => {

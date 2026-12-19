@@ -28,6 +28,22 @@ export const RECURRENCE_OPTIONS = [
   { value: 'MONTHLY', label: 'Chaque mois' },
 ];
 
+// Périodes dynamiques : les bornes sont recalculées côté serveur au moment
+// de chaque exécution (voir periodToRange dans ticketReportService.js).
+export const DYNAMIC_PERIOD_OPTIONS = [
+  { value: 'today', label: "Aujourd'hui" },
+  { value: 'yesterday', label: 'Hier' },
+  { value: '7d', label: '7 derniers jours' },
+  { value: '30d', label: '30 derniers jours' },
+  { value: '90d', label: '90 derniers jours' },
+  { value: 'this_week', label: 'Semaine en cours (lun → dim)' },
+  { value: 'last_week', label: 'Semaine précédente' },
+  { value: 'this_month', label: 'Mois en cours' },
+  { value: 'last_month', label: 'Mois précédent' },
+];
+
+export const DYNAMIC_PERIOD_VALUES = DYNAMIC_PERIOD_OPTIONS.map((o) => o.value);
+
 // Colonnes supplémentaires reconnues par le générateur XLSX/CSV côté serveur.
 export const EXTRA_COLUMN_KEYS = [
   'description',
@@ -129,6 +145,7 @@ export function describeTaskFilters(config = {}) {
     const map = {
       today: "Aujourd'hui", yesterday: 'Hier', '7d': '7 derniers jours',
       '30d': '30 derniers jours', '90d': '90 derniers jours',
+      this_week: 'Cette semaine', last_week: 'La semaine dernière',
       this_month: 'Ce mois-ci', last_month: 'Le mois dernier',
     };
     chips.push(map[config.period] || config.period);
@@ -196,7 +213,25 @@ export function buildConfigFromExport({ format, scope, selectedCols, filters = {
   };
 }
 
-export function emptyScheduleForm(format = 'xlsx') {
+// Applique le mode de période choisi dans le formulaire à la configuration
+// d'extraction : 'view' conserve les dates de la vue, 'none' retire toute borne,
+// une valeur dynamique (7d, this_week…) écrase les dates fixes.
+export function applyDateMode(config = {}, dateMode) {
+  if (!dateMode || dateMode === 'view') return config;
+  if (dateMode === 'none') {
+    return { ...config, period: null, dateFrom: null, dateTo: null };
+  }
+  if (DYNAMIC_PERIOD_VALUES.includes(dateMode)) {
+    return { ...config, period: dateMode, dateFrom: null, dateTo: null };
+  }
+  return config;
+}
+
+export function defaultDateMode(baseConfig = {}) {
+  return baseConfig.dateFrom || baseConfig.dateTo ? 'view' : 'none';
+}
+
+export function emptyScheduleForm(format = 'xlsx', baseConfig = {}) {
   return {
     name: '',
     isActive: true,
@@ -213,6 +248,7 @@ export function emptyScheduleForm(format = 'xlsx') {
     format: format === 'csv' ? 'csv' : 'xlsx',
     subject: '',
     message: '',
+    dateMode: defaultDateMode(baseConfig),
   };
 }
 
@@ -225,6 +261,12 @@ function toLocalDateTimeInput(iso) {
 
 export function scheduleFormFromTask(task) {
   const config = task?.config || {};
+  let dateMode = 'none';
+  if (config.period && DYNAMIC_PERIOD_VALUES.includes(String(config.period))) {
+    dateMode = String(config.period);
+  } else if (config.dateFrom || config.dateTo) {
+    dateMode = 'view';
+  }
   return {
     name: task?.name || '',
     isActive: task?.isActive !== false,
@@ -241,6 +283,7 @@ export function scheduleFormFromTask(task) {
     format: config.format === 'csv' ? 'csv' : 'xlsx',
     subject: config.subject || '',
     message: config.message || '',
+    dateMode,
   };
 }
 
@@ -248,7 +291,7 @@ export function scheduleFormFromTask(task) {
 // configuration d'extraction de base (filtres, périmètre, colonnes).
 export function buildTaskPayload(form, baseConfig = {}) {
   const config = {
-    ...baseConfig,
+    ...applyDateMode(baseConfig, form.dateMode),
     format: form.format === 'csv' ? 'csv' : 'xlsx',
     recipients: form.recipients,
     cc: form.cc,

@@ -29,7 +29,7 @@ function isoDate(d) {
 }
 
 // ── Périodes en langage naturel → bornes de date ─────────────────────────────
-// period: today | yesterday | 7d | 30d | 90d | this_month | last_month
+// period: today | yesterday | 7d | 30d | 90d | this_week | last_week | this_month | last_month
 // Retourne { dateFrom, dateTo } (YYYY-MM-DD) ou null si période inconnue/absente.
 function periodToRange(period) {
   if (!period) return null;
@@ -51,6 +51,19 @@ function periodToRange(period) {
       return { dateFrom: day(-29), dateTo: day(0) };
     case '90d': case '90_days': case 'last_90d':
       return { dateFrom: day(-89), dateTo: day(0) };
+    case 'this_week': case 'semaine': case 'week': {
+      // Semaine calendaire du lundi au dimanche, bornes calculées à l'exécution.
+      const mondayOffset = (now.getDay() + 6) % 7;
+      const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
+      const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset + 6);
+      return { dateFrom: isoDate(from), dateTo: isoDate(to) };
+    }
+    case 'last_week': case 'semaine_derniere': case 'previous_week': {
+      const mondayOffset = (now.getDay() + 6) % 7;
+      const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset - 7);
+      const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset - 1);
+      return { dateFrom: isoDate(from), dateTo: isoDate(to) };
+    }
     case 'this_month': case 'ce_mois': case 'month': {
       const from = new Date(now.getFullYear(), now.getMonth(), 1);
       const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
@@ -74,6 +87,8 @@ function periodLabel(period) {
   const p = String(period).toLowerCase();
   if (p === 'today') return "aujourd'hui";
   if (p === 'yesterday') return 'hier';
+  if (p === 'this_week' || p === 'semaine' || p === 'week') return 'cette semaine';
+  if (p === 'last_week' || p === 'semaine_derniere' || p === 'previous_week') return 'la semaine dernière';
   if (p === 'this_month' || p === 'ce_mois' || p === 'month') return 'ce mois';
   if (p === 'last_month' || p === 'mois_dernier' || p === 'previous_month') return 'le mois dernier';
   if (/^(\d+)d$/.test(p)) return `les ${p.match(/^(\d+)d$/)[1]} derniers jours`;

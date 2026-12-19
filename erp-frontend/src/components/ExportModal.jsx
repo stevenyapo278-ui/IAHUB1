@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -15,8 +15,10 @@ import ScheduledTasksList from './scheduledTasks/ScheduledTasksList';
 import {
   buildConfigFromExport,
   buildTaskPayload,
+  defaultDateMode,
   emptyScheduleForm,
   scheduleFormFromTask,
+  DYNAMIC_PERIOD_VALUES,
 } from './scheduledTasks/helpers';
 
 const FORMATS = [
@@ -89,6 +91,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
   const [schedulePreview, setSchedulePreview] = useState([]);
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [scheduleError, setScheduleError] = useState('');
+  const scheduleDateModeTouchedRef = useRef(false);
 
   const activeFilters = useMemo(() => {
     const entries = [];
@@ -117,24 +120,27 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
     }
   }, [canSchedule]);
 
-  // La configuration d'extraction d'une tâche : filtres figés de la tâche en édition,
-  // sinon ceux de la vue Tickets courante.
-  const baseConfig = useMemo(() => {
-    if (editingTask) return editingTask.config || {};
-    return buildConfigFromExport({
-      format,
-      scope,
-      selectedCols,
-      filters,
-      searchQuery,
-    });
-  }, [editingTask, format, scope, selectedCols, filters, searchQuery]);
+  // La configuration d'extraction de la vue Tickets courante, puis celle d'une tâche
+  // en édition (filtres figés enregistrés dans la tâche).
+  const viewConfig = useMemo(() => buildConfigFromExport({
+    format,
+    scope,
+    selectedCols,
+    filters,
+    searchQuery,
+  }), [format, scope, selectedCols, filters, searchQuery]);
+  const baseConfig = useMemo(
+    () => (editingTask ? (editingTask.config || {}) : viewConfig),
+    [editingTask, viewConfig]
+  );
 
   // Réinitialise l'onglet à chaque ouverture et charge les tâches.
   useEffect(() => {
     if (!open) return;
     setActiveTab('export');
     setEditingTask(null);
+    setScheduleForm(emptyScheduleForm('xlsx'));
+    scheduleDateModeTouchedRef.current = false;
     setScheduleError('');
     setSchedulePreview([]);
     if (canSchedule) loadTasks();
@@ -194,8 +200,16 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
 
   function handleTabChange(next) {
     if (next === 'schedule' && !editingTask) {
-      // Aligne le format de l'email sur le format courant (JSON/PDF → Excel par défaut).
-      setScheduleForm((prev) => ({ ...prev, format: format === 'csv' ? 'csv' : 'xlsx' }));
+      // Aligne le format et la période sur la vue courante, sauf si une période
+      // dynamique a déjà été choisie par l'utilisateur.
+      setScheduleForm((prev) => ({
+        ...prev,
+        format: format === 'csv' ? 'csv' : 'xlsx',
+        dateMode: !scheduleDateModeTouchedRef.current
+          && !DYNAMIC_PERIOD_VALUES.includes(prev.dateMode)
+          ? defaultDateMode(baseConfig)
+          : prev.dateMode,
+      }));
     }
     setScheduleError('');
     setActiveTab(next);
@@ -203,7 +217,8 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
 
   function handleNewTask() {
     setEditingTask(null);
-    setScheduleForm(emptyScheduleForm(format === 'csv' ? 'csv' : 'xlsx'));
+    scheduleDateModeTouchedRef.current = false;
+    setScheduleForm(emptyScheduleForm(format === 'csv' ? 'csv' : 'xlsx', viewConfig));
     setScheduleError('');
     setSchedulePreview([]);
     setActiveTab('schedule');
@@ -211,6 +226,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
 
   function handleEditTask(task) {
     setEditingTask(task);
+    scheduleDateModeTouchedRef.current = true;
     setScheduleForm(scheduleFormFromTask(task));
     setScheduleError('');
     setSchedulePreview([]);
@@ -219,7 +235,8 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
 
   function handleCancelEdit() {
     setEditingTask(null);
-    setScheduleForm(emptyScheduleForm(format === 'csv' ? 'csv' : 'xlsx'));
+    scheduleDateModeTouchedRef.current = false;
+    setScheduleForm(emptyScheduleForm(format === 'csv' ? 'csv' : 'xlsx', viewConfig));
     setScheduleError('');
     setSchedulePreview([]);
   }
@@ -560,6 +577,7 @@ export default function ExportModal({ open, onClose, onExport, filters = {}, sea
                     onCancelEdit={handleCancelEdit}
                     onOpenTasks={() => setActiveTab('tasks')}
                     taskCount={tasks.length}
+                    onDateModeChange={() => { scheduleDateModeTouchedRef.current = true; }}
                   />
                 </div>
               )}

@@ -6,6 +6,9 @@ import {
   TIMEZONES,
   WEEKDAYS,
   RECURRENCE_OPTIONS,
+  DYNAMIC_PERIOD_OPTIONS,
+  DYNAMIC_PERIOD_VALUES,
+  applyDateMode,
   describeTaskFilters,
   formatDateTime,
 } from './helpers';
@@ -100,12 +103,28 @@ export default function ExportScheduleTab({
   onCancelEdit,
   onOpenTasks,
   taskCount = 0,
+  onDateModeChange,
 }) {
   function update(patch) {
     setForm((prev) => ({ ...prev, ...patch }));
   }
 
-  const filterChips = describeTaskFilters(baseConfig);
+  const filterConfig = applyDateMode(baseConfig, form.dateMode);
+  const filterChips = describeTaskFilters(filterConfig);
+  const hasViewDates = Boolean(baseConfig.dateFrom || baseConfig.dateTo);
+  const isDynamicPeriod = DYNAMIC_PERIOD_VALUES.includes(form.dateMode);
+  const isAllScope = baseConfig.scope === 'all';
+  const viewRange = hasViewDates
+    ? [baseConfig.dateFrom && `du ${baseConfig.dateFrom}`, baseConfig.dateTo && `au ${baseConfig.dateTo}`]
+      .filter(Boolean).join(' ')
+    : '';
+  const periodHint = isAllScope
+    ? "Le périmètre « Tous les tickets » ignore les filtres et la période."
+    : form.dateMode === 'view' && hasViewDates
+      ? `Fenêtre fixe enregistrée depuis la vue (${viewRange}) : les mêmes dates seront utilisées à chaque envoi.`
+      : isDynamicPeriod
+        ? "Période dynamique : les dates sont recalculées au moment de chaque exécution (ex. « 7 derniers jours » = les 7 jours précédant chaque envoi)."
+        : "Aucune limite de date : chaque envoi reprend tous les tickets correspondant aux autres filtres à ce moment-là.";
 
   return (
     <motion.div
@@ -157,6 +176,42 @@ export default function ExportScheduleTab({
               ))
             )}
           </div>
+
+          <Field
+            label="Période des tickets"
+            hint={periodHint}
+          >
+            <select
+              value={form.dateMode || 'none'}
+              onChange={(e) => {
+                update({ dateMode: e.target.value });
+                if (onDateModeChange) onDateModeChange(e.target.value);
+              }}
+              disabled={isAllScope}
+              className={`${inputCls} ${isAllScope ? 'opacity-60 cursor-not-allowed' : ''}`}
+            >
+              <option value="view">
+                {hasViewDates ? `Comme la vue (${viewRange})` : 'Comme la vue (toutes les dates)'}
+              </option>
+              <option value="none">Toutes les dates (aucune limite)</option>
+              <optgroup label="Périodes dynamiques (recalculées à chaque envoi)">
+                {DYNAMIC_PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </optgroup>
+            </select>
+          </Field>
+
+          {isDynamicPeriod && !isAllScope && (
+            <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border border-primary/25 bg-primary/5">
+              <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">autorenew</span>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <strong className="text-foreground">Dates calculées à l'exécution :</strong> à chaque envoi,
+                la période est recalculée par rapport au jour de l'exécution. Une planification mensuelle
+                enverra donc les tickets de la période choisie au moment de l'envoi, et non les mêmes tickets à chaque fois.
+              </p>
+            </div>
+          )}
 
           <Field label="Nom de la tâche">
             <input
