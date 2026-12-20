@@ -743,6 +743,48 @@ describe('previewReport — compte sans rien envoyer', () => {
   });
 });
 
+describe('previewReport — adresses masquées par le filtre DLP (mesure ANSSI)', () => {
+  const { maskEmailAddress } = require('./dlpFilter');
+
+  it('retrouve l\'adresse de l\'utilisateur courant quand le LLM renvoie son adresse masquée', async () => {
+    prisma.ticket.findMany.mockResolvedValueOnce([{ id: 1 }]);
+    const masked = maskEmailAddress(requester.email);
+    expect(masked).toContain('*');
+    const preview = await previewReport(requester, { status: 'OPEN_GROUP', to: masked });
+    expect(preview.to).toBe(requester.email);
+  });
+
+  it('résout une adresse masquée unique dans l\'annuaire des utilisateurs', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([{ email: 'steven.yapo@prosuma.ci' }]);
+    prisma.ticket.findMany.mockResolvedValueOnce([{ id: 1 }]);
+    const masked = maskEmailAddress('steven.yapo@prosuma.ci');
+    const preview = await previewReport(requester, { to: masked });
+    expect(preview.to).toBe('steven.yapo@prosuma.ci');
+    expect(prisma.user.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ email: { endsWith: '@prosuma.ci', mode: 'insensitive' } }),
+    }));
+  });
+
+  it('refuse explicitement une adresse masquée ambiguë sans envoyer d\'email', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([
+      { email: 'steven.yapo@prosuma.ci' },
+      { email: 'sophie.koffi@prosuma.ci' },
+    ]);
+    await expect(previewReport(requester, { to: 's******@prosuma.ci' }))
+      .rejects.toMatchObject({ code: 'MASKED_RECIPIENT' });
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('accepte le nom complet d\'un contact comme destinataire (repli quand l\'email est masqué)', async () => {
+    prisma.user.findMany.mockResolvedValueOnce([
+      { email: 'steven.yapo@prosuma.ci', fullName: 'Steven Yapo' },
+    ]);
+    prisma.ticket.findMany.mockResolvedValueOnce([{ id: 1 }]);
+    const preview = await previewReport(requester, { to: 'Steven Yapo' });
+    expect(preview.to).toBe('steven.yapo@prosuma.ci');
+  });
+});
+
 describe('sendTicketReportEmail — envoi avec pièce jointe', () => {
   it('nenvoie rien quand aucun ticket ne correspond', async () => {
     prisma.ticket.findMany.mockResolvedValue([]);

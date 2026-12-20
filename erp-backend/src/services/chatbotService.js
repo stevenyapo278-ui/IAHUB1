@@ -101,7 +101,8 @@ RÈGLE DES OUTILS ET TRANSPARENCE :
 
 RÈGLE RAPPORT « TICKETS OUVERTS » (absolue) :
 - Quand on te demande un rapport/export de « tickets ouverts », « non clôturés », « non résolus », « en cours », « actifs » → passe status="OPEN_GROUP" (le groupe Ouverts : NEW, OPEN, PLANNED, PENDING, WAITING_FOR_USER), JAMAIS status="OPEN" seul qui ne couvre que les tickets en cours de traitement et en sous-nombre le rapport.
-- Si l'utilisateur cite explicitement un destinataire (« envoie-le à steven.yapo@prosuma.ci »), renseigne le paramètre to avec cette adresse. Sinon, ne mets pas to : le rapport part vers l'utilisateur.
+- Si l'utilisateur cite explicitement un destinataire (« envoie-le à steven.yapo@prosuma.ci »), renseigne le paramètre to avec cette adresse complète. Sinon (en particulier « envoie-moi », « à mon adresse »), ne mets JAMAIS to : le rapport part automatiquement vers l'utilisateur connecté.
+- PROTECTION DES DONNÉES : le filtre DLP masque parfois les e-mails dans le contexte (ex: « s******@prosuma.ci »). Ne recopie JAMAIS une adresse contenant des astérisques dans to/cc : pour l'utilisateur courant, omets to ; pour un tiers, passe son nom complet (l'annuaire résout l'adresse côté serveur) ou demande-lui l'adresse complète.
 
 RÈGLE DE VÉRACITÉ — JAMAIS D'INVENTION (absolue, prime sur tout le reste) :
 - Les seuls numéros de tickets, chiffres, statuts et noms que tu peux citer sont ceux du contexte fourni. Écrire "#XXX", "[Ticket 6]", "#123 (détail non chargé)" ou tout numéro/statut absent du contexte est INTERDIT — même pour "compléter" un tableau.
@@ -1526,8 +1527,8 @@ const ALL_CHATBOT_TOOLS = [
           status: { type: 'string', description: 'Statut. OPEN_GROUP = TOUS les tickets ouverts/non clôturés (NEW, OPEN, PLANNED, PENDING, WAITING_FOR_USER) — UTILISE CETTE VALEUR dès que l\'utilisateur dit « ouverts », « non résolus », « en cours de traitement », « actifs ». Autres valeurs : NEW, PLANNED, PENDING, WAITING_FOR_USER, SOLVED, CLOSED, PENDING_GROUP, CLOSED_GROUP, NOT_CLOSED. Remarque : OPEN est converti automatiquement en OPEN_GROUP.' },
           priority: { type: 'string', enum: ['P1', 'P2', 'P3', 'P4'], description: 'Filtrer par priorité' },
           search: { type: 'string', description: 'Mot-clé dans le titre ou le contenu des tickets' },
-          to: { type: 'string', description: "Adresse email du destinataire — UNIQUEMENT si l'utilisateur a explicitement cité une adresse ou un destinataire (ex: « envoie-le à steven.yapo@prosuma.ci »). Sinon, ne pas renseigner : le rapport part vers l'utilisateur." },
-          cc: { type: 'array', items: { type: 'string' }, description: "Adresses email à mettre en copie (CC) — seulement si l'utilisateur en a mentionné dans sa phrase" },
+          to: { type: 'string', description: "Destinataire : adresse email complète OU nom complet d'un contact de l'annuaire. UNIQUEMENT si l'utilisateur a explicitement cité un destinataire (ex: « envoie-le à steven.yapo@prosuma.ci »). Sinon (ex: « envoie-moi », « à mon adresse »), ne pas renseigner : le rapport part vers l'utilisateur connecté. N'indique JAMAIS une adresse masquée par des astérisques (s******@prosuma.ci) : laisse to vide ou utilise le nom de la personne." },
+          cc: { type: 'array', items: { type: 'string' }, description: "Adresses email complètes ou noms des contacts à mettre en copie (CC) — seulement si l'utilisateur en a mentionné dans sa phrase. Jamais d'adresse masquée avec des astérisques." },
           ccTeams: { type: 'array', items: { type: 'string' }, description: "Noms d'équipes dont TOUS les membres actifs doivent être mis en copie, quand l'utilisateur dit « en copie toute l'équipe X » ou « mets les techniciens de l'équipe Sécurité en copie ». Ex: ['Sécurité']" },
         },
       },
@@ -2062,7 +2063,7 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
         try {
           preview = await previewReport(user, p);
         } catch (err) {
-          if (err.code === 'TEAM_NOT_FOUND' || err.code === 'INVALID_RECIPIENT') return err.message;
+          if (err.code === 'TEAM_NOT_FOUND' || err.code === 'INVALID_RECIPIENT' || err.code === 'MASKED_RECIPIENT') return err.message;
           return `Impossible de préparer le rapport : ${err.message}`;
         }
         if (preview.count === 0) {
@@ -2091,7 +2092,7 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
         return `✅ Rapport envoyé ! ${result.count} ticket(s) en pièce jointe (${result.filename}) envoyé(s) à ${recipient}${sentCc.length ? `, avec copie à ${sentCc.join(', ')}` : ''}.`;
       } catch (err) {
         console.error('[chatbot] Échec envoi rapport:', err.message);
-        if (err.code === 'INVALID_RECIPIENT') return err.message;
+        if (err.code === 'INVALID_RECIPIENT' || err.code === 'MASKED_RECIPIENT') return err.message;
         return `Échec de l'envoi du rapport : ${err.message}`;
       }
     }

@@ -43,6 +43,24 @@ Le contrôle de Luhn évite de masquer un identifiant numérique arbitraire
 (numéro de ticket, de série, référence) : un faux positif dégrade la réponse
 sans apporter de sécurité.
 
+### Adresses masquées et actions de l'agent
+
+Le masquage de la partie locale des e-mails (`s******@prosuma.ci`) ne doit jamais
+empêcher l'agent d'envoyer un rapport : le modèle ne recopie jamais une adresse
+masquée dans un paramètre d'outil.
+
+* Si l'adresse masquée correspond à l'utilisateur connecté, l'outil
+  `send_ticket_report` utilise automatiquement l'adresse réelle de son compte.
+* Pour un tiers, le modèle peut fournir le **nom complet** du contact ; la
+  résolution e-mail se fait côté serveur dans l'annuaire (`User`).
+* Si le modèle transmet tout de même un masque, `ticketReportService` tente une
+  résolution annuaire unique. En cas d'ambiguïté (plusieurs contacts partagent le
+  même masque) ou d'absence de correspondance, l'envoi est refusé avec un message
+  explicite (`MASKED_RECIPIENT`) demandant l'adresse complète ou le nom exact —
+  jamais d'envoi vers une adresse contenant des astérisques.
+* Le prompt système et les schémas d'outils (chat et vocal) imposent : « jamais
+  d'adresse masquée dans `to`/`cc` ; pour l'utilisateur courant, omettre `to` ».
+
 ### Comportement en cas d'échec
 
 * Le filtre est **activé par défaut** (`AI_DLP_ENABLED=true`).

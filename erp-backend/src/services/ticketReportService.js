@@ -5,6 +5,7 @@ const { sendEmail, getActiveEmailAccount, buildEmailLayout } = require('./emailS
 const { htmlToText } = require('../utils/htmlToText');
 const { isInterventionReportContent } = require('../utils/interventionReport');
 const { attachTicketHistoryInfo, computeReopeningInfo } = require('./ticketHistoryService');
+const { maskEmailAddress } = require('./dlpFilter');
 
 // Colonnes du rapport — identiques à GET /tickets/export (même perimetre, même rendu).
 const REPORT_SELECT = {
@@ -195,14 +196,31 @@ async function resolveReportQuery(args = {}) {
 // args.cc : adresses littérales · args.ccTeams : noms d'équipes dont on prend
 // tous les membres actifs + observateurs par défaut. Le destinataire est exclu,
 // la liste est dédupliquée et plafonnée à 20 adresses.
-async function resolveCcEmails(args = {}, recipientEmail = null) {
+async function resolveCcEmails(args = {}, recipientEmail = null, user = null) {
   const emails = [];
   const push = (e) => {
     const v = String(e || '').trim().toLowerCase();
-    if (/^\S+@\S+\.\S+$/.test(v)) emails.push(v);
+    if (EMAIL_RE.test(v) && !looksMaskedEmail(v)) emails.push(v);
   };
 
-  (Array.isArray(args.cc) ? args.cc : [args.cc]).forEach(push);
+  const rawCc = (Array.isArray(args.cc) ? args.cc : [args.cc])
+    .map((entry) => String(entry || '').trim())
+    .filter(Boolean);
+  for (const entry of rawCc) {
+    if (EMAIL_RE.test(entry) && !looksMaskedEmail(entry)) {
+      push(entry);
+      continue;
+    }
+    // Adresse masquée par le filtre DLP (ex. s******@prosuma.ci) ou nom d'un
+    // contact : on tente une résolution annuaire côté serveur.
+    try {
+      const resolved = await resolveDirectoryEmail(entry, user);
+      if (resolved) push(resolved);
+    } catch (err) {
+      if (err.code === 'MASKED_RECIPIENT') throw err;
+      // Adresse CC invalide non masquée : ignorée comme auparavant.
+    }
+  }
 
   const teamNames = (Array.isArray(args.ccTeams) ? args.ccTeams : (args.ccTeam ? [args.ccTeam] : []))
     .map((t) => String(t || '').trim())
@@ -233,19 +251,99 @@ async function resolveCcEmails(args = {}, recipientEmail = null) {
 
 // ── Destinataire du rapport ──────────────────────────────────────────────────
 // Par défaut : l'utilisateur qui demande le rapport. args.to permet de l'adresser
-// à quelqu'un d'autre (« envoie-le à steven.yapo@prosuma.ci »).
+// à quelqu'un d'autre (« envoie-le à steven.yapo@prosuma.ci ») ou de citer un
+// nom de contact.
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
+const MASKED_EMAIL_RE = /\*{2,}|\[EMAIL_MASQU/i;
 
-function resolveRecipient(user, args = {}, explicitTo = null) {
-  const raw = explicitTo || args.to;
-  if (!raw) return user?.email || null;
-  const value = String(raw).trim();
-  if (!EMAIL_RE.test(value)) {
-    const err = new Error(`Adresse email du destinataire invalide : « ${value} »`);
+function looksMaskedEmail(value) {
+  return MASKED_EMAIL_RE.test(String(value || ''));
+}
+
+// Résout une adresse fournie par l'agent en adresse réelle. Le filtre DLP (mesure
+// ANSSI 4.5) masque la partie locale des e-mails avant l'envoi au modèle hébergé :
+// le LLM peut donc nous renvoyer « s******@prosuma.ci » ou le nom du contact.
+// La résolution se fait uniquement côté serveur, contre l'annuaire réel — le modèle
+// ne voit jamais l'adresse complète.
+async function resolveDirectoryEmail(raw, user = null) {
+  const value = String(raw || '').trim();
+  if (!value) {
+    const err = new Error('Adresse email du destinataire introuvable');
     err.code = 'INVALID_RECIPIENT';
     throw err;
   }
-  return value;
+
+  if (EMAIL_RE.test(value) && !looksMaskedEmail(value)) return value;
+
+  if (looksMaskedEmail(value)) {
+    const lower = value.toLowerCase();
+    if (user?.email && maskEmailAddress(user.email).toLowerCase() === lower) return user.email;
+
+    const domain = lower.includes('@') ? lower.split('@')[1] : null;
+    let candidates = [];
+    try {
+      candidates = await prisma.user.findMany({
+        where: domain
+          ? { email: { endsWith: `@${domain}`, mode: 'insensitive' } }
+          : { isActive: true },
+        select: { email: true },
+      });
+    } catch {
+      candidates = [];
+    }
+    const matches = [...new Set(
+      (candidates || [])
+        .map((u) => u?.email)
+        .filter((email) => email && EMAIL_RE.test(email))
+        .filter((email) => maskEmailAddress(email).toLowerCase() === lower)
+    )];
+    if (matches.length === 1) return matches[0];
+    const err = new Error(
+      matches.length > 1
+        ? `L'adresse « ${value} » a été masquée par la protection des données et correspond à plusieurs contacts. Indiquez l'adresse complète ou le nom exact du destinataire.`
+        : `L'adresse « ${value} » a été masquée par la protection des données. Indiquez l'adresse complète ou le nom exact du destinataire.`
+    );
+    err.code = 'MASKED_RECIPIENT';
+    throw err;
+  }
+
+  // Nom d'un contact de l'annuaire (solution de repli quand l'e-mail est masqué).
+  let byName = [];
+  try {
+    byName = await prisma.user.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { fullName: { equals: value, mode: 'insensitive' } },
+          { email: { contains: value, mode: 'insensitive' } },
+        ],
+      },
+      select: { email: true, fullName: true },
+      take: 5,
+    });
+  } catch {
+    byName = [];
+  }
+  const withEmail = (byName || []).filter((u) => u?.email && EMAIL_RE.test(u.email));
+  const exact = withEmail.filter((u) => String(u.fullName || '').toLowerCase() === value.toLowerCase());
+  const pool = exact.length > 0 ? exact : withEmail;
+  const uniqueEmails = [...new Set(pool.map((u) => u.email))];
+  if (uniqueEmails.length === 1) return uniqueEmails[0];
+  if (uniqueEmails.length > 1) {
+    const err = new Error(`Plusieurs contacts correspondent à « ${value} » : précisez l'adresse email complète.`);
+    err.code = 'INVALID_RECIPIENT';
+    throw err;
+  }
+
+  const err = new Error(`Adresse email du destinataire invalide : « ${value} »`);
+  err.code = 'INVALID_RECIPIENT';
+  throw err;
+}
+
+async function resolveRecipient(user, args = {}, explicitTo = null) {
+  const raw = explicitTo || args.to;
+  if (!raw) return user?.email || null;
+  return resolveDirectoryEmail(raw, user);
 }
 
 // ── Récupération des tickets (même périmètre RBAC que GET /export) ───────────
@@ -866,14 +964,14 @@ async function sendTicketsExport(res, tickets, { format = 'xlsx', filenamePrefix
 
 // ── Aperçu (avant confirmation) : compte les tickets sans rien envoyer ───────
 async function previewReport(user, args = {}) {
-  const to = resolveRecipient(user, args);
+  const to = await resolveRecipient(user, args);
   const query = await resolveReportQuery(args);
   const tickets = await fetchReportTickets(user, query);
   return {
     count: tickets.length,
     filtersLabel: describeFilters(query),
     to,
-    cc: await resolveCcEmails(args, to),
+    cc: await resolveCcEmails(args, to, user),
     query,
   };
 }
@@ -896,18 +994,14 @@ async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx',
   // Destinataires : un ou plusieurs. Un email invalide fait échouer l'envoi
   // explicitement (comportement identique à resolveRecipient).
   const rawTo = to !== undefined && to !== null ? to : (args.to !== undefined && args.to !== null ? args.to : user?.email);
-  const toList = [...new Set(
-    (Array.isArray(rawTo) ? rawTo : [rawTo])
-      .map((value) => String(value || '').trim().toLowerCase())
-      .filter(Boolean)
-  )];
-  if (toList.length === 0) throw new Error('Adresse email du destinataire introuvable');
-  for (const addr of toList) {
-    if (!EMAIL_RE.test(addr)) {
-      const err = new Error(`Adresse email du destinataire invalide : « ${addr} »`);
-      err.code = 'INVALID_RECIPIENT';
-      throw err;
-    }
+  const rawToList = (Array.isArray(rawTo) ? rawTo : [rawTo])
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+  if (rawToList.length === 0) throw new Error('Adresse email du destinataire introuvable');
+  const toList = [];
+  for (const rawAddr of rawToList) {
+    const addr = (await resolveDirectoryEmail(rawAddr, user)).trim().toLowerCase();
+    if (!toList.includes(addr)) toList.push(addr);
   }
 
   const query = await resolveReportQuery(args);
@@ -922,7 +1016,7 @@ async function sendTicketReportEmail({ user, args = {}, cc, to, format = 'xlsx',
   if (!user?.email) throw new Error('Adresse email de l\'expéditeur introuvable');
 
   // Copie : adresses explicites (param cc) + membres des équipes citées (ccTeams)
-  const ccList = (await resolveCcEmails(cc && cc.length > 0 ? { ...args, cc } : args, toList[0]))
+  const ccList = (await resolveCcEmails(cc && cc.length > 0 ? { ...args, cc } : args, toList[0], user))
     .filter((addr) => !toList.includes(addr));
 
   const normalizedFormat = format === 'csv' ? 'csv' : 'xlsx';

@@ -3,6 +3,24 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.29.1 — 2026-12-20
+
+**Rapports par email : adresses masquées par la sécurité (DLP)**
+
+Les rapports de tickets demandés à Marie par email fonctionnent à nouveau : les adresses masquées par le filtre de sécurité (ex. s******@prosuma.ci) sont résolues côté serveur, et Marie ne transmet plus jamais une adresse masquée à l'envoi.
+
+### Améliorations
+
+- Si l'adresse masquée correspond à l'utilisateur connecté, son adresse réelle est utilisée automatiquement ; pour un tiers, le nom complet du contact est résolu dans l'annuaire côté serveur.
+
+### Corrections
+
+- Corrige l'échec d'envoi des rapports par email quand l'adresse du destinataire était masquée par la mesure de sécurité DLP (ex. s******@prosuma.ci).
+
+### Sécurité
+
+- Une adresse masquée ambiguë ou illisible n'est jamais utilisée pour l'envoi : l'assistant demande l'adresse complète ou le nom exact, et les instructions de l'assistant (texte et vocal) interdisent de recopier un masque.
+
 ## 1.29.0 — 2026-12-20
 
 **Demandes : favoris et formulaires récemment utilisés**
