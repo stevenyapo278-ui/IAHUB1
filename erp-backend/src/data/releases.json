@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.27.0",
+  "currentVersion": "1.28.0",
   "releases": [
+    {
+      "version": "1.28.0",
+      "date": "2026-12-20",
+      "title": "Demandes d'accès : affichage en liste ou en cartes",
+      "summary": "La page des demandes (Demandes d'accès et Demandes de reporting) propose désormais deux modes d'affichage pour choisir son formulaire : une liste compacte, sélectionnée par défaut, ou une grille de cartes. Le choix est mémorisé dans le navigateur.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Nouveau sélecteur « Liste / Cartes » sur la page des demandes : la liste est le mode par défaut, avec une ligne par formulaire (icône, nom, catégorie, description et action Remplir)."
+        },
+        {
+          "type": "feat",
+          "text": "Le mode Cartes conserve la grille visuelle existante en 2 ou 3 colonnes ; le mode choisi est mémorisé localement pour chaque type de demande (accès ou reporting)."
+        },
+        {
+          "type": "improve",
+          "text": "Les deux modes respectent la recherche, le filtre par catégorie et le compteur de formulaires affiché en en-tête."
+        }
+      ]
+    },
     {
       "version": "1.27.0",
       "date": "2026-12-19",

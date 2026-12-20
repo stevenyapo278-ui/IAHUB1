@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.28.0 — 2026-12-20
+
+**Demandes d'accès : affichage en liste ou en cartes**
+
+La page des demandes (Demandes d'accès et Demandes de reporting) propose désormais deux modes d'affichage pour choisir son formulaire : une liste compacte, sélectionnée par défaut, ou une grille de cartes. Le choix est mémorisé dans le navigateur.
+
+### Nouveautés
+
+- Nouveau sélecteur « Liste / Cartes » sur la page des demandes : la liste est le mode par défaut, avec une ligne par formulaire (icône, nom, catégorie, description et action Remplir).
+- Le mode Cartes conserve la grille visuelle existante en 2 ou 3 colonnes ; le mode choisi est mémorisé localement pour chaque type de demande (accès ou reporting).
+
+### Améliorations
+
+- Les deux modes respectent la recherche, le filtre par catégorie et le compteur de formulaires affiché en en-tête.
+
 ## 1.27.0 — 2026-12-19
 
 **Envois planifiés : périodes dynamiques (semaine, mois, X derniers jours)**

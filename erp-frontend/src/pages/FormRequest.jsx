@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
-import { FileText, ClipboardList, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck, Search, X } from 'lucide-react';
+import { FileText, ClipboardList, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck, Search, X, List as ListIcon, LayoutGrid } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -182,6 +182,22 @@ export default function FormRequest({ kind } = {}) {
   // Recherche et filtre par catégorie sur la liste des formulaires
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  // Mode d'affichage de la liste des formulaires : liste (par défaut) ou cartes.
+  // La préférence de l'utilisateur est conservée localement par type de demande.
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`formRequests.viewMode:${kind || 'ALL'}`);
+      return saved === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  function changeViewMode(mode) {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(`formRequests.viewMode:${kind || 'ALL'}`, mode);
+    } catch { /* stockage indisponible : préférence limitée à la session */ }
+  }
 
   useEffect(() => {
     api.get('/form-requests', { params: kind ? { kind } : {} }).then(({ data }) => {
@@ -320,11 +336,47 @@ export default function FormRequest({ kind } = {}) {
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/40 bg-surface-container px-3 py-1.5 text-[11px] font-bold text-on-surface-variant tabular-nums">
-              {filteredForms.length === forms.length
-                ? `${forms.length} formulaire${forms.length > 1 ? 's' : ''}`
-                : `${filteredForms.length} sur ${forms.length}`}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/40 bg-surface-container px-3 py-1.5 text-[11px] font-bold text-on-surface-variant tabular-nums">
+                {filteredForms.length === forms.length
+                  ? `${forms.length} formulaire${forms.length > 1 ? 's' : ''}`
+                  : `${filteredForms.length} sur ${forms.length}`}
+              </span>
+              <div
+                role="group"
+                aria-label="Mode d'affichage des formulaires"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border border-outline-variant/40 bg-surface-container-lowest"
+              >
+                <button
+                  type="button"
+                  onClick={() => changeViewMode('list')}
+                  aria-pressed={viewMode === 'list'}
+                  title="Affichage en liste"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'list'
+                      ? 'bg-primary text-primary-foreground shadow-sm shadow-primary/20'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  <ListIcon className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Liste</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode('grid')}
+                  aria-pressed={viewMode === 'grid'}
+                  title="Affichage en cartes"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    viewMode === 'grid'
+                      ? 'bg-primary text-primary-foreground shadow-sm shadow-primary/20'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Cartes</span>
+                </button>
+              </div>
+            </div>
           </header>
 
           {/* Recherche + catégories */}
@@ -387,6 +439,47 @@ export default function FormRequest({ kind } = {}) {
                   Effacer la recherche
                 </button>
               )}
+            </div>
+          ) : viewMode === 'list' ? (
+            <div className="rounded-2xl border border-outline-variant/40 bg-surface overflow-hidden shadow-sm divide-y divide-outline-variant/25">
+              {filteredForms.map((f, index) => (
+                <motion.button
+                  key={f.id}
+                  type="button"
+                  layout
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(index, 8) * 0.025, duration: 0.18 }}
+                  onClick={() => setSelectedForm(f.id)}
+                  className="group w-full flex items-center gap-3.5 px-4 py-3.5 text-left bg-surface hover:bg-surface-container-low transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+                >
+                  <span
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-base text-white shrink-0 shadow-sm"
+                    style={{ background: f.bgColor || '#674ea7' }}
+                  >
+                    📋
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-on-surface leading-snug break-words">{f.name}</span>
+                      {f.category && (
+                        <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 max-w-full truncate">
+                          {f.category}
+                        </span>
+                      )}
+                    </span>
+                    {f.description && (
+                      <span className="block text-xs text-on-surface-variant mt-0.5 leading-relaxed line-clamp-1 sm:line-clamp-2">
+                        {f.description}
+                      </span>
+                    )}
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-primary opacity-80 group-hover:opacity-100 shrink-0">
+                    Remplir <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-on-surface-variant/60 shrink-0 sm:hidden transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                </motion.button>
+              ))}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
