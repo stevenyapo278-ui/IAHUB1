@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.28.0",
+  "currentVersion": "1.29.0",
   "releases": [
+    {
+      "version": "1.29.0",
+      "date": "2026-12-20",
+      "title": "Demandes : favoris et formulaires récemment utilisés",
+      "summary": "La liste des formulaires de demande (accès et reporting) permet désormais de mettre un formulaire en favori et de retrouver les formulaires récemment utilisés. Deux filtres rapides « Favoris » et « Récents » complètent la recherche et le filtre par catégorie, en mode liste comme en mode cartes.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Favoris : une étoile sur chaque formulaire (liste et cartes) permet de l'ajouter ou de le retirer des favoris. Le filtre « Favoris » n'affiche que les formulaires étoilés."
+        },
+        {
+          "type": "feat",
+          "text": "Récents : les 10 derniers formulaires ouverts sont mémorisés. Le filtre « Récents » les affiche du plus récent au plus ancien."
+        },
+        {
+          "type": "improve",
+          "text": "Les favoris et l'historique récent sont conservés dans le navigateur, séparément pour les demandes d'accès et les demandes de reporting, et se combinent avec la recherche et les catégories."
+        }
+      ]
+    },
     {
       "version": "1.28.0",
       "date": "2026-12-20",

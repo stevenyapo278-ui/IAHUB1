@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.29.0 — 2026-12-20
+
+**Demandes : favoris et formulaires récemment utilisés**
+
+La liste des formulaires de demande (accès et reporting) permet désormais de mettre un formulaire en favori et de retrouver les formulaires récemment utilisés. Deux filtres rapides « Favoris » et « Récents » complètent la recherche et le filtre par catégorie, en mode liste comme en mode cartes.
+
+### Nouveautés
+
+- Favoris : une étoile sur chaque formulaire (liste et cartes) permet de l'ajouter ou de le retirer des favoris. Le filtre « Favoris » n'affiche que les formulaires étoilés.
+- Récents : les 10 derniers formulaires ouverts sont mémorisés. Le filtre « Récents » les affiche du plus récent au plus ancien.
+
+### Améliorations
+
+- Les favoris et l'historique récent sont conservés dans le navigateur, séparément pour les demandes d'accès et les demandes de reporting, et se combinent avec la recherche et les catégories.
+
 ## 1.28.0 — 2026-12-20
 
 **Demandes d'accès : affichage en liste ou en cartes**

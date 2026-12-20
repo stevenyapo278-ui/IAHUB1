@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
-import { FileText, ClipboardList, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck, Search, X, List as ListIcon, LayoutGrid } from 'lucide-react';
+import { FileText, ClipboardList, ChevronLeft, ChevronRight, Send, Check, AlertTriangle, Loader2, UserCheck, Search, X, List as ListIcon, LayoutGrid, Star, History } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SearchableSelect from '../components/SearchableSelect';
@@ -198,6 +198,63 @@ export default function FormRequest({ kind } = {}) {
       localStorage.setItem(`formRequests.viewMode:${kind || 'ALL'}`, mode);
     } catch { /* stockage indisponible : préférence limitée à la session */ }
   }
+  // Favoris : étoile sur chaque formulaire + filtre « Favoris uniquement ».
+  // Persistés localement par type de demande (accès / reporting).
+  const favoritesStorageKey = `formRequests.favorites:${kind || 'ALL'}`;
+  const [favoriteIds, setFavoriteIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem(favoritesStorageKey);
+      const saved = raw ? JSON.parse(raw) : [];
+      return Array.isArray(saved) ? saved.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  function toggleFavorite(formId) {
+    const key = String(formId);
+    setFavoriteIds((prev) => {
+      const next = prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key];
+      try {
+        localStorage.setItem(favoritesStorageKey, JSON.stringify(next));
+      } catch { /* stockage indisponible : favoris limités à la session */ }
+      return next;
+    });
+  }
+  const isFavorite = (formId) => favoriteIds.includes(String(formId));
+  // Formulaires récemment utilisés : les 10 derniers ouverts, du plus récent au
+  // plus ancien. Persistés localement par type de demande.
+  const recentsStorageKey = `formRequests.recent:${kind || 'ALL'}`;
+  const [recentItems, setRecentItems] = useState(() => {
+    try {
+      const raw = localStorage.getItem(recentsStorageKey);
+      const saved = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(saved)) return [];
+      return saved
+        .map((item) => (item && typeof item === 'object' && item.id !== undefined
+          ? { id: String(item.id), at: item.at || null }
+          : null))
+        .filter(Boolean)
+        .slice(0, 10);
+    } catch {
+      return [];
+    }
+  });
+  const [recentsOnly, setRecentsOnly] = useState(false);
+  function recordRecentUse(formId) {
+    const key = String(formId);
+    setRecentItems((prev) => {
+      const next = [{ id: key, at: new Date().toISOString() }, ...prev.filter((item) => item.id !== key)].slice(0, 10);
+      try {
+        localStorage.setItem(recentsStorageKey, JSON.stringify(next));
+      } catch { /* stockage indisponible : historique limité à la session */ }
+      return next;
+    });
+  }
+  function openForm(formId) {
+    recordRecentUse(formId);
+    setSelectedForm(formId);
+  }
 
   useEffect(() => {
     api.get('/form-requests', { params: kind ? { kind } : {} }).then(({ data }) => {
@@ -290,15 +347,35 @@ export default function FormRequest({ kind } = {}) {
     () => [...new Set(forms.map((f) => f.category).filter(Boolean))],
     [forms]
   );
+  const favoriteCount = useMemo(
+    () => forms.filter((f) => favoriteIds.includes(String(f.id))).length,
+    [forms, favoriteIds]
+  );
+  const recentCount = useMemo(() => {
+    const recentSet = new Set(recentItems.map((item) => item.id));
+    return forms.filter((f) => recentSet.has(String(f.id))).length;
+  }, [forms, recentItems]);
   const filteredForms = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return forms.filter((f) => {
+    const favSet = new Set(favoriteIds);
+    const recentOrder = new Map(recentItems.map((item, index) => [item.id, index]));
+    const filtered = forms.filter((f) => {
+      if (favoritesOnly && !favSet.has(String(f.id))) return false;
+      if (recentsOnly && !recentOrder.has(String(f.id))) return false;
       if (categoryFilter && f.category !== categoryFilter) return false;
       if (!q) return true;
       return [f.name, f.description, f.category]
         .some((field) => String(field || '').toLowerCase().includes(q));
     });
-  }, [forms, search, categoryFilter]);
+    if (recentsOnly) {
+      // Les plus récemment ouverts en premier.
+      return [...filtered].sort((a, b) => (
+        (recentOrder.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER)
+        - (recentOrder.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER)
+      ));
+    }
+    return filtered;
+  }, [forms, search, categoryFilter, favoritesOnly, recentsOnly, favoriteIds, recentItems]);
 
   if (loading) return (
     <div className="p-12 flex flex-col items-center gap-3 text-on-surface-variant text-sm">
@@ -310,7 +387,7 @@ export default function FormRequest({ kind } = {}) {
   // Sélection du formulaire (si plusieurs)
   if (!formDef && forms.length > 1) {
     const HeaderIcon = isRequestKind ? ClipboardList : FileText;
-    const hasActiveFilter = Boolean(search.trim() || categoryFilter);
+    const hasActiveFilter = Boolean(search.trim() || categoryFilter || favoritesOnly || recentsOnly);
     return (
       <div className="w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <div className="max-w-6xl mx-auto space-y-5">
@@ -404,127 +481,215 @@ export default function FormRequest({ kind } = {}) {
               )}
             </div>
 
-            {categories.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[{ label: 'Tous', value: '' }, ...categories.map((c) => ({ label: c, value: c }))].map((cat) => (
-                  <button
-                    key={cat.value || 'all'}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat.value)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
-                      categoryFilter === cat.value
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-surface-container text-on-surface-variant border-outline-variant/50 hover:border-primary/40'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFavoritesOnly((v) => !v)}
+                aria-pressed={favoritesOnly}
+                title={favoritesOnly ? 'Afficher tous les formulaires' : 'Afficher uniquement mes favoris'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  favoritesOnly
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                    : 'bg-surface-container text-on-surface-variant border-outline-variant/50 hover:border-amber-500/40 hover:text-amber-600'
+                }`}
+              >
+                <Star className={`w-3 h-3 ${favoritesOnly ? 'fill-amber-400 text-amber-500' : ''}`} />
+                Favoris
+                <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                  favoritesOnly ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300' : 'bg-surface-container-high text-on-surface-variant'
+                }`}>
+                  {favoriteCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecentsOnly((v) => !v)}
+                aria-pressed={recentsOnly}
+                title={recentsOnly ? 'Afficher tous les formulaires' : 'Afficher uniquement les formulaires récemment utilisés'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                  recentsOnly
+                    ? 'bg-primary/10 text-primary border-primary/40'
+                    : 'bg-surface-container text-on-surface-variant border-outline-variant/50 hover:border-primary/40 hover:text-primary'
+                }`}
+              >
+                <History className="w-3 h-3" />
+                Récents
+                <span className={`px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
+                  recentsOnly ? 'bg-primary/15 text-primary' : 'bg-surface-container-high text-on-surface-variant'
+                }`}>
+                  {recentCount}
+                </span>
+              </button>
+              {categories.length > 1 && (
+                <>
+                  <span className="w-px h-4 bg-outline-variant/40 mx-1" aria-hidden="true" />
+                  {[{ label: 'Tous', value: '' }, ...categories.map((c) => ({ label: c, value: c }))].map((cat) => (
+                    <button
+                      key={cat.value || 'all'}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat.value)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        categoryFilter === cat.value
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-surface-container text-on-surface-variant border-outline-variant/50 hover:border-primary/40'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
           </div>
 
           {/* Grille des formulaires */}
           {filteredForms.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-outline-variant/60 bg-surface-container/30 px-6 py-14 text-center">
               <Search className="w-7 h-7 mx-auto text-on-surface-variant/40 mb-2" />
-              <p className="text-sm font-semibold text-on-surface">Aucun formulaire ne correspond à votre recherche</p>
-              <p className="text-xs text-on-surface-variant mt-1">Essayez un autre mot-clé ou effacez les filtres.</p>
+              <p className="text-sm font-semibold text-on-surface">
+                {favoritesOnly && recentsOnly
+                  ? 'Aucun favori récemment utilisé'
+                  : favoritesOnly
+                    ? (search.trim() || categoryFilter ? 'Aucun favori ne correspond à votre recherche' : 'Aucun formulaire en favori')
+                    : recentsOnly
+                      ? (search.trim() || categoryFilter ? 'Aucun récent ne correspond à votre recherche' : 'Aucun formulaire récemment utilisé')
+                      : 'Aucun formulaire ne correspond à votre recherche'}
+              </p>
+              <p className="text-xs text-on-surface-variant mt-1">
+                {favoritesOnly || recentsOnly
+                  ? "Cliquez sur l'étoile d'un formulaire pour l'ajouter à vos favoris ; ouvrez-en un pour le retrouver dans les récents."
+                  : 'Essayez un autre mot-clé ou effacez les filtres.'}
+              </p>
               {hasActiveFilter && (
                 <button
                   type="button"
-                  onClick={() => { setSearch(''); setCategoryFilter(''); }}
+                  onClick={() => { setSearch(''); setCategoryFilter(''); setFavoritesOnly(false); setRecentsOnly(false); }}
                   className="mt-4 px-3.5 py-2 rounded-xl border border-outline-variant/60 text-xs font-bold text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
                 >
-                  Effacer la recherche
+                  Réinitialiser les filtres
                 </button>
               )}
             </div>
           ) : viewMode === 'list' ? (
             <div className="rounded-2xl border border-outline-variant/40 bg-surface overflow-hidden shadow-sm divide-y divide-outline-variant/25">
-              {filteredForms.map((f, index) => (
-                <motion.button
-                  key={f.id}
-                  type="button"
-                  layout
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(index, 8) * 0.025, duration: 0.18 }}
-                  onClick={() => setSelectedForm(f.id)}
-                  className="group w-full flex items-center gap-3.5 px-4 py-3.5 text-left bg-surface hover:bg-surface-container-low transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
-                >
-                  <span
-                    className="w-10 h-10 rounded-xl flex items-center justify-center text-base text-white shrink-0 shadow-sm"
-                    style={{ background: f.bgColor || '#674ea7' }}
-                  >
-                    📋
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-on-surface leading-snug break-words">{f.name}</span>
-                      {f.category && (
-                        <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 max-w-full truncate">
-                          {f.category}
-                        </span>
-                      )}
-                    </span>
-                    {f.description && (
-                      <span className="block text-xs text-on-surface-variant mt-0.5 leading-relaxed line-clamp-1 sm:line-clamp-2">
-                        {f.description}
+              {filteredForms.map((f, index) => {
+                const fav = isFavorite(f.id);
+                return (
+                  <div key={f.id} className="relative">
+                    <motion.button
+                      type="button"
+                      layout
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(index, 8) * 0.025, duration: 0.18 }}
+                      onClick={() => openForm(f.id)}
+                      className="group w-full flex items-center gap-3.5 pl-4 pr-14 sm:pr-16 py-3.5 text-left bg-surface hover:bg-surface-container-low transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+                    >
+                      <span
+                        className="w-10 h-10 rounded-xl flex items-center justify-center text-base text-white shrink-0 shadow-sm"
+                        style={{ background: f.bgColor || '#674ea7' }}
+                      >
+                        📋
                       </span>
-                    )}
-                  </span>
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-primary opacity-80 group-hover:opacity-100 shrink-0">
-                    Remplir <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-on-surface-variant/60 shrink-0 sm:hidden transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                </motion.button>
-              ))}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-on-surface leading-snug break-words">{f.name}</span>
+                          {f.category && (
+                            <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 max-w-full truncate">
+                              {f.category}
+                            </span>
+                          )}
+                        </span>
+                        {f.description && (
+                          <span className="block text-xs text-on-surface-variant mt-0.5 leading-relaxed line-clamp-1 sm:line-clamp-2">
+                            {f.description}
+                          </span>
+                        )}
+                      </span>
+                      <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold text-primary opacity-80 group-hover:opacity-100 shrink-0">
+                        Remplir <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-on-surface-variant/60 shrink-0 sm:hidden transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                    </motion.button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFavorite(f.id)}
+                      aria-pressed={fav}
+                      aria-label={fav ? `Retirer ${f.name} des favoris` : `Ajouter ${f.name} aux favoris`}
+                      title={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                      className={`absolute right-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-xl border transition-all cursor-pointer ${
+                        fav
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-500'
+                          : 'bg-surface border-transparent text-on-surface-variant/50 hover:text-amber-500 hover:bg-amber-500/10 hover:border-amber-500/25'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${fav ? 'fill-amber-400' : ''}`} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-              {filteredForms.map((f, index) => (
-                <motion.button
-                  key={f.id}
-                  type="button"
-                  layout
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(index, 8) * 0.03, duration: 0.2 }}
-                  onClick={() => setSelectedForm(f.id)}
-                  className="group relative text-left flex flex-col gap-3 rounded-2xl border border-outline-variant/40 bg-surface p-4 sm:p-5 min-h-[158px] shadow-sm hover:border-primary/50 hover:shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <span
-                      className="w-10 h-10 rounded-xl flex items-center justify-center text-lg text-white shrink-0 shadow-sm"
-                      style={{ background: f.bgColor || '#674ea7' }}
+              {filteredForms.map((f, index) => {
+                const fav = isFavorite(f.id);
+                return (
+                  <div key={f.id} className="relative h-full">
+                    <motion.button
+                      type="button"
+                      layout
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(index, 8) * 0.03, duration: 0.2 }}
+                      onClick={() => openForm(f.id)}
+                      className="group relative w-full h-full text-left flex flex-col gap-3 rounded-2xl border border-outline-variant/40 bg-surface p-4 sm:p-5 min-h-[158px] shadow-sm hover:border-primary/50 hover:shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                     >
-                      📋
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-on-surface-variant/60 shrink-0 mt-1 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                      <div className="flex items-start gap-3">
+                        <span
+                          className="w-10 h-10 rounded-xl flex items-center justify-center text-lg text-white shrink-0 shadow-sm"
+                          style={{ background: f.bgColor || '#674ea7' }}
+                        >
+                          📋
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-bold text-on-surface leading-snug break-words">{f.name}</p>
+                        {f.description && (
+                          <p className="text-xs text-on-surface-variant mt-1 leading-relaxed line-clamp-2">{f.description}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/25">
+                        {f.category ? (
+                          <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 truncate max-w-[65%]">
+                            {f.category}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant/70">
+                            {isRequestKind ? 'Demande' : 'Reporting'}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary opacity-80 group-hover:opacity-100 shrink-0">
+                          Remplir <ChevronRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </div>
+                    </motion.button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFavorite(f.id)}
+                      aria-pressed={fav}
+                      aria-label={fav ? `Retirer ${f.name} des favoris` : `Ajouter ${f.name} aux favoris`}
+                      title={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}
+                      className={`absolute top-3 right-3 z-10 p-2 rounded-xl border transition-all cursor-pointer ${
+                        fav
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-500'
+                          : 'bg-surface border-transparent text-on-surface-variant/50 hover:text-amber-500 hover:bg-amber-500/10 hover:border-amber-500/25'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${fav ? 'fill-amber-400' : ''}`} />
+                    </button>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-on-surface leading-snug break-words">{f.name}</p>
-                    {f.description && (
-                      <p className="text-xs text-on-surface-variant mt-1 leading-relaxed line-clamp-2">{f.description}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/25">
-                    {f.category ? (
-                      <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 truncate max-w-[65%]">
-                        {f.category}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant/70">
-                        {isRequestKind ? 'Demande' : 'Reporting'}
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary opacity-80 group-hover:opacity-100 shrink-0">
-                      Remplir <ChevronRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
-                    </span>
-                  </div>
-                </motion.button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
