@@ -240,4 +240,38 @@ describe('emailPipeline — conversation IA multi-tours sur les emails de suivi'
       role: 'inconnu (aucun compte plateforme)',
     }));
   });
+
+  it.each(['SOLVED', 'CLOSED'])('ne rouvre jamais un ticket %s : aucune escalade IA ni changement de statut', async (status) => {
+    mockTicketFindUnique.mockResolvedValue({
+      id: 42, title: 'Imprimante en panne', status, aiExchangeCount: 3,
+    });
+    mockAnalyzeIntent.mockResolvedValue({ intent: 'QUESTION', confidence: 0.9, isAutoReply: false, newIssueSummary: null });
+
+    await processMessage(buildMessage(), { id: 1 });
+
+    // applyIntentActions garde la main pour poser la suggestion vers le Centre de validation
+    expect(mockApplyIntentActions).toHaveBeenCalled();
+    // Le seuil de tours ne doit pas déclencher l'escalade WAITING_FOR_USER sur un ticket fermé
+    expect(mockGenerateFollowupReply).not.toHaveBeenCalled();
+    expect(mockTicketUpdate).not.toHaveBeenCalled();
+    expect(mockAiEmailDraftCreate).not.toHaveBeenCalled();
+    expect(logEvent).not.toHaveBeenCalledWith(42, 'AI_CONVERSATION_ESCALATED', 'AI', expect.anything());
+    expect(mockIncomingEmailUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 1 },
+      data: expect.objectContaining({ status: 'DONE', erpTicketId: 42 }),
+    }));
+  });
+
+  it('ticket SOLVED avec intention STILL_PRESENT : pas de génération de brouillon IA automatique', async () => {
+    mockTicketFindUnique.mockResolvedValue({
+      id: 42, title: 'Imprimante en panne', status: 'SOLVED', aiExchangeCount: 0,
+    });
+    mockAnalyzeIntent.mockResolvedValue({ intent: 'STILL_PRESENT', confidence: 0.95, isAutoReply: false, newIssueSummary: null });
+
+    await processMessage(buildMessage(), { id: 1 });
+
+    expect(mockGenerateFollowupReply).not.toHaveBeenCalled();
+    expect(mockTicketUpdate).not.toHaveBeenCalled();
+    expect(mockAiEmailDraftCreate).not.toHaveBeenCalled();
+  });
 });

@@ -87,12 +87,25 @@ async function applyRuleAction(rule, emailId) {
       if (config.assigneeId) {
         const email = await prisma.incomingEmail.findUnique({ where: { id: emailId }, select: { erpTicketId: true } });
         if (email?.erpTicketId) {
+          const ticket = await prisma.ticket.findUnique({
+            where: { id: email.erpTicketId },
+            select: { status: true },
+          });
+          if (!ticket) break;
+          // Ne jamais modifier un ticket fermé : une réponse sur un ticket SOLVED/CLOSED
+          // reste une suggestion que la Hotline tranche dans le Centre de validation.
+          if (['SOLVED', 'CLOSED'].includes(ticket.status)) {
+            console.log(`[inboxRuleEngine] Ticket #${email.erpTicketId} fermé (${ticket.status}) : assignation automatique ignorée`);
+            break;
+          }
           await prisma.ticket.update({
             where: { id: email.erpTicketId },
             data: {
               assignedToId: Number(config.assigneeId),
               assignees: { connect: { id: Number(config.assigneeId) } },
-              status: 'OPEN',
+              // Seul un ticket NEW passe en OPEN ; les autres statuts actifs
+              // (PLANNED, PENDING, WAITING_FOR_USER…) sont conservés tels quels.
+              ...(ticket.status === 'NEW' ? { status: 'OPEN' } : {}),
             },
           });
           console.log(`[inboxRuleEngine] Ticket #${email.erpTicketId} assigné à #${config.assigneeId}`);

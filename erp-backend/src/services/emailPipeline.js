@@ -554,7 +554,10 @@ async function processMessage(message, account) {
       // de suivi (au-delà du simple changement de statut ci-dessus), avec validation humaine
       // systématique (AiEmailDraft PENDING) et escalade automatique si la conversation tourne en
       // rond (followupEscalation.js — seuil de tours prioritaire sur la confiance).
-      if (!intentResult.isAutoReply) {
+      // Exception absolue : un ticket SOLVED/CLOSED ne doit JAMAIS être modifié automatiquement
+      // par cette conversation (ni WAITING_FOR_USER, ni brouillon). applyIntentActions a posé la
+      // suggestion « réponse sur ticket fermé » : la Hotline décide dans le Centre de validation.
+      if (!intentResult.isAutoReply && !['SOLVED', 'CLOSED'].includes(ticket?.status)) {
         const ticketForFollowup = await prisma.ticket.findUnique({ where: { id: match.ticketId } });
         // Dernière réponse déjà partie sur ce fil (envoyée par le support ou par l'IA) : sert à
         // éviter de régénérer une réponse qui reprendrait une information déjà transmise.

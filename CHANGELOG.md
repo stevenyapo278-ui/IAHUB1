@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.30.2 — 2026-12-21
+
+**Tickets fermés : plus aucune réouverture automatique sur une réponse**
+
+Une réponse reçue sur un ticket résolu ou fermé reste désormais dans l’état où la Hotline l’a laissé, en attente de sa décision dans le Centre de validation. Les deux traitements automatiques qui pouvaient modifier ce statut — la conversation IA de suivi et l’assignation automatique par règle inbox — respectent maintenant les tickets fermés.
+
+### Améliorations
+
+- Les tickets fermés restent visibles comme tels jusqu’à la décision manuelle de réouverture ou de création d’une nouvelle demande, sans changement de statut inattendu lors des réponses des demandeurs.
+
+### Corrections
+
+- Une réponse email sur un ticket résolu ou fermé ne le rebascule plus automatiquement en « Attente demandeur » ni ne déclenche de brouillon IA : la suggestion « Réponse sur ticket fermé » reste soumise à la décision de la Hotline dans le Centre de validation.
+- Les règles inbox d’assignation automatique ne modifient plus les tickets résolus ou fermés et ne forcent plus le statut « Ouvert » que pour les tickets nouveaux ; les autres statuts actifs sont conservés.
+
 ## 1.30.1 — 2026-12-21
 
 **Correctif : emails entrants issus d’un ticket fermé ou similaire**

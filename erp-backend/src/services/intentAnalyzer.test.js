@@ -151,4 +151,29 @@ describe('applyIntentActions — validation humaine obligatoire des clôtures', 
     expect(createTicketFromEmail).not.toHaveBeenCalled();
     expect(logEvent).toHaveBeenCalledWith(1, 'REPLY_ON_CLOSED_SUGGESTED', 'AI', expect.anything());
   });
+
+  it.each([
+    ['STILL_PRESENT', 'SOLVED'],
+    ['NEW_INFO', 'SOLVED'],
+    ['REOPEN', 'SOLVED'],
+    ['QUESTION', 'CLOSED'],
+    ['UNKNOWN', 'CLOSED'],
+  ])('%s sur ticket %s : suggestion reply-on-closed sans réouverture automatique', async (intent, status) => {
+    const { logEvent } = require('./ticketEvent');
+    logEvent.mockClear();
+
+    mockTicketFindUnique.mockResolvedValue({ id: 1, status, closeSuggestionCount: 0 });
+    await applyIntentActions(
+      1,
+      { intent, confidence: 0.99 },
+      'AI',
+      { fromEmail: 'user@ex.com', fromName: 'User', originalBody: 'corps', originalSubject: 'sujet' }
+    );
+
+    const updateCall = mockTicketUpdate.mock.calls[0][0];
+    expect(updateCall.data.status).toBeUndefined();
+    expect(updateCall.data.replyOnClosedSuggested).toBe(true);
+    expect(updateCall.data.lastUserReplyAt).toBeUndefined();
+    expect(logEvent).toHaveBeenCalledWith(1, 'REPLY_ON_CLOSED_SUGGESTED', 'AI', expect.objectContaining({ originalStatus: status }));
+  });
 });
