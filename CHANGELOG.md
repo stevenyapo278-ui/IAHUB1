@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.30.1 — 2026-12-21
+
+**Correctif : emails entrants issus d’un ticket fermé ou similaire**
+
+Les emails entrants qui donnent lieu à une nouvelle demande à partir d’un ticket fermé ou d’un incident similaire sont de nouveau traités : les types d’événements manquants ont été ajoutés à la base, avec un contrôle automatique pour éviter toute nouvelle divergence entre le code et le schéma.
+
+### Améliorations
+
+- Les événements « Nouvelle demande issue d’un ticket fermé » et « Nouvelle demande liée à un incident similaire » sont désormais visibles dans l’historique des tickets et le journal d’activité.
+- Un test de contrat vérifie automatiquement que chaque type d’événement écrit par l’application existe bien dans l’énumération Prisma, pour prévenir tout nouvel oubli.
+
+### Corrections
+
+- Corrige l’échec définitif du traitement des emails entrants « Besoin d’aide » lorsqu’une nouvelle demande est créée depuis un ticket fermé ou rattachée à un incident similaire (erreur « Invalid value for TicketEventType »).
+
 ## 1.30.0 — 2026-12-21
 
 **Marie planifie, agit et rend des comptes**

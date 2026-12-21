@@ -95,6 +95,11 @@ enum TicketEventType {
   // Modification de champ(s) via l'UI/API (PATCH /tickets/:id) : payload.changes
   // contient [{ field, from, to }] — qui a fait quoi, quand (actor + createdAt)
   TICKET_UPDATED
+  // Nouvelle demande issue d'un ticket fermé ou d'un incident similaire
+  CREATED_FROM_CLOSED_TICKET
+  NEW_REQUEST_CREATED
+  CREATED_FROM_SIMILAR_INCIDENT
+  SIMILAR_REQUEST_NEW_TICKET
 }
 
 enum TicketPriority {

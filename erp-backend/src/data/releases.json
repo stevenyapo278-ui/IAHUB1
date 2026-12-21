@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.30.0",
+  "currentVersion": "1.30.1",
   "releases": [
+    {
+      "version": "1.30.1",
+      "date": "2026-12-21",
+      "title": "Correctif : emails entrants issus d’un ticket fermé ou similaire",
+      "summary": "Les emails entrants qui donnent lieu à une nouvelle demande à partir d’un ticket fermé ou d’un incident similaire sont de nouveau traités : les types d’événements manquants ont été ajoutés à la base, avec un contrôle automatique pour éviter toute nouvelle divergence entre le code et le schéma.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Corrige l’échec définitif du traitement des emails entrants « Besoin d’aide » lorsqu’une nouvelle demande est créée depuis un ticket fermé ou rattachée à un incident similaire (erreur « Invalid value for TicketEventType »)."
+        },
+        {
+          "type": "improve",
+          "text": "Les événements « Nouvelle demande issue d’un ticket fermé » et « Nouvelle demande liée à un incident similaire » sont désormais visibles dans l’historique des tickets et le journal d’activité."
+        },
+        {
+          "type": "improve",
+          "text": "Un test de contrat vérifie automatiquement que chaque type d’événement écrit par l’application existe bien dans l’énumération Prisma, pour prévenir tout nouvel oubli."
+        }
+      ]
+    },
     {
       "version": "1.30.0",
       "date": "2026-12-21",

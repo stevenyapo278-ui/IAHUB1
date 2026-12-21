@@ -69,7 +69,7 @@ function eventIcon(type) {
     case 'SLA_UPDATED': return <Clock className="w-3 h-3" />;
     case 'MERGED_INTO': case 'MERGED_FROM': return <Layers className="w-3 h-3" />;
     case 'LINKED': case 'UNLINKED': return <Link2 className="w-3 h-3" />;
-    case 'CREATED_FROM_CLOSED_TICKET': case 'NEW_REQUEST_CREATED': return <GitBranch className="w-3 h-3" />;
+    case 'CREATED_FROM_CLOSED_TICKET': case 'NEW_REQUEST_CREATED': case 'CREATED_FROM_SIMILAR_INCIDENT': case 'SIMILAR_REQUEST_NEW_TICKET': return <GitBranch className="w-3 h-3" />;
     default: return <History className="w-3 h-3" />;
   }
 }
@@ -123,6 +123,8 @@ function eventLabel(type) {
     NEW_TICKET_SUGGESTED_DISMISSED: 'Suggestion de nouvelle demande ignorée',
     CREATED_FROM_CLOSED_TICKET: 'Nouvelle demande issue d\'un ticket fermé',
     NEW_REQUEST_CREATED: 'Nouvelle demande créée depuis ce fil',
+    CREATED_FROM_SIMILAR_INCIDENT: 'Nouvelle demande liée à un incident similaire',
+    SIMILAR_REQUEST_NEW_TICKET: 'Nouvelle demande créée depuis cet incident',
     RESOLUTION_CONFIRMED_ON_CLOSED: 'Résolution confirmée sur ticket fermé',
   };
   return labels[type] || (type ? type.replace(/_/g, ' ').toLowerCase() : '');
