@@ -747,6 +747,23 @@ model SystemSettings {
   // Liste de refus explicite d'outils (noms d'outils, chat et vocal), en plus de la politique
   // par défaut. Un outil listé ici est refusé même si son interrupteur global est actif.
   aiDisabledTools       String[]  @default([])
+  // ── Gouvernance avancée des outils (Paramètres > Intelligence Artificielle) ──
+  // Mode aperçu : aucune action d'écriture/externe n'est exécutée, l'agent décrit
+  // seulement ce qu'il ferait (démonstration, recette, formation).
+  aiDryRun              Boolean   @default(false)
+  // Activation des outils par rôle. Structure : { "TECHNICIAN": ["search_tickets", ...] }.
+  // Un rôle absent de l'objet n'est pas restreint ; un rôle présent ne peut utiliser
+  // que les outils de sa liste (les rôles ADMIN/SUPERADMIN restent gouvernés par les
+  // interrupteurs globaux et les permissions).
+  aiRoleTools           Json?
+  // Limites d'usage par utilisateur (0 = illimité) : nombre d'actions d'écriture/externes
+  // par minute et par jour. Les lectures ne sont pas comptées.
+  aiToolRateLimitPerMinute Int    @default(0)
+  aiToolDailyQuota      Int       @default(0)
+  // Durée de vie d'une confirmation en attente (secondes). Au-delà, l'action est
+  // oubliée et doit être redemandée : une confirmation vieille d'une heure ne doit
+  // pas pouvoir déclencher un envoi d'email.
+  aiConfirmationTtlSeconds Int    @default(600)
 
   // URLs absolues du serveur, utilisées pour générer des liens/ressources dans les emails sortants
   // (logo de signature, lien d'approbation de brouillon, lien de réinitialisation de mot de passe).

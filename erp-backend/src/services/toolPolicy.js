@@ -47,13 +47,45 @@ const TOOL_REGISTRY = Object.freeze({
   get_category_distribution: { kind: READ, risk: 1 },
   analyze_root_cause: { kind: READ, risk: 2 },
   generate_report: { kind: READ, risk: 1 },
+  get_sla_risk_tickets: { kind: READ, risk: 1 },
 
   // ── Écriture (modifie l'état de la plateforme) ─────────────────────────
   create_ticket: { kind: WRITE, risk: 2, idempotent: true },
   change_ticket_status: { kind: WRITE, risk: 3 },
   assign_ticket: { kind: WRITE, risk: 3 },
   update_ticket_status: { kind: WRITE, risk: 3 },
-  add_ticket_followup: { kind: WRITE, risk: 2, idempotent: true },
+  add_ticket_followup: { kind: WRITE, risk: 2, idempotent: true, requiresConfirmation: true },
+  schedule_ticket_report: {
+    kind: WRITE,
+    risk: 3,
+    idempotent: true,
+    permission: 'automation.manage',
+    requiresConfirmation: true,
+  },
+  update_ticket: { kind: WRITE, risk: 3, permission: 'tickets.manage', requiresConfirmation: true },
+  escalate_ticket: { kind: WRITE, risk: 3, permission: 'tickets.escalate', requiresConfirmation: true },
+  add_ticket_time: {
+    kind: WRITE,
+    risk: 2,
+    idempotent: true,
+    permission: 'tickets.timesheet',
+    requiresConfirmation: true,
+  },
+  link_tickets: {
+    kind: WRITE,
+    risk: 2,
+    idempotent: true,
+    permission: 'tickets.manage',
+    requiresConfirmation: true,
+  },
+  bulk_close_tickets: { kind: WRITE, risk: 3, permission: 'tickets.approve', requiresConfirmation: true },
+  create_knowledge_article: {
+    kind: WRITE,
+    risk: 2,
+    idempotent: true,
+    permission: 'knowledge.manage',
+    requiresConfirmation: true,
+  },
 
   // ── Effet externe (sort de la plateforme) ─────────────────────────────
   send_ticket_report: {
@@ -61,6 +93,14 @@ const TOOL_REGISTRY = Object.freeze({
     risk: 3,
     idempotent: true,
     permission: 'automation.manage',
+    requiresConfirmation: true,
+  },
+  reply_requester: {
+    kind: EXTERNAL,
+    risk: 3,
+    idempotent: true,
+    permission: 'tickets.approve',
+    requiresConfirmation: true,
   },
 });
 
@@ -80,7 +120,17 @@ async function loadPolicy() {
     // Fail-closed : si la politique est illisible, on refuse les actions sensibles
     // mais on laisse passer la lecture (sinon l'assistant devient totalement muet).
     logger.error(`[toolPolicy] Lecture de la politique impossible : ${err.message}`);
-    const fallback = { aiEnabled: true, aiKillSwitch: false, aiWritesEnabled: true, aiDisabledTools: [] };
+    const fallback = {
+      aiEnabled: true,
+      aiKillSwitch: false,
+      aiWritesEnabled: true,
+      aiDisabledTools: [],
+      aiDryRun: false,
+      aiRoleTools: null,
+      aiToolRateLimitPerMinute: 0,
+      aiToolDailyQuota: 0,
+      aiConfirmationTtlSeconds: 600,
+    };
     cache = { at: Date.now(), settings: fallback };
     return fallback;
   }
@@ -88,6 +138,108 @@ async function loadPolicy() {
 
 function invalidatePolicyCache() {
   cache = { at: 0, settings: null };
+}
+
+// ── Gouvernance avancée : rôles, quotas, aperçu seul ───────────────────────
+// Ces contrôles complètent les interrupteurs globaux. Ils sont volontairement
+// appliqués côté serveur, avant toute exécution, et ne dépendent jamais du modèle.
+
+// Compteur d'usage en mémoire, par utilisateur. Les lectures ne sont pas comptées :
+// seules les actions qui modifient l'état ou sortent de la plateforme consomment
+// le quota (sinon une simple question consommerait le budget d'actions).
+const USAGE_STORE = new Map(); // userId -> { minuteKey, minuteCount, dayKey, dayCount }
+const MAX_USAGE_ENTRIES = 5000;
+
+function currentDayKey(now = new Date()) {
+  return now.toISOString().slice(0, 10);
+}
+
+function consumeToolQuota(user, settings) {
+  const minuteLimit = Number(settings.aiToolRateLimitPerMinute) || 0;
+  const dailyLimit = Number(settings.aiToolDailyQuota) || 0;
+  if (minuteLimit <= 0 && dailyLimit <= 0) return { allowed: true };
+
+  const userId = user?.id;
+  if (!userId) return { allowed: true };
+  const now = Date.now();
+  const minuteKey = Math.floor(now / 60000);
+  const dayKey = currentDayKey(new Date(now));
+  const entry = USAGE_STORE.get(userId) || { minuteKey, minuteCount: 0, dayKey, dayCount: 0 };
+
+  if (entry.minuteKey !== minuteKey) {
+    entry.minuteKey = minuteKey;
+    entry.minuteCount = 0;
+  }
+  if (entry.dayKey !== dayKey) {
+    entry.dayKey = dayKey;
+    entry.dayCount = 0;
+  }
+
+  if (minuteLimit > 0 && entry.minuteCount >= minuteLimit) {
+    return { allowed: false, code: 'TOOL_RATE_LIMITED', retryAfterSeconds: 60 - Math.floor((now % 60000) / 1000) };
+  }
+  if (dailyLimit > 0 && entry.dayCount >= dailyLimit) {
+    return { allowed: false, code: 'TOOL_DAILY_QUOTA_EXCEEDED', retryAfterSeconds: null };
+  }
+
+  entry.minuteCount += 1;
+  entry.dayCount += 1;
+  USAGE_STORE.set(userId, entry);
+
+  // Purge grossière pour éviter une croissance illimitée en mémoire.
+  if (USAGE_STORE.size > MAX_USAGE_ENTRIES) {
+    const cutoff = minuteKey - 10;
+    for (const [id, value] of USAGE_STORE) {
+      if (value.minuteKey < cutoff) USAGE_STORE.delete(id);
+    }
+  }
+  return { allowed: true };
+}
+
+function isToolAllowedForRole(settings, tool, user) {
+  const map = settings?.aiRoleTools;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return true;
+  const roles = [user?.role, ...(Array.isArray(user?.roles) ? user.roles : [])]
+    .filter(Boolean)
+    .map((r) => String(r).toUpperCase());
+  if (roles.length === 0) return true;
+
+  const configuredRoles = Object.keys(map).map((r) => String(r).toUpperCase());
+  const matching = roles.filter((r) => configuredRoles.includes(r));
+  // Rôle non configuré = aucune restriction (permet une activation progressive).
+  if (matching.length === 0) return true;
+
+  const allowed = new Set();
+  for (const role of matching) {
+    const list = map[role] ?? map[role.toLowerCase()] ?? map[role.toUpperCase()];
+    if (Array.isArray(list)) list.forEach((name) => allowed.add(String(name)));
+  }
+  return allowed.has(tool);
+}
+
+async function getConfirmationTtlSeconds() {
+  try {
+    const settings = await loadPolicy();
+    const ttl = Number(settings.aiConfirmationTtlSeconds);
+    if (Number.isFinite(ttl) && ttl >= 30 && ttl <= 86400) return Math.round(ttl);
+  } catch { /* repli */ }
+  return 600;
+}
+
+// Utilisé par les routes de gouvernance et les tests.
+async function getToolGovernance() {
+  const settings = await loadPolicy();
+  return {
+    dryRun: settings.aiDryRun === true,
+    roleTools: settings.aiRoleTools && typeof settings.aiRoleTools === 'object' ? settings.aiRoleTools : null,
+    rateLimitPerMinute: Number(settings.aiToolRateLimitPerMinute) || 0,
+    dailyQuota: Number(settings.aiToolDailyQuota) || 0,
+    confirmationTtlSeconds: Number(settings.aiConfirmationTtlSeconds) || 600,
+  };
+}
+
+function _resetToolUsage() {
+  USAGE_STORE.clear();
 }
 
 async function isKillSwitchActive() {
@@ -251,6 +403,27 @@ async function authorizeToolCall({ tool, user, source = 'chat', sessionKey, conf
     };
   }
 
+  if (!isToolAllowedForRole(settings, name, actor)) {
+    await auditDenied({ tool: name, code: 'ROLE_NOT_ALLOWED', user: actor, source });
+    return {
+      allowed: false,
+      code: 'ROLE_NOT_ALLOWED',
+      message: "Cet outil n'est pas activé pour votre rôle. Un administrateur peut l'activer dans Paramètres > Intelligence Artificielle.",
+    };
+  }
+
+  // Mode aperçu : aucune écriture/external n'est exécutée, mais la demande reste
+  // autorisée pour que l'agent puisse expliquer précisément ce qu'il ferait.
+  if (definition.kind !== READ && settings.aiDryRun === true) {
+    auditLog('AI_DRY_RUN_PREVIEW', {
+      actor: actor ? { id: actor.id, email: actor.email } : null,
+      targetType: 'Tool',
+      targetLabel: name,
+      metadata: { tool: name, source: source || 'chat' },
+    }).catch(() => {});
+    return { allowed: true, dryRun: true, tool: { name, ...definition } };
+  }
+
   if (definition.kind !== READ && settings.aiWritesEnabled === false) {
     await auditDenied({ tool: name, code: 'WRITES_DISABLED', user: actor, source });
     return {
@@ -278,6 +451,20 @@ async function authorizeToolCall({ tool, user, source = 'chat', sessionKey, conf
         code: 'PERMISSION_DENIED',
         message: "Vous n'avez pas les droits nécessaires pour cette action.",
       };
+    }
+  }
+
+  // ── Quota et débit par utilisateur (actions d'écriture/externes uniquement) ──
+  // Une demande en attente de confirmation ne consomme rien : seule l'exécution
+  // réelle (confirmed=true) est décomptée du quota.
+  if (definition.kind !== READ && actor && (!definition.requiresConfirmation || confirmed)) {
+    const quota = consumeToolQuota(actor, settings);
+    if (!quota.allowed) {
+      await auditDenied({ tool: name, code: quota.code, user: actor, source });
+      const message = quota.code === 'TOOL_RATE_LIMITED'
+        ? `Trop d'actions demandées en peu de temps (limite : ${settings.aiToolRateLimitPerMinute}/minute). Réessayez dans ${quota.retryAfterSeconds || 60} secondes.`
+        : `Quota journalier d'actions atteint (${settings.aiToolDailyQuota}/jour). Réessayez demain ou demandez une action à un administrateur.`;
+      return { allowed: false, code: quota.code, message };
     }
   }
 
@@ -338,6 +525,17 @@ function isKnownTool(tool) {
   return Object.prototype.hasOwnProperty.call(TOOL_REGISTRY, tool);
 }
 
+function listKnownTools() {
+  return Object.entries(TOOL_REGISTRY).map(([name, def]) => ({
+    name,
+    kind: def.kind,
+    risk: def.risk,
+    permission: def.permission || null,
+    requiresConfirmation: def.requiresConfirmation === true,
+    idempotent: def.idempotent === true,
+  }));
+}
+
 function getToolDefinition(tool) {
   return TOOL_REGISTRY[tool] || null;
 }
@@ -360,6 +558,10 @@ module.exports = {
   isKillSwitchActive,
   invalidatePolicyCache,
   isKnownTool,
+  listKnownTools,
   getToolDefinition,
   isIdempotentTool,
+  getConfirmationTtlSeconds,
+  getToolGovernance,
+  _resetToolUsage,
 };

@@ -435,7 +435,14 @@ router.post('/', authenticate, async (req, res) => {
       const fresh = await prisma.conversation.findUnique({ where: { id: convId }, select: { state: true } });
       const st = fresh?.state;
       if (st?.intent === 'pendingConfirmation' && st?.params?.prompt) {
-        pendingConfirmation = { tool: st.params.tool || null, prompt: st.params.prompt };
+        const expiresAt = st.params.expiresAt || null;
+        const expired = expiresAt ? Date.parse(expiresAt) < Date.now() : false;
+        pendingConfirmation = expired ? null : {
+          tool: st.params.tool || null,
+          prompt: st.params.prompt,
+          details: st.params.details || null,
+          expiresAt,
+        };
       }
     } catch (stateErr) {
       console.warn('[chatbot] lecture state pendingConfirmation:', stateErr.message);
@@ -472,8 +479,10 @@ router.get('/pending-confirmation', authenticate, async (req, res) => {
     if (!conv || conv.userId !== req.user.sub) return res.json({ pendingConfirmation: null });
 
     const st = conv.state;
-    const pendingConfirmation = st?.intent === 'pendingConfirmation' && st?.params?.prompt
-      ? { tool: st.params.tool || null, prompt: st.params.prompt }
+    const expiresAt = st?.params?.expiresAt || null;
+    const expired = expiresAt ? Date.parse(expiresAt) < Date.now() : false;
+    const pendingConfirmation = st?.intent === 'pendingConfirmation' && st?.params?.prompt && !expired
+      ? { tool: st.params.tool || null, prompt: st.params.prompt, details: st.params.details || null, expiresAt }
       : null;
     res.json({ pendingConfirmation });
   } catch (err) {

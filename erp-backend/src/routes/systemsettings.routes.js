@@ -595,6 +595,11 @@ router.get('/ai-kill-switch', async (req, res) => {
     activatedBy: settings.aiKillSwitchBy || null,
     writesEnabled: settings.aiWritesEnabled !== false,
     disabledTools: Array.isArray(settings.aiDisabledTools) ? settings.aiDisabledTools : [],
+    dryRun: settings.aiDryRun === true,
+    roleTools: settings.aiRoleTools && typeof settings.aiRoleTools === 'object' ? settings.aiRoleTools : null,
+    rateLimitPerMinute: Number(settings.aiToolRateLimitPerMinute) || 0,
+    dailyQuota: Number(settings.aiToolDailyQuota) || 0,
+    confirmationTtlSeconds: Number(settings.aiConfirmationTtlSeconds) || 600,
   });
 });
 
@@ -727,6 +732,115 @@ router.put(
     }).catch(() => {});
 
     return res.json({ disabledTools: updated.aiDisabledTools });
+  }
+);
+
+// ── Gouvernance avancée des outils IA ──────────────────────────────────────
+// Régit : activation des outils par rôle, mode aperçu seul (dry-run), quota
+// journalier et débit par minute par utilisateur, durée de vie des confirmations.
+// Les réglages sont relus à chaud par toolPolicy (invalidatePolicyCache).
+const AI_ROLES = ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN', 'REQUESTER'];
+
+function serializeGovernance(settings) {
+  return {
+    dryRun: settings.aiDryRun === true,
+    roleTools: settings.aiRoleTools && typeof settings.aiRoleTools === 'object' ? settings.aiRoleTools : null,
+    rateLimitPerMinute: Number(settings.aiToolRateLimitPerMinute) || 0,
+    dailyQuota: Number(settings.aiToolDailyQuota) || 0,
+    confirmationTtlSeconds: Number(settings.aiConfirmationTtlSeconds) || 600,
+  };
+}
+
+router.get('/ai-governance', async (req, res) => {
+  const { listKnownTools } = require('../services/toolPolicy');
+  const settings = await getOrCreateSettings();
+  return res.json({
+    ...serializeGovernance(settings),
+    roles: AI_ROLES,
+    tools: listKnownTools().map((t) => ({
+      name: t.name,
+      kind: t.kind,
+      permission: t.permission,
+      requiresConfirmation: t.requiresConfirmation,
+    })),
+  });
+});
+
+router.patch(
+  '/ai-governance',
+  requirePermission('settings.ai', ['ADMIN']),
+  [
+    body('dryRun').optional().isBoolean(),
+    body('roleTools').optional({ nullable: true }),
+    body('rateLimitPerMinute').optional().isInt({ min: 0, max: 1000 }),
+    body('dailyQuota').optional().isInt({ min: 0, max: 100000 }),
+    body('confirmationTtlSeconds').optional().isInt({ min: 30, max: 86400 }),
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
+
+    const { isKnownTool } = require('../services/toolPolicy');
+    const data = {};
+
+    if (req.body.dryRun !== undefined) data.aiDryRun = req.body.dryRun === true;
+
+    if (req.body.roleTools !== undefined) {
+      if (req.body.roleTools === null) {
+        data.aiRoleTools = null;
+      } else {
+        const raw = req.body.roleTools;
+        if (typeof raw !== 'object' || Array.isArray(raw)) {
+          return res.status(400).json({ error: 'Format roleTools invalide (objet rôle → liste d’outils).' });
+        }
+        const normalized = {};
+        for (const [rawRole, list] of Object.entries(raw)) {
+          const role = String(rawRole).toUpperCase();
+          if (!AI_ROLES.includes(role)) {
+            return res.status(400).json({ error: `Rôle inconnu : ${rawRole}` });
+          }
+          if (list === null) continue; // rôle retiré de la cartographie
+          if (!Array.isArray(list)) {
+            return res.status(400).json({ error: `Les outils du rôle ${role} doivent être une liste.` });
+          }
+          const tools = [...new Set(list.map((t) => String(t)))];
+          const unknown = tools.filter((t) => !isKnownTool(t));
+          if (unknown.length > 0) {
+            return res.status(400).json({ error: `Outil(s) inconnu(s) pour ${role} : ${unknown.join(', ')}` });
+          }
+          normalized[role] = tools;
+        }
+        data.aiRoleTools = Object.keys(normalized).length > 0 ? normalized : null;
+      }
+    }
+
+    if (req.body.rateLimitPerMinute !== undefined) data.aiToolRateLimitPerMinute = Number(req.body.rateLimitPerMinute);
+    if (req.body.dailyQuota !== undefined) data.aiToolDailyQuota = Number(req.body.dailyQuota);
+    if (req.body.confirmationTtlSeconds !== undefined) data.aiConfirmationTtlSeconds = Number(req.body.confirmationTtlSeconds);
+
+    if (Object.keys(data).length === 0) {
+      return res.status(400).json({ error: 'Aucun réglage à mettre à jour.' });
+    }
+
+    await getOrCreateSettings();
+    const updated = await prisma.systemSettings.update({ where: { id: 1 }, data });
+    invalidatePolicyCache();
+    cacheStore.clear();
+
+    try {
+      const { _resetToolUsage } = require('../services/toolPolicy');
+      _resetToolUsage();
+    } catch { /* sans effet */ }
+
+    auditLog('AI_GOVERNANCE_UPDATED', {
+      actor: req.user,
+      targetType: 'SystemSettings',
+      targetId: 1,
+      targetLabel: 'Gouvernance des outils IA',
+      metadata: { changedFields: Object.keys(data), dryRun: updated.aiDryRun === true },
+    }).catch(() => {});
+
+    return res.json(serializeGovernance(updated));
   }
 );
 

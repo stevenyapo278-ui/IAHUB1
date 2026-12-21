@@ -10,8 +10,16 @@ const analyticsTools = require('./analyticsTools');
 const { searchEmailRag } = require('./emailRagService');
 const { previewReport, sendTicketReportEmail } = require('./ticketReportService');
 const { hasPermission } = require('../middleware/permissions');
-const { authorizeToolCall, recordToolExecution, isKillSwitchActive, isIdempotentTool } = require('./toolPolicy');
+const { authorizeToolCall, recordToolExecution, isKillSwitchActive, isIdempotentTool, isKnownTool, getConfirmationTtlSeconds } = require('./toolPolicy');
 const { runIdempotent, hashPayload } = require('./idempotency');
+const { NEW_AI_TOOLS, buildOpenAITools } = require('../config/aiTools');
+const aiActions = require('./aiTicketActions');
+const {
+  normalizeScheduledTaskInput,
+  computeNextRunAt,
+  createScheduledTask,
+  ValidationError,
+} = require('./scheduledTaskService');
 
 const SYSTEM_PROMPT = `Tu es MARIE, l'assistante IA Helpdesk IT de Prosuma. Tu es une collègue expérimentée du support IT : naturelle, chaleureuse, efficace.
 
@@ -1530,6 +1538,7 @@ const ALL_CHATBOT_TOOLS = [
           to: { type: 'string', description: "Destinataire : adresse email complète OU nom complet d'un contact de l'annuaire. UNIQUEMENT si l'utilisateur a explicitement cité un destinataire (ex: « envoie-le à steven.yapo@prosuma.ci »). Sinon (ex: « envoie-moi », « à mon adresse »), ne pas renseigner : le rapport part vers l'utilisateur connecté. N'indique JAMAIS une adresse masquée par des astérisques (s******@prosuma.ci) : laisse to vide ou utilise le nom de la personne." },
           cc: { type: 'array', items: { type: 'string' }, description: "Adresses email complètes ou noms des contacts à mettre en copie (CC) — seulement si l'utilisateur en a mentionné dans sa phrase. Jamais d'adresse masquée avec des astérisques." },
           ccTeams: { type: 'array', items: { type: 'string' }, description: "Noms d'équipes dont TOUS les membres actifs doivent être mis en copie, quand l'utilisateur dit « en copie toute l'équipe X » ou « mets les techniciens de l'équipe Sécurité en copie ». Ex: ['Sécurité']" },
+          format: { type: 'string', enum: ['xlsx', 'csv'], description: "Format du fichier joint : xlsx (défaut) ou csv. À utiliser quand l'utilisateur demande explicitement un CSV." },
         },
       },
     },
@@ -1548,6 +1557,7 @@ const ALL_CHATBOT_TOOLS = [
       },
     },
   },
+  ...buildOpenAITools(NEW_AI_TOOLS),
 ];
 
 // ── Filtre : seuls les outils de lecture sont exposés au LLM ──
@@ -1613,7 +1623,45 @@ function normalizeStatusFilter(status) {
 // "c'est planifié", "je relance l'équipe") est une hallucination d'action.
 function buildCapabilityLine() {
   const names = CHATBOT_TOOLS.map((t) => t?.function?.name).filter(Boolean);
-  return `\n\nCE QUE TU PEUX FAIRE (liste fermée) :\n${names.map((n) => '- ' + n).join('\n')}\n\nPour un suivi sur un ticket existant, tu peux l'ajouter directement (add_ticket_followup) après confirmation de l'utilisateur.\nRègle : quand l'utilisateur te demande d'ajouter un suivi, appelle add_ticket_followup directement avec ticketId et content. Ne demande PAS la visibilité (public/privé) — c'est public par défaut. Ne pose PAS de questions supplémentaires avant la confirmation.\nSi on te demande de créer, clôturer ou réassigner un ticket : ne dis jamais que tu ne peux pas — oriente directement et naturellement vers l'ERP, ou propose d'ajouter un suivi qui résume la demande. Ne mentionne jamais tes limites, tes outils, ou ce que tu ne fais pas.`;
+  return `\n\nCE QUE TU PEUX FAIRE (liste fermée) :\n${names.map((n) => '- ' + n).join('\n')}\n\nPour un suivi sur un ticket existant, tu peux l'ajouter directement (add_ticket_followup) après confirmation de l'utilisateur.\nRègle : quand l'utilisateur te demande d'ajouter un suivi, appelle add_ticket_followup directement avec ticketId et content. Ne demande PAS la visibilité (public/privé) — c'est public par défaut. Ne pose PAS de questions supplémentaires avant la confirmation.\nActions métier disponibles (toujours avec confirmation explicite avant exécution) : modifier un ticket (update_ticket), l'escalader (escalate_ticket), ajouter du temps passé (add_ticket_time), lier deux tickets (link_tickets), répondre au demandeur par email (reply_requester), clôturer en masse avec récapitulatif (bulk_close_tickets), créer un article KB (create_knowledge_article), programmer un rapport récurrent (schedule_ticket_report).\nPour un rapport envoyé par email : après un envoi réussi, propose naturellement de le programmer chaque lundi (ou à la fréquence adaptée) avec schedule_ticket_report.\nActions rapides connues : « Rapport de la semaine par email » → send_ticket_report(period="last_week") ; « Tickets en attente » → search_tickets(status="PENDING") ; « SLA à risque » → get_sla_risk_tickets.\nNe mentionne jamais tes limites, tes outils, ou ce que tu ne fais pas.`;
+}
+
+async function buildPendingConfirmation(tool, args, message, details = null) {
+  const ttlSeconds = await getConfirmationTtlSeconds();
+  return {
+    needsConfirmation: true,
+    tool,
+    args,
+    message,
+    details: details || undefined,
+    expiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+    ttlSeconds,
+  };
+}
+
+function normalizeLinkLabel(type) {
+  const labels = {
+    RELATED: 'lié à',
+    DUPLICATE_OF: 'doublon de',
+    BLOCKS: 'bloque',
+    BLOCKED_BY: 'bloqué par',
+  };
+  return labels[String(type || '').toUpperCase()] || labels.RELATED;
+}
+
+// Libellé lisible d'une planification, pour les cartes de confirmation / récapitulatifs.
+function describeSchedule(input) {
+  if (input.scheduleType === 'ONCE') {
+    return `Ponctuel — ${new Date(input.runAt).toLocaleString('fr-FR')}`;
+  }
+  if (input.recurrence === 'INTERVAL') return `Toutes les ${input.intervalMinutes} min`;
+  if (input.recurrence === 'DAILY') return `Chaque jour à ${input.timeOfDay}`;
+  if (input.recurrence === 'WEEKLY') {
+    const days = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+    return `Chaque ${days[Number(input.dayOfWeek)] || 'semaine'} à ${input.timeOfDay}`;
+  }
+  if (input.recurrence === 'MONTHLY') return `Chaque mois le ${input.dayOfMonth} à ${input.timeOfDay}`;
+  return 'Planification';
 }
 
 async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx = {}) {
@@ -1637,6 +1685,18 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
   }
 
   const p = args || {};
+
+  // Mode aperçu seul : la politique a autorisé la demande mais aucune action
+  // réelle n'est exécutée (ni écriture, ni email, ni planification).
+  if (decision.dryRun) {
+    return {
+      dryRun: true,
+      tool: toolName,
+      args: p,
+      message: `Mode aperçu activé : aucune action réelle n'a été exécutée. L'action demandée (${toolName}) serait appliquée avec les paramètres suivants : ${JSON.stringify(p).slice(0, 600)}.`,
+    };
+  }
+
   switch (toolName) {
     case 'search_tickets': {
       // ── Équipe : filtre maîtrisé 100% côté serveur ──
@@ -2042,12 +2102,12 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
     case 'add_ticket_followup':
       if (!confirmed) {
         const visLabel = p.isPrivate ? 'Privé (interne IT)' : 'Public';
-        return {
-          needsConfirmation: true,
-          tool: toolName,
-          args: p,
-          message: `Je m'apprête à ajouter ce suivi au ticket #${p.ticketId} :\n> "${p.content}"\n\nVisibilité : ${visLabel}\n\nConfirme ?`,
-        };
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `Je m'apprête à ajouter ce suivi au ticket #${p.ticketId} :\n> "${p.content}"\n\nVisibilité : ${visLabel}\n\nConfirme ?`,
+          { Ticket: `#${p.ticketId}`, Visibilité: visLabel, Contenu: p.content }
+        );
       }
       return await addTicketFollowup(p.ticketId, p.content, p.isPrivate, user);
     case 'send_ticket_report': {
@@ -2057,6 +2117,7 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
       }
       const reportTo = user?.email;
       if (!reportTo) return "Impossible de déterminer votre adresse email pour l'envoi du rapport.";
+      const format = String(p.format || 'xlsx').toLowerCase() === 'csv' ? 'csv' : 'xlsx';
 
       if (!confirmed) {
         let preview;
@@ -2074,28 +2135,287 @@ async function executeTool(toolName, args, user, { confirmed = false } = {}, ctx
         const ccLine = ccList.length > 0
           ? `\n· Copie (CC) : ${ccList.join(', ')}`
           : '\n· Copie (CC) : aucune';
-        return {
-          needsConfirmation: true,
-          tool: toolName,
-          args: p,
-          message: `📎 Rapport prêt — ${preview.count} ticket(s)\n· Filtres : ${preview.filtersLabel}\n· Format : XLSX (20 colonnes), en pièce jointe\n· Destinataire : ${recipient}${ccLine}\n\nEnvoyer ce rapport par email ?`,
-        };
+        return await buildPendingConfirmation(
+          toolName,
+          { ...p, format },
+          `📎 Rapport prêt — ${preview.count} ticket(s)\n· Filtres : ${preview.filtersLabel}\n· Format : ${format.toUpperCase()} (20 colonnes), en pièce jointe\n· Destinataire : ${recipient}${ccLine}\n\nEnvoyer ce rapport par email ?`,
+          {
+            Tickets: String(preview.count),
+            Filtres: preview.filtersLabel,
+            Format: format.toUpperCase(),
+            Destinataire: recipient,
+            'Copie (CC)': ccList.length ? ccList.join(', ') : 'Aucune',
+          }
+        );
       }
 
       try {
-        const result = await sendTicketReportEmail({ user, args: p });
+        const result = await sendTicketReportEmail({
+          user,
+          args: p,
+          format,
+          subject: p.subject || null,
+          message: p.message || null,
+        });
         if (!result.sent) {
           return `Aucun ticket ne correspond à ces critères (${result.filtersLabel}) — email non envoyé.`;
         }
         const sentCc = result.cc || [];
         const recipient = result.to || reportTo;
-        return `✅ Rapport envoyé ! ${result.count} ticket(s) en pièce jointe (${result.filename}) envoyé(s) à ${recipient}${sentCc.length ? `, avec copie à ${sentCc.join(', ')}` : ''}.`;
+        return `✅ Rapport envoyé ! ${result.count} ticket(s) en pièce jointe (${result.filename}) envoyé(s) à ${recipient}${sentCc.length ? `, avec copie à ${sentCc.join(', ')}` : ''}.\n\n💡 Je peux le programmer automatiquement chaque lundi — dis-moi si tu veux.`;
       } catch (err) {
         console.error('[chatbot] Échec envoi rapport:', err.message);
         if (err.code === 'INVALID_RECIPIENT' || err.code === 'MASKED_RECIPIENT') return err.message;
         return `Échec de l'envoi du rapport : ${err.message}`;
       }
     }
+    case 'schedule_ticket_report': {
+      if (!(await hasPermission(user, 'automation.manage'))) {
+        return "Vous n'avez pas les droits nécessaires pour programmer un rapport (permission « Gérer l'automatisation » requise).";
+      }
+      const recipients = Array.isArray(p.recipients)
+        ? p.recipients.map((r) => String(r || '').trim()).filter(Boolean)
+        : [];
+      if (recipients.length === 0) {
+        if (!user?.email) return "Impossible de déterminer l'adresse email destinataire : précisez un destinataire.";
+        recipients.push(user.email);
+      }
+      const rawConfig = {
+        format: p.format || 'xlsx',
+        scope: 'filtered',
+        recipients,
+        cc: p.cc || [],
+        period: p.period || ((p.dateFrom || p.dateTo) ? null : '7d'),
+        dateFrom: p.dateFrom || null,
+        dateTo: p.dateTo || null,
+        status: p.status || null,
+        priority: p.priority || null,
+        category: p.category || null,
+        team: p.team || null,
+        search: p.search || null,
+        subject: p.subject || null,
+        message: p.message || null,
+      };
+      const taskInput = {
+        name: p.name,
+        type: 'TICKET_EXPORT',
+        isActive: true,
+        scheduleType: p.scheduleType,
+        recurrence: p.recurrence || undefined,
+        runAt: p.runAt || undefined,
+        timeOfDay: p.timeOfDay || undefined,
+        dayOfWeek: p.dayOfWeek,
+        dayOfMonth: p.dayOfMonth,
+        intervalMinutes: p.intervalMinutes,
+        timezone: p.timezone || 'Africa/Abidjan',
+        config: rawConfig,
+      };
+      let normalized;
+      let nextRunAt;
+      try {
+        normalized = normalizeScheduledTaskInput(taskInput);
+        nextRunAt = computeNextRunAt(normalized, new Date());
+      } catch (err) {
+        if (err instanceof ValidationError || err.name === 'ValidationError') return `Planification invalide : ${err.message}`;
+        throw err;
+      }
+      const scheduleLabel = describeSchedule(normalized);
+      const nextLabel = nextRunAt ? nextRunAt.toLocaleString('fr-FR') : '—';
+      const recipientsLabel = normalized.config.recipients.join(', ');
+      if (!confirmed) {
+        return await buildPendingConfirmation(
+          toolName,
+          { ...p, recipients },
+          `🗓️ Rapport récurrent prêt à être programmé\n· Nom : ${normalized.name}\n· Planification : ${scheduleLabel}\n· Prochaine exécution : ${nextLabel}\n· Destinataires : ${recipientsLabel}\n· Format : ${normalized.config.format.toUpperCase()}\n· Filtres : période ${normalized.config.period || `${normalized.config.dateFrom || '…'} → ${normalized.config.dateTo || '…'}`}${normalized.config.team ? `, équipe ${normalized.config.team}` : ''}${normalized.config.category ? `, catégorie ${normalized.config.category}` : ''}${normalized.config.status ? `, statut ${normalized.config.status}` : ''}\n\nProgrammer cette tâche ?`,
+          {
+            Tâche: normalized.name,
+            Planification: scheduleLabel,
+            'Prochaine exécution': nextLabel,
+            Destinataires: recipientsLabel,
+            Format: normalized.config.format.toUpperCase(),
+            Filtres: [
+              normalized.config.period || `${normalized.config.dateFrom || '…'} → ${normalized.config.dateTo || '…'}`,
+              normalized.config.team ? `équipe ${normalized.config.team}` : null,
+              normalized.config.category ? `catégorie ${normalized.config.category}` : null,
+              normalized.config.status ? `statut ${normalized.config.status}` : null,
+            ].filter(Boolean).join(' · '),
+          }
+        );
+      }
+      try {
+        const actor = { sub: user?.sub || user?.id, email: user?.email, role: user?.role, roles: user?.roles };
+        const task = await createScheduledTask(taskInput, actor);
+        return `✅ Rapport programmé : « ${task.name} » — ${scheduleLabel}. Prochaine exécution : ${task.nextRunAt ? new Date(task.nextRunAt).toLocaleString('fr-FR') : '—'} (destinataires : ${recipientsLabel}).`;
+      } catch (err) {
+        return `Échec de la programmation : ${err.message}`;
+      }
+    }
+    case 'update_ticket': {
+      const ticketId = Number(p.ticketId);
+      if (!ticketId) return 'Numéro de ticket invalide.';
+      const fields = [];
+      if (p.priority) fields.push(`Priorité : ${p.priority}`);
+      if (p.category) fields.push(`Catégorie : ${p.category}`);
+      if (p.team) fields.push(`Équipe : ${p.team}`);
+      if (p.assignedTo) fields.push(`Technicien : ${p.assignedTo}`);
+      if (p.locationName) fields.push(`Lieu : ${p.locationName}`);
+      if (fields.length === 0) return 'Précisez au moins un champ à modifier (priorité, catégorie, équipe, technicien ou lieu).';
+      if (!confirmed) {
+        const ticket = await prisma.ticket.findFirst({ where: { id: ticketId, deletedAt: null }, select: { title: true } });
+        if (!ticket) return `Ticket #${ticketId} introuvable.`;
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `✏️ Modifier le ticket #${ticketId} — ${ticket.title}\n${fields.map((f) => `· ${f}`).join('\n')}\n\nConfirmer la modification ?`,
+          { Ticket: `#${ticketId} — ${ticket.title}`, ...Object.fromEntries(fields.map((f) => { const [k, ...v] = f.split(' : '); return [k, v.join(' : ')]; })) }
+        );
+      }
+      try {
+        return await aiActions.updateTicket(ticketId, p, user);
+      } catch (err) {
+        return `Échec de la modification : ${err.message}`;
+      }
+    }
+    case 'escalate_ticket': {
+      const ticketId = Number(p.ticketId);
+      if (!ticketId) return 'Numéro de ticket invalide.';
+      if (!confirmed) {
+        const ticket = await prisma.ticket.findFirst({ where: { id: ticketId, deletedAt: null }, select: { title: true, status: true } });
+        if (!ticket) return `Ticket #${ticketId} introuvable.`;
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `⬆️ Escalader le ticket #${ticketId} — ${ticket.title}\n· Équipe cible : ${p.targetTeam || 'équipe actuelle'}\n${p.targetTechnician ? `· Technicien : ${p.targetTechnician}\n` : ''}${p.reason ? `· Motif : ${p.reason}\n` : ''}\nConfirmer l'escalade ?`,
+          {
+            Ticket: `#${ticketId} — ${ticket.title}`,
+            "Équipe cible": p.targetTeam || 'Équipe actuelle',
+            ...(p.targetTechnician ? { Technicien: p.targetTechnician } : {}),
+            ...(p.reason ? { Motif: p.reason } : {}),
+          }
+        );
+      }
+      try {
+        return await aiActions.escalateTicketFromAI(ticketId, p, user);
+      } catch (err) {
+        return `Échec de l'escalade : ${err.message}`;
+      }
+    }
+    case 'add_ticket_time': {
+      const ticketId = Number(p.ticketId);
+      if (!ticketId) return 'Numéro de ticket invalide.';
+      if (!confirmed) {
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `⏱️ Ajouter ${p.minutes} minute(s) au ticket #${ticketId}${p.description ? `\n> ${p.description}` : ''}\n\nConfirmer la saisie ?`,
+          { Ticket: `#${ticketId}`, Durée: `${p.minutes} min`, ...(p.description ? { Description: p.description } : {}) }
+        );
+      }
+      try {
+        return await aiActions.addTicketTime(ticketId, p, user);
+      } catch (err) {
+        return `Échec de la saisie de temps : ${err.message}`;
+      }
+    }
+    case 'link_tickets': {
+      const ticketId = Number(p.ticketId);
+      const targetId = Number(p.targetTicketId);
+      if (!ticketId || !targetId) return 'Numéros de tickets invalides.';
+      if (!confirmed) {
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `🔗 Lier le ticket #${ticketId} au ticket #${targetId} (${normalizeLinkLabel(p.linkType || 'RELATED')})\n\nConfirmer le lien ?`,
+          { Ticket: `#${ticketId}`, 'Ticket lié': `#${targetId}`, Type: normalizeLinkLabel(p.linkType || 'RELATED') }
+        );
+      }
+      try {
+        return await aiActions.linkTickets(ticketId, targetId, p.linkType || 'RELATED', user);
+      } catch (err) {
+        return `Échec de la liaison : ${err.message}`;
+      }
+    }
+    case 'reply_requester': {
+      const ticketId = Number(p.ticketId);
+      if (!ticketId) return 'Numéro de ticket invalide.';
+      if (!confirmed) {
+        const ticket = await prisma.ticket.findFirst({
+          where: { id: ticketId, deletedAt: null },
+          select: { title: true, requester: { select: { email: true, fullName: true } }, sourceEmail: true },
+        });
+        if (!ticket) return `Ticket #${ticketId} introuvable.`;
+        const to = ticket.requester?.email || ticket.sourceEmail || 'destinataire inconnu';
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `✉️ Répondre au demandeur du ticket #${ticketId} (${ticket.requester?.fullName || ticket.sourceName || to})\n· Destinataire : ${to}\n· Objet : ${p.subject || 'RE: ' + ticket.title}\n> ${String(p.message || '').slice(0, 500)}\n\nEnvoyer cette réponse par email ?`,
+          { Ticket: `#${ticketId}`, Destinataire: to, Objet: p.subject || `RE: ${ticket.title}`, Message: String(p.message || '').slice(0, 800) }
+        );
+      }
+      try {
+        return await aiActions.replyToRequester(ticketId, p, user);
+      } catch (err) {
+        return `Échec de l'envoi de la réponse : ${err.message}`;
+      }
+    }
+    case 'bulk_close_tickets': {
+      let preview;
+      try {
+        preview = await aiActions.previewBulkClose(p);
+      } catch (err) {
+        return `Impossible d'analyser les tickets à clôturer : ${err.message}`;
+      }
+      if (preview.count === 0) return 'Aucun ticket ne correspond à ces critères — rien à clôturer.';
+      const targetStatus = String(p.targetStatus || 'CLOSED').toUpperCase() === 'SOLVED' ? 'SOLVED' : 'CLOSED';
+      if (!confirmed) {
+        const sampleLines = preview.sample.map((t) => `· #${t.id} [${t.priority}] ${t.title}`).join('\n');
+        return await buildPendingConfirmation(
+          toolName,
+          { ...p, targetStatus },
+          `🗂️ Clôture en masse — ${preview.count} ticket(s) vers ${targetStatus}\n${sampleLines}${preview.count > preview.sample.length ? `\n… et ${preview.count - preview.sample.length} autre(s)` : ''}\n${p.note ? `\n· Note de clôture : ${p.note}\n` : ''}\nValider la clôture de ces tickets ?${preview.count > 100 ? '\n⚠️ Plus de 100 tickets : affinez les filtres (limite par action).' : ''}`,
+          {
+            'Tickets concernés': String(preview.count),
+            'Statut cible': targetStatus,
+            Échantillon: preview.sample.map((t) => `#${t.id}`).join(', '),
+            ...(p.team ? { Équipe: p.team } : {}),
+            ...(p.category ? { Catégorie: p.category } : {}),
+            ...(p.priority ? { Priorité: p.priority } : {}),
+            ...(p.search ? { Recherche: p.search } : {}),
+            ...(p.note ? { Note: p.note } : {}),
+          }
+        );
+      }
+      try {
+        return await aiActions.bulkCloseTickets({ ...p, targetStatus }, user);
+      } catch (err) {
+        return `Échec de la clôture en masse : ${err.message}`;
+      }
+    }
+    case 'create_knowledge_article': {
+      if (!p.title || !p.problem || !p.solution) return 'Titre, problème et solution sont requis pour créer un article.';
+      if (!confirmed) {
+        return await buildPendingConfirmation(
+          toolName,
+          p,
+          `📚 Créer un article de base de connaissances\n· Titre : ${p.title}\n· Catégorie : ${p.category || 'non précisée'}\n· Problème : ${String(p.problem).slice(0, 200)}\n· Solution : ${String(p.solution).slice(0, 200)}\n\nCréer cet article ?`,
+          {
+            Titre: p.title,
+            Catégorie: p.category || 'Non précisée',
+            Problème: String(p.problem).slice(0, 400),
+            ...(p.cause ? { Cause: String(p.cause).slice(0, 400) } : {}),
+            Solution: String(p.solution).slice(0, 400),
+            ...(p.sourceTicketId ? { 'Ticket source': `#${p.sourceTicketId}` } : {}),
+          }
+        );
+      }
+      try {
+        return await aiActions.createKnowledgeArticle(p, user);
+      } catch (err) {
+        return `Échec de la création de l'article : ${err.message}`;
+      }
+    }
+    case 'get_sla_risk_tickets':
+      return await aiActions.getSlaRiskTickets(p);
     default:
       return `Outil inconnu: ${toolName}`;
   }
@@ -2260,6 +2580,8 @@ async function callAIWithTools(messages, options = {}) {
           tool: pendingConfirmation.tool,
           args: pendingConfirmation.args,
           prompt: pendingConfirmation.message,
+          details: pendingConfirmation.details || null,
+          expiresAt: pendingConfirmation.expiresAt || null,
         }, []);
       }
       return { text: pendingConfirmation.message, toolData: allToolResults.join('\n\n---\n\n'), pendingConfirmation, sources };
@@ -3768,13 +4090,32 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
 
   // ── Détection de confirmation d'action en attente (ex: add_ticket_followup) ──
   if (previousState?.intent === 'pendingConfirmation' && previousState?.params) {
+    // Expiration : une confirmation trop ancienne ne doit jamais déclencher une
+    // action (envoi d'email, clôture en masse…) des minutes ou heures plus tard.
+    const expiresAtMs = previousState.params.expiresAt ? Date.parse(previousState.params.expiresAt) : null;
+    if (expiresAtMs && Number.isFinite(expiresAtMs) && expiresAtMs < Date.now()) {
+      await setConversationState(stateKey, 'general', {}, []);
+      return {
+        reply: "Cette confirmation a expiré — aucune action n'a été exécutée. Redemande-moi l'action si tu veux toujours la faire.",
+        intent: 'general',
+        action: null,
+        widget: null,
+        sources: [],
+        citedTicketIds: [],
+        citedKnowledgeIds: [],
+        pendingTicketData: null,
+        pendingConfirmation: null,
+      };
+    }
+
     const isConfirmation = /^\s*(oui|yes|go|confirme|c'est bon|vas-y|ok|d'accord|je confirme|oui vas|oui je|vas|c'est parti|allons-y|make it so)\b/i.test(cleanMessage.trim());
     const isDenial = /^\s*(non|no|annul|pas maintenant|stop|abort|cancel)\b/i.test(cleanMessage.trim());
 
     if (isConfirmation) {
       const { tool, args } = previousState.params;
-      // Whitelist explicite : seuls les outils autorisés peuvent être exécutés via confirmation
-      if (tool !== 'add_ticket_followup' && tool !== 'send_ticket_report') {
+      // Whitelist explicite : seuls les outils connus du registre peuvent être
+      // exécutés via confirmation (le registre toolPolicy reste la source de vérité).
+      if (!isKnownTool(tool) || WRITE_ACTION_TOOLS.has(tool)) {
         await setConversationState(stateKey, 'general', {}, []);
         return {
           reply: "D'accord.",
@@ -3789,7 +4130,7 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
       }
       _stepLog('confirm-action', `tool=${tool} args=${JSON.stringify(args || {}).substring(0, 200)}`);
       try {
-        const execTool = () => executeTool(tool, args, currentUser, { confirmed: true });
+        const execTool = () => executeTool(tool, args, currentUser, { confirmed: true }, { source: 'chat', sessionKey: stateKey });
         // Idempotence : une confirmation rejouée (double clic, retry, reprise après crash)
         // ne doit pas créer deux suivis ni envoyer deux rapports.
         let result;
@@ -3809,11 +4150,15 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
           result = await execTool();
         }
         if (!(result && result.denied)) {
-          recordToolExecution({ tool, user: currentUser, source: 'chat' }).catch(() => {});
+          recordToolExecution({ tool, user: currentUser, source: 'chat', sessionKey: stateKey }).catch(() => {});
         }
         const resultText = (result && result.denied)
           ? result.message
-          : (typeof result === 'string' ? result : JSON.stringify(result, null, 2));
+          : (typeof result === 'string'
+            ? result
+            : (result && typeof result === 'object' && typeof result.message === 'string'
+              ? result.message
+              : JSON.stringify(result, null, 2)));
         // Nettoyer le state de confirmation
         await setConversationState(stateKey, 'general', {}, []);
         return {
@@ -3825,6 +4170,7 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
           citedTicketIds: [],
           citedKnowledgeIds: [],
           pendingTicketData: null,
+          pendingConfirmation: null,
         };
       } catch (confirmErr) {
         console.error('[chatbot] Erreur exécution confirmation:', confirmErr.message);
@@ -3875,7 +4221,12 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
         citedTicketIds: [],
         citedKnowledgeIds: [],
         pendingTicketData: null,
-        pendingConfirmation: { tool: previousState.params.tool || null, prompt: pendingPrompt },
+        pendingConfirmation: {
+          tool: previousState.params.tool || null,
+          prompt: pendingPrompt,
+          details: previousState.params.details || null,
+          expiresAt: previousState.params.expiresAt || null,
+        },
       };
     }
   }
@@ -3999,6 +4350,8 @@ async function handleMessage(message, conversationHistory = [], user = null, pen
         pendingConfirmation: {
           tool: r.pendingConfirmation.tool || null,
           prompt: r.pendingConfirmation.message || r.text,
+          details: r.pendingConfirmation.details || null,
+          expiresAt: r.pendingConfirmation.expiresAt || null,
         },
       };
     }

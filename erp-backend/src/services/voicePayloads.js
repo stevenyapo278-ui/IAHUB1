@@ -93,6 +93,8 @@ const BUILDERS = {
         kind: 'confirmation',
         tool: r.tool || 'send_ticket_report',
         prompt: r.message,
+        details: r.details || null,
+        expiresAt: r.expiresAt || null,
       };
     }
     if (typeof r === 'string' && r.includes('Rapport envoyé')) {
@@ -100,6 +102,14 @@ const BUILDERS = {
         kind: 'action',
         action: 'report_sent',
         message: r,
+        suggestion: 'Je peux programmer ce rapport chaque lundi si tu veux.',
+      };
+    }
+    if (typeof r === 'string' && r.includes('Rapport prêt')) {
+      return {
+        kind: 'confirmation',
+        tool: 'send_ticket_report',
+        prompt: r,
       };
     }
     if (r.sent) {
@@ -111,14 +121,66 @@ const BUILDERS = {
     }
     return null;
   },
+
+  // Tickets dont l'échéance SLA approche ou est dépassée → cartes cliquables
+  get_sla_risk_tickets: (r) => {
+    if (!Array.isArray(r?.tickets) || r.tickets.length === 0) return null;
+    return {
+      kind: 'tickets',
+      total: r.total ?? r.tickets.length,
+      tickets: r.tickets.map((t) => ({
+        id: t.id,
+        titre: t.titre || t.title,
+        statut: t.statut || t.status,
+        priorite: t.priorite || t.priority,
+        technicien: t.technicien || null,
+        echeance: t.echeance || null,
+        minutesRestantes: t.minutesRestantes ?? null,
+        depasse: Boolean(t.depasse),
+      })),
+    };
+  },
 };
+
+// Repli générique : tout résultat de confirmation ou d'action d'un outil sans
+// builder dédié (nouvelles actions métier) produit une carte lisible.
+function buildGenericPayload(name, result) {
+  if (!result || result.error) return null;
+  if (typeof result === 'object' && result.denied) {
+    return { kind: 'action', action: 'denied', message: result.message || 'Action refusée.' };
+  }
+  if (typeof result === 'object' && result.dryRun) {
+    return { kind: 'action', action: 'dry_run', message: result.message || 'Mode aperçu : aucune action exécutée.' };
+  }
+  if (typeof result === 'object' && result.needsConfirmation) {
+    return {
+      kind: 'confirmation',
+      tool: result.tool || name,
+      prompt: result.message || '',
+      details: result.details || null,
+      expiresAt: result.expiresAt || null,
+    };
+  }
+  if (typeof result === 'string') {
+    if (result.startsWith('Outil inconnu')) return null;
+    const looksLikeConfirmation = /Confirme\?|Confirmer |Envoyer ce rapport|Valider la clôture|Programmer cette tâche/i.test(result);
+    return {
+      kind: looksLikeConfirmation ? 'confirmation' : 'action',
+      ...(looksLikeConfirmation ? { tool: name, prompt: result } : { action: name, message: result }),
+    };
+  }
+  if (typeof result === 'object' && typeof result.message === 'string') {
+    return { kind: 'action', action: name, message: result.message };
+  }
+  return null;
+}
 
 function buildToolResultPayload(name, result) {
   if (result == null || result.error) return null;
   const builder = BUILDERS[name];
-  if (!builder) return null;
   try {
-    return builder(result) || null;
+    if (builder) return builder(result) || null;
+    return buildGenericPayload(name, result);
   } catch {
     return null;
   }

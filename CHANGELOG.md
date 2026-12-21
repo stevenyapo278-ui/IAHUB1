@@ -3,6 +3,30 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.30.0 — 2026-12-21
+
+**Marie planifie, agit et rend des comptes**
+
+L'assistant IA passe à la vitesse supérieure : il programme des rapports récurrents, modifie et escalade les tickets, répond aux demandeurs, clôture en masse après récapitulatif et crée des articles de connaissance. Un même registre d'outils alimente le chat et la voix, avec une gouvernance complète (activation par rôle, mode aperçu, quotas, expiration des confirmations) et un journal d'actions consultable.
+
+### Nouveautés
+
+- Programmez un rapport de tickets récurrent (chaque lundi à 8h, tous les jours…) directement depuis le chat ou la voix : les périodes relatives sont recalculées à chaque exécution et l'envoi reste soumis à confirmation.
+- Marie agit sur les tickets : modifier priorité, catégorie, équipe, technicien ou lieu ; escalader ; ajouter du temps passé ; lier deux tickets ; répondre au demandeur par email ; clôturer en masse avec un récapitulatif détaillé avant validation.
+- Créez un article de base de connaissances depuis une conversation ou un ticket résolu, et interrogez les tickets dont le SLA est à risque.
+- La carte de confirmation s'enrichit : détail structuré de l'action, destinataires et copie, format XLSX ou CSV, compte à rebours d'expiration et libellés adaptés à chaque outil.
+- Parité complète chat/vocal : les nouveaux outils sont disponibles à l'oral comme à l'écrit, avec une confirmation en deux temps et une carte visuelle enrichie.
+- Nouvelles actions rapides dans le chat : « Rapport de la semaine », « Tickets en attente » et « SLA à risque » ; après l'envoi d'un rapport, Marie propose de le programmer chaque lundi.
+
+### Améliorations
+
+- Gouvernance IA dans Paramètres : activation des outils par rôle, mode aperçu seul (dry-run), quota journalier et débit par minute par utilisateur, durée de vie configurable des confirmations.
+- Journal des actions de Marie : exécutions d'outils, refus et confirmations d'enchaînement sont consultables et filtrables (domaine IA du journal d'audit).
+
+### Sécurité
+
+- Les demandes en attente de confirmation n'expirent plus silencieusement : au-delà du délai configuré, l'action est oubliée et ne peut plus être déclenchée. Les quotas ne comptent que les actions réellement exécutées.
+
 ## 1.29.1 — 2026-12-20
 
 **Rapports par email : adresses masquées par la sécurité (DLP)**

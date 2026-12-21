@@ -4,7 +4,7 @@ import api from '../../api/client';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import Toggle from '../../components/Toggle';
 import DataGrid from '../../components/DataGrid';
-import { Zap, BarChart3, AlertTriangle, Power } from 'lucide-react';
+import { Zap, BarChart3, AlertTriangle, Power, Settings, Eye, Clock, History, Bot, ShieldCheck } from 'lucide-react';
 
 const inputClass =
   'bg-surface border border-outline-variant/60 rounded-xl px-3.5 py-2 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-300';
@@ -455,6 +455,12 @@ export default function AiProvidersTab() {
   // immédiatement après un clic — indépendamment des autres réglages de la page.
   const [killSwitch, setKillSwitch] = useState({ active: false, reason: null, activatedAt: null, activatedBy: null, writesEnabled: true });
   const [killPending, setKillPending] = useState(false);
+  // Gouvernance avancée des outils + journal des actions de Marie.
+  const [governance, setGovernance] = useState({ dryRun: false, roleTools: null, rateLimitPerMinute: 0, dailyQuota: 0, confirmationTtlSeconds: 600, roles: [], tools: [] });
+  const [govRole, setGovRole] = useState('TECHNICIAN');
+  const [govSaving, setGovSaving] = useState(false);
+  const [aiLogs, setAiLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
 
   // Liste de tous les modèles pour le sélecteur vocal
   const allModels = useMemo(() => {
@@ -501,6 +507,14 @@ export default function AiProvidersTab() {
         writesEnabled: data.writesEnabled !== false,
       }))
       .catch(() => {});
+    api.get('/system-settings/ai-governance')
+      .then(({ data }) => setGovernance((prev) => ({ ...prev, ...data })))
+      .catch(() => {});
+    setLogsLoading(true);
+    api.get('/audit-logs', { params: { domain: 'IA', page: 1, pageSize: 12 } })
+      .then(({ data }) => setAiLogs(data.logs || []))
+      .catch(() => {})
+      .finally(() => setLogsLoading(false));
     // Charger les stats d'usage IA
     setLoadingUsage(true);
     api.get('/system/ai-usage?days=7')
@@ -572,6 +586,74 @@ export default function AiProvidersTab() {
       setKillPending(false);
     }
   }
+
+  async function saveGovernance(patch) {
+    setGovSaving(true);
+    try {
+      const { data } = await api.patch('/system-settings/ai-governance', patch);
+      setGovernance((prev) => ({ ...prev, ...data }));
+    } catch (err) {
+      setError(err.response?.data?.error || 'Erreur lors de la mise à jour de la gouvernance');
+    } finally {
+      setGovSaving(false);
+    }
+  }
+
+  // roleTools : un rôle absent = non restreint ; une liste (même vide) = seuls ces outils.
+  function roleToolsMap() {
+    return governance.roleTools && typeof governance.roleTools === 'object' ? { ...governance.roleTools } : {};
+  }
+
+  function handleToggleRoleRestriction(enabled) {
+    const map = roleToolsMap();
+    if (enabled) {
+      map[govRole] = (governance.tools || []).filter((t) => t.kind === 'read').map((t) => t.name);
+    } else {
+      delete map[govRole];
+    }
+    saveGovernance({ roleTools: Object.keys(map).length ? map : null });
+  }
+
+  function handleToggleRoleTool(toolName) {
+    const map = roleToolsMap();
+    const current = Array.isArray(map[govRole]) ? [...map[govRole]] : (governance.tools || []).map((t) => t.name);
+    const next = current.includes(toolName) ? current.filter((n) => n !== toolName) : [...current, toolName];
+    map[govRole] = next;
+    saveGovernance({ roleTools: map });
+  }
+
+  function handleSetRolePreset(preset) {
+    const map = roleToolsMap();
+    const tools = governance.tools || [];
+    map[govRole] = preset === 'read'
+      ? tools.filter((t) => t.kind === 'read').map((t) => t.name)
+      : tools.map((t) => t.name);
+    saveGovernance({ roleTools: map });
+  }
+
+  const AI_LOG_LABELS = {
+    AI_TOOL_EXECUTED: 'Outil exécuté',
+    AI_TOOL_DENIED: 'Outil refusé',
+    AI_SEQUENCE_CONFIRMED: 'Enchaînement confirmé',
+    AI_DRY_RUN_PREVIEW: 'Aperçu (dry-run)',
+    AI_KILL_SWITCH_ENABLED: 'Arrêt d’urgence activé',
+    AI_KILL_SWITCH_DISABLED: 'Arrêt d’urgence désactivé',
+    AI_WRITES_TOGGLED: 'Actions activées/désactivées',
+    AI_TOOLS_POLICY_UPDATED: 'Politique des outils modifiée',
+    AI_GOVERNANCE_UPDATED: 'Gouvernance modifiée',
+    AI_TICKET_UPDATED: 'Ticket modifié',
+    AI_TICKET_ESCALATED: 'Ticket escaladé',
+    AI_TICKET_TIME_ADDED: 'Temps ajouté',
+    AI_TICKETS_LINKED: 'Tickets liés',
+    AI_REQUESTER_REPLIED: 'Réponse demandeur',
+    AI_TICKETS_BULK_CLOSED: 'Clôture en masse',
+    AI_KNOWLEDGE_ARTICLE_CREATED: 'Article KB créé',
+  };
+
+  const roleRestricted = Array.isArray(governance.roleTools?.[govRole]);
+  const roleAllowed = roleRestricted
+    ? governance.roleTools[govRole]
+    : (governance.tools || []).map((t) => t.name);
 
   async function handleCreateProvider(e) {
     e.preventDefault();
@@ -668,6 +750,221 @@ export default function AiProvidersTab() {
             />
           </div>
         </div>
+      </motion.div>
+
+      {/* Gouvernance avancée des outils de l'agent */}
+      <motion.div variants={itemVariants} className="bento-card p-lg">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+            <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+          </div>
+          <div>
+            <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">Gouvernance des outils de l'agent</h3>
+            <p className="font-body-xs text-body-xs text-on-surface-variant">
+              Aperçu seul, activation par rôle, quota par utilisateur et durée de vie des confirmations. Appliqué sans redémarrage.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-lg">
+          <div className="flex items-center justify-between gap-md">
+            <div>
+              <div className="font-body-sm text-body-sm text-on-surface font-semibold flex items-center gap-1.5">
+                <Eye className="w-4 h-4 text-amber-500" /> Mode aperçu seul (dry-run)
+              </div>
+              <p className="text-xs text-on-surface-variant">
+                L'agent décrit ce qu'il ferait sans aucune écriture, aucun envoi et aucune programmation. Idéal pour une recette ou une démonstration.
+              </p>
+            </div>
+            <Toggle
+              checked={governance.dryRun === true}
+              onChange={(v) => saveGovernance({ dryRun: v })}
+              disabled={govSaving}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-md">
+            <label className="flex flex-col gap-xs">
+              <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">Actions / minute (par utilisateur)</span>
+              <input
+                type="number" min="0" max="1000" className={inputClass}
+                value={governance.rateLimitPerMinute ?? 0}
+                onChange={(e) => setGovernance((prev) => ({ ...prev, rateLimitPerMinute: parseInt(e.target.value) || 0 }))}
+                onBlur={() => saveGovernance({ rateLimitPerMinute: governance.rateLimitPerMinute || 0 })}
+                disabled={govSaving}
+              />
+              <span className="text-[10px] text-on-surface-variant">0 = illimité</span>
+            </label>
+            <label className="flex flex-col gap-xs">
+              <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">Quota journalier (par utilisateur)</span>
+              <input
+                type="number" min="0" max="100000" className={inputClass}
+                value={governance.dailyQuota ?? 0}
+                onChange={(e) => setGovernance((prev) => ({ ...prev, dailyQuota: parseInt(e.target.value) || 0 }))}
+                onBlur={() => saveGovernance({ dailyQuota: governance.dailyQuota || 0 })}
+                disabled={govSaving}
+              />
+              <span className="text-[10px] text-on-surface-variant">0 = illimité · seules les actions d'écriture/envoi sont comptées</span>
+            </label>
+            <label className="flex flex-col gap-xs">
+              <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" /> Expiration des confirmations (s)
+              </span>
+              <input
+                type="number" min="30" max="86400" className={inputClass}
+                value={governance.confirmationTtlSeconds ?? 600}
+                onChange={(e) => setGovernance((prev) => ({ ...prev, confirmationTtlSeconds: parseInt(e.target.value) || 600 }))}
+                onBlur={() => saveGovernance({ confirmationTtlSeconds: governance.confirmationTtlSeconds || 600 })}
+                disabled={govSaving}
+              />
+              <span className="text-[10px] text-on-surface-variant">Entre 30 s et 24 h — au-delà, l'action est oubliée</span>
+            </label>
+          </div>
+
+          {/* Activation des outils par rôle */}
+          <div className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-md space-y-md">
+            <div className="flex flex-wrap items-center justify-between gap-md">
+              <div>
+                <div className="font-body-sm text-body-sm text-on-surface font-semibold">Outils autorisés par rôle</div>
+                <p className="text-xs text-on-surface-variant">
+                  Un rôle non restreint conserve le comportement par défaut (sous réserve des interrupteurs globaux et des permissions).
+                </p>
+              </div>
+              <select
+                className={inputClass}
+                value={govRole}
+                onChange={(e) => setGovRole(e.target.value)}
+                disabled={govSaving}
+              >
+                {(governance.roles || ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN', 'REQUESTER']).map((role) => (
+                  <option key={role} value={role}>{role}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-md">
+              <label className="flex items-center gap-2 text-xs text-on-surface font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={roleRestricted}
+                  onChange={(e) => handleToggleRoleRestriction(e.target.checked)}
+                  disabled={govSaving}
+                  className="accent-primary w-4 h-4"
+                />
+                Restreindre les outils du rôle {govRole}
+              </label>
+              {roleRestricted && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSetRolePreset('read')}
+                    disabled={govSaving}
+                    className="px-2.5 py-1 rounded-lg border border-outline-variant/50 text-[11px] font-semibold text-on-surface-variant hover:bg-surface-container-high cursor-pointer disabled:opacity-50"
+                  >
+                    Lecture seule
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetRolePreset('all')}
+                    disabled={govSaving}
+                    className="px-2.5 py-1 rounded-lg border border-outline-variant/50 text-[11px] font-semibold text-on-surface-variant hover:bg-surface-container-high cursor-pointer disabled:opacity-50"
+                  >
+                    Tout autoriser
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {roleRestricted && (
+              <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
+                {(governance.tools || []).map((tool) => (
+                  <label key={tool.name} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-container-high cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={roleAllowed.includes(tool.name)}
+                      onChange={() => handleToggleRoleTool(tool.name)}
+                      disabled={govSaving}
+                      className="accent-primary w-4 h-4 shrink-0"
+                    />
+                    <span className="text-[11.5px] font-mono text-on-surface truncate flex-1" title={tool.name}>{tool.name}</span>
+                    <span className={`text-[9.5px] uppercase px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
+                      tool.kind === 'read' ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                        : tool.kind === 'external' ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                    }`}>
+                      {tool.kind === 'read' ? 'lecture' : tool.kind === 'external' ? 'externe' : 'écriture'}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </motion.div>
+
+      {/* Journal des actions de Marie */}
+      <motion.div variants={itemVariants} className="bento-card p-lg">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-purple-500/10 flex items-center justify-center">
+            <History className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">Journal des actions de Marie</h3>
+            <p className="font-body-xs text-body-xs text-on-surface-variant">Dernières exécutions, refus et confirmations d'outils (journal d'audit).</p>
+          </div>
+          <a
+            href="/audit-logs?domain=IA"
+            className="text-xs font-semibold text-primary hover:underline shrink-0"
+          >
+            Journal complet
+          </a>
+        </div>
+        {logsLoading ? (
+          <p className="text-xs text-on-surface-variant">Chargement du journal…</p>
+        ) : aiLogs.length === 0 ? (
+          <p className="text-xs text-on-surface-variant">Aucune action de l'agent enregistrée pour le moment.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wider text-on-surface-variant border-b border-outline-variant/40">
+                  <th className="py-1.5 pr-3 font-semibold">Date</th>
+                  <th className="py-1.5 pr-3 font-semibold">Utilisateur</th>
+                  <th className="py-1.5 pr-3 font-semibold">Action</th>
+                  <th className="py-1.5 pr-3 font-semibold">Cible</th>
+                  <th className="py-1.5 font-semibold">Détail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {aiLogs.map((log) => {
+                  const meta = log.metadata && typeof log.metadata === 'object' ? log.metadata : null;
+                  const detail = meta
+                    ? [meta.tool && `outil ${meta.tool}`, meta.code && `code ${meta.code}`, meta.source && `via ${meta.source}`].filter(Boolean).join(' · ')
+                    : '';
+                  return (
+                    <tr key={log.id} className="border-b border-outline-variant/20 last:border-0">
+                      <td className="py-1.5 pr-3 text-on-surface-variant whitespace-nowrap">
+                        {new Date(log.createdAt).toLocaleString('fr-FR')}
+                      </td>
+                      <td className="py-1.5 pr-3 text-on-surface truncate max-w-[160px]" title={log.actorEmail || ''}>
+                        {log.actorEmail || '—'}
+                      </td>
+                      <td className="py-1.5 pr-3 text-on-surface font-medium whitespace-nowrap">
+                        {AI_LOG_LABELS[log.action] || log.action}
+                      </td>
+                      <td className="py-1.5 pr-3 text-on-surface-variant truncate max-w-[160px]" title={log.targetLabel || ''}>
+                        {log.targetLabel || '—'}
+                      </td>
+                      <td className="py-1.5 text-on-surface-variant truncate max-w-[220px]" title={detail}>
+                        {detail || '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </motion.div>
 
       {/* Toggle global IA + Budget */}

@@ -143,6 +143,19 @@ async function executeAndStore({ recordKey, requestHash, handler, ttlMs }) {
 }
 
 /**
+ * Libère une clé d'idempotence qui n'a produit qu'une demande de confirmation
+ * (aucun effet réel n'a eu lieu) : l'utilisateur doit pouvoir confirmer ensuite
+ * sans que le premier résultat (needsConfirmation) soit rejoué.
+ */
+async function releaseIdempotent(scope, key) {
+  try {
+    await prisma.idempotencyRecord.deleteMany({ where: { key: buildKey(scope, key) } });
+  } catch (err) {
+    logger.warn(`[idempotency] Libération de clé impossible : ${err.message}`);
+  }
+}
+
+/**
  * Purge des enregistrements expirés (appelée par le scheduler de purge).
  */
 async function cleanupExpiredIdempotency() {
@@ -158,6 +171,7 @@ async function cleanupExpiredIdempotency() {
 module.exports = {
   IdempotencyConflictError,
   runIdempotent,
+  releaseIdempotent,
   hashPayload,
   cleanupExpiredIdempotency,
   DEFAULT_TTL_MS,

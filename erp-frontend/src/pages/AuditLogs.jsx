@@ -13,7 +13,7 @@ import {
   Activity, Search, Filter, Calendar, RefreshCw, ChevronDown,
   Shield, UserPlus, UserMinus, Settings, Trash2, Edit3,
   AlertTriangle, Globe, Key, Mail, Bot, FileText, LogIn, LogOut,
-  X, HardDrive, MapPin, Briefcase, Lock, Download
+  X, HardDrive, MapPin, Briefcase, Lock, Download, Power, Link2, Timer, CheckCircle2
 } from 'lucide-react';
 
 const ACTION_META = {
@@ -50,6 +50,22 @@ const ACTION_META = {
   AI_PROVIDER_DELETED:    { icon: Trash2,       color: 'text-red-600',      label: 'Provider IA supprimé' },
   AI_MODEL_CREATED:       { icon: Bot,          color: 'text-cyan-600',     label: 'Modèle IA créé' },
   AI_KEY_CREATED:         { icon: Key,          color: 'text-amber-600',    label: 'Clé API IA créée' },
+  AI_TOOL_EXECUTED:       { icon: Bot,          color: 'text-emerald-600',  label: 'Outil IA exécuté' },
+  AI_TOOL_DENIED:         { icon: Shield,       color: 'text-red-600',      label: 'Outil IA refusé' },
+  AI_SEQUENCE_CONFIRMED:  { icon: Shield,       color: 'text-amber-600',    label: 'Enchaînement IA confirmé' },
+  AI_DRY_RUN_PREVIEW:     { icon: Bot,          color: 'text-sky-600',      label: 'Aperçu IA (dry-run)' },
+  AI_KILL_SWITCH_ENABLED: { icon: AlertTriangle, color: 'text-red-600',     label: 'Arrêt d’urgence IA activé' },
+  AI_KILL_SWITCH_DISABLED:{ icon: Power,        color: 'text-emerald-600',  label: 'Arrêt d’urgence IA désactivé' },
+  AI_WRITES_TOGGLED:      { icon: Settings,     color: 'text-amber-600',    label: 'Actions IA activées/désactivées' },
+  AI_TOOLS_POLICY_UPDATED:{ icon: Settings,     color: 'text-violet-600',   label: 'Politique des outils IA modifiée' },
+  AI_GOVERNANCE_UPDATED:  { icon: Settings,     color: 'text-violet-600',   label: 'Gouvernance IA modifiée' },
+  AI_TICKET_UPDATED:      { icon: Edit3,        color: 'text-purple-600',   label: 'Ticket modifié par l’IA' },
+  AI_TICKET_ESCALATED:    { icon: AlertTriangle, color: 'text-orange-600',  label: 'Ticket escaladé par l’IA' },
+  AI_TICKET_TIME_ADDED:   { icon: Timer,        color: 'text-cyan-600',     label: 'Temps ajouté par l’IA' },
+  AI_TICKETS_LINKED:      { icon: Link2,        color: 'text-blue-600',     label: 'Tickets liés par l’IA' },
+  AI_REQUESTER_REPLIED:   { icon: Mail,         color: 'text-rose-600',     label: 'Réponse au demandeur par l’IA' },
+  AI_TICKETS_BULK_CLOSED: { icon: CheckCircle2, color: 'text-emerald-600',  label: 'Clôture en masse par l’IA' },
+  AI_KNOWLEDGE_ARTICLE_CREATED: { icon: FileText, color: 'text-lime-600',  label: 'Article KB créé par l’IA' },
 
   KNOWLEDGE_DOCUMENT_UPLOADED: { icon: FileText, color: 'text-lime-600',    label: 'Document uploadé' },
   KNOWLEDGE_DOCUMENT_DELETED:  { icon: Trash2,   color: 'text-red-600',     label: 'Document supprimé' },
@@ -92,6 +108,7 @@ const DOMAIN_OPTIONS = [
   { value: 'EMAIL_IA', label: '🤖 Email & IA' },
   { value: 'CONNAISSANCES', label: '📚 Base de connaissances' },
   { value: 'GLPI', label: '🔄 Synchronisations GLPI' },
+  { value: 'IA', label: '🤖 Actions de l’agent IA' },
 ];
 
 // Types de cible les plus courants (détectés dynamiquement dans les logs)

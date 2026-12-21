@@ -15,8 +15,9 @@ const { buildToolResultPayload, toGeminiResponse } = require('../services/voiceP
 const { trackAiUsage } = require('../services/aiUsageTracker');
 const { verifyAccessToken } = require('../utils/authToken');
 const { findLiveSession, findLiveSessionById } = require('../utils/authSession');
-const { authorizeToolCall, recordToolExecution, isKillSwitchActive, isIdempotentTool } = require('../services/toolPolicy');
-const { runIdempotent, hashPayload } = require('../services/idempotency');
+const { authorizeToolCall, recordToolExecution, isKillSwitchActive, isIdempotentTool, getConfirmationTtlSeconds } = require('../services/toolPolicy');
+const { NEW_AI_TOOLS, buildGeminiDeclarations } = require('../config/aiTools');
+const { runIdempotent, releaseIdempotent, hashPayload } = require('../services/idempotency');
 const { issueVoiceTicket, consumeVoiceTicket } = require('../utils/voiceTicket');
 const { authenticate } = require('../middleware/auth');
 
@@ -445,9 +446,11 @@ Ne réponds JAMAIS de mémoire : appelle toujours cet outil pour les chiffres.`,
             to: { type: 'string', description: "Destinataire : adresse email complète ou nom complet d'un contact — UNIQUEMENT si l'utilisateur a cité un destinataire. Ne jamais recopier une adresse masquée par des astérisques ; pour l'utilisateur lui-même, omettre to." },
             cc: { type: 'array', items: { type: 'string' }, description: "Adresses email complètes ou noms à mettre en copie (CC) — seulement si l'utilisateur en a mentionné ; jamais d'adresse masquée." },
             ccTeams: { type: 'array', items: { type: 'string' }, description: "Noms d'équipes dont TOUS les membres actifs doivent être mis en copie" },
+            format: { type: 'string', enum: ['xlsx', 'csv'], description: "Format du fichier joint : xlsx (défaut) ou csv" },
           },
         },
       },
+      ...buildGeminiDeclarations(NEW_AI_TOOLS),
     ],
   },
 ];
@@ -463,6 +466,34 @@ function voiceSessionKey(ws) {
   return VOICE_SESSION_KEYS.get(ws);
 }
 
+// Confirmation vocale en 2 temps, généralisée à tous les outils à confirmation :
+// le premier appel renvoie needsConfirmation et mémorise l'outil + une empreinte
+// des arguments ; le second appel avec les MÊMES arguments (dans la fenêtre TTL)
+// exécute réellement l'action. Un changement d'arguments redemande confirmation.
+async function executeConfirmableTool(name, args, user, toolCtx) {
+  const key = hashPayload(args || {});
+  const pending = toolCtx && toolCtx.pendingTool;
+  if (pending && pending.tool === name && pending.key === key && Date.now() < pending.expiresAt) {
+    toolCtx.pendingTool = null;
+    return await chatbotExecuteTool(name, args, user, { confirmed: true }, { source: 'voice' });
+  }
+  const res = await chatbotExecuteTool(name, args, user, {}, { source: 'voice' });
+  if (res && res.needsConfirmation) {
+    const ttlMs = res.ttlSeconds ? res.ttlSeconds * 1000 : (await getConfirmationTtlSeconds()) * 1000;
+    if (toolCtx) {
+      toolCtx.pendingTool = {
+        tool: name,
+        args: args || {},
+        key,
+        at: Date.now(),
+        expiresAt: res.expiresAt ? Date.parse(res.expiresAt) : Date.now() + ttlMs,
+      };
+    }
+    return { ...res, message: `${res.message} Dis « confirme » et je le fais.` };
+  }
+  return res;
+}
+
 async function executeTool(name, args, { user = null, sessionHistory = null, ws = null, toolCtx = null } = {}) {
   // ── Passerelle d'autorisation (politique serveur, indépendante du modèle) ──
   // Même registre que le chatbot texte : refus par défaut d'un outil inconnu,
@@ -473,11 +504,64 @@ async function executeTool(name, args, { user = null, sessionHistory = null, ws 
     return { denied: true, code: decision.code, message: decision.message };
   }
 
+  if (decision.dryRun) {
+    return {
+      dryRun: true,
+      tool: name,
+      args: args || {},
+      message: `Mode aperçu activé : aucune action réelle n'a été exécutée pour ${name}.`,
+    };
+  }
+
   try {
     switch (name) {
       case 'ask_assistant': {
         const question = (args.question || '').trim();
         if (!question) return { error: 'Question vide' };
+
+        // Confirmation vocale d'un outil appelé directement (hors pipeline chat) :
+        // le modèle relaie « oui » / « non » à ask_assistant, on exécute ici l'action
+        // mémorisée dans toolCtx.pendingTool (même mécanisme que le state du chat).
+        const pendingVoice = toolCtx && toolCtx.pendingTool;
+        if (pendingVoice) {
+          if (Date.now() >= pendingVoice.expiresAt) {
+            toolCtx.pendingTool = null;
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'tool_cleared', name: 'confirmation' }));
+          } else if (/^\s*(non|no|annul\w*|stop|abandonne\w*|cancel|pas maintenant)\b/i.test(question)) {
+            toolCtx.pendingTool = null;
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'tool_cleared', name: 'confirmation' }));
+            return { success: true, answer: "D'accord, aucune action n'a été effectuée." };
+          } else if (/^\s*(oui|yes|confirme\w*|vas-y|ok|d'accord|go|c'est bon|je confirme|allons-y)\b/i.test(question)) {
+            toolCtx.pendingTool = null;
+            try {
+              const res = await chatbotExecuteTool(pendingVoice.tool, pendingVoice.args, user, { confirmed: true }, { source: 'voice' });
+              if (!(res && res.denied)) {
+                recordToolExecution({
+                  tool: pendingVoice.tool,
+                  user,
+                  source: 'voice',
+                  sessionKey: voiceSessionKey(ws),
+                }).catch(() => {});
+              }
+              if (ws && ws.readyState === 1) {
+                const payload = buildToolResultPayload(pendingVoice.tool, res);
+                if (payload && payload.kind === 'action') {
+                  ws.send(JSON.stringify({ type: 'tool_result', name: pendingVoice.tool, data: payload }));
+                }
+                ws.send(JSON.stringify({ type: 'tool_cleared', name: 'confirmation' }));
+              }
+              const answer = typeof res === 'string'
+                ? res
+                : (res && typeof res === 'object' && typeof res.message === 'string'
+                  ? res.message
+                  : "L'action a été exécutée.");
+              return { success: true, answer };
+            } catch (confirmErr) {
+              logger.error(`[voice-live] Confirmation ${pendingVoice.tool} error: ${confirmErr.message}`);
+              return { success: false, answer: "L'action n'a pas pu être exécutée. Réessayez." };
+            }
+          }
+        }
         // Contexte de navigation : le modèle n'a pas toujours la route en tête
         // (changement de page en session) — on préfixe la question envoyée au pipeline.
         const navPrefix = toolCtx && toolCtx.nav
@@ -506,6 +590,8 @@ async function executeTool(name, args, { user = null, sessionHistory = null, ws 
                   kind: 'confirmation',
                   tool: result.pendingConfirmation.tool || null,
                   prompt: result.pendingConfirmation.prompt || result.reply || '',
+                  details: result.pendingConfirmation.details || null,
+                  expiresAt: result.pendingConfirmation.expiresAt || null,
                 },
               }));
             } else {
@@ -1124,25 +1210,17 @@ async function executeTool(name, args, { user = null, sessionHistory = null, ws 
       }
 
       case 'send_ticket_report':
-        return await chatbotExecuteTool(name, args, user);
-
-      case 'add_ticket_followup': {
-        // Confirmation vocale en 2 temps : le chatbot renvoie needsConfirmation → on le
-        // relaie à Gemini qui demande à l'utilisateur ; à la répétition des mêmes args
-        // (fenêtre de 120s), toolCtx.pendingFollowup autorise l'exécution réelle.
-        const key = `${Number(args.ticketId) || args.ticketId}|${String(args.content || '')}`;
-        const pending = toolCtx && toolCtx.pendingFollowup;
-        if (pending && pending.key === key && Date.now() - pending.at < 120000) {
-          toolCtx.pendingFollowup = null;
-          return await chatbotExecuteTool(name, args, user, { confirmed: true });
-        }
-        const res = await chatbotExecuteTool(name, args, user);
-        if (res && res.needsConfirmation) {
-          if (toolCtx) toolCtx.pendingFollowup = { key, at: Date.now() };
-          return { ...res, message: `${res.message} Dis « confirme » et je l'ajoute.` };
-        }
-        return res;
-      }
+      case 'add_ticket_followup':
+      case 'schedule_ticket_report':
+      case 'update_ticket':
+      case 'escalate_ticket':
+      case 'add_ticket_time':
+      case 'link_tickets':
+      case 'reply_requester':
+      case 'bulk_close_tickets':
+      case 'create_knowledge_article':
+      case 'get_sla_risk_tickets':
+        return await executeConfirmableTool(name, args, user, toolCtx);
 
       default:
         return { error: `Outil inconnu: ${name}` };
@@ -1294,10 +1372,9 @@ function setupVoiceLive() {
     // comportement identique à l'ancien fonctionnement).
     let currentUser = null;
     let sessionHistory = [];
-    // État de confirmation des outils d'écriture à 2 temps (add_ticket_followup)
     // + navigation courante : route reçue à la connexion (&path=) puis mise à jour
     // par les messages {type:'navigation'} — lue par l'outil get_context.
-    const toolCtx = { pendingFollowup: null, nav: '' };
+    const toolCtx = { pendingTool: null, nav: '' };
     let sessionNav = '';
     // Journal des tours finaux (transcripts) pour le résumé de session (get_summary)
     const sessionLog = [];
@@ -1514,6 +1591,7 @@ function setupVoiceLive() {
             '- Question sur un COMPTE ou une PERSONNE (« y a-t-il une demande pour X ? », « ce compte ») → search_users + search_emails(query="nom ou login") MÊME SANS le mot « mail », puis search_tickets — ne réponds JAMAIS à partir des seuls tickets sans avoir interrogé les mails.',
             '- Tickets similaires / doublons → find_similar_tickets',
             '- Ajouter un suivi/commentaire sur un ticket → add_ticket_followup (demande d\'abord la confirmation)',
+            '- Modifier un ticket (priorité, catégorie, équipe, technicien, lieu) → update_ticket ; escalader → escalate_ticket ; temps passé → add_ticket_time ; lier deux tickets → link_tickets ; répondre au demandeur → reply_requester ; clôturer en masse → bulk_close_tickets ; créer un article KB → create_knowledge_article ; SLA à risque → get_sla_risk_tickets ; programmer un rapport récurrent → schedule_ticket_report',
             '- Classements détaillés techniciens/lieux → get_top_technicians / get_top_locations',
             '- Création ou modification de ticket → create_ticket / update_ticket_status',
             '- Question qui nécessite une vraie analyse → ask_assistant',
@@ -1525,6 +1603,8 @@ function setupVoiceLive() {
             'lorsque l\'utilisateur répond (par exemple par "oui", "confirme", "non", "annule"),',
             'TU DOIS IMPÉRATIVEMENT appeler l\'outil ask_assistant avec la réponse de l\'utilisateur (ex: {"question": "oui"})',
             'afin que le système puisse réellement exécuter l\'action (ou l\'annuler) et mettre à jour l\'interface.',
+            'Si un outil répond « Dis confirme et je le fais », attends la réponse de l\'utilisateur : s\'il confirme, rappelle CE MÊME outil avec les MÊMES arguments (ou passe par ask_assistant avec "oui") ; s\'il refuse, n\'exécute rien.',
+            'Après un rapport envoyé par email, propose naturellement de le programmer chaque lundi avec schedule_ticket_report.',
             'Ne confirme JAMAIS que l\'action a été effectuée sans avoir d\'abord appelé ask_assistant.',
             '',
             '══ COMPORTEMENT FACE AUX ERREURS OU ABSENCE DE DONNÉES ══',
@@ -1681,12 +1761,13 @@ function setupVoiceLive() {
                         // modèle (même arguments dans la même fenêtre) renvoie le premier résultat
                         // au lieu de créer un second ticket ou d'envoyer un second email.
                         const execVoiceTool = () => executeTool(fcName, fcArgs, { user: currentUser, sessionHistory, ws, toolCtx });
+                        const idemKey = `${currentUser?.sub || 'anon'}:${fcName}:${hashPayload(fcArgs || {})}`;
                         let result;
                         if (isIdempotentTool(fcName)) {
                           const { value } = await runIdempotent(
                             {
                               scope: 'tool-call',
-                              key: `${currentUser?.sub || 'anon'}:${fcName}:${hashPayload(fcArgs || {})}`,
+                              key: idemKey,
                               userId: currentUser?.sub || null,
                               payload: fcArgs || {},
                               ttlMs: 10 * 60 * 1000,
@@ -1694,10 +1775,15 @@ function setupVoiceLive() {
                             execVoiceTool
                           );
                           result = value;
+                          // Une demande de confirmation n'est pas une exécution : on libère la
+                          // clé pour que le tour de confirmation exécute réellement l'action.
+                          if (result && typeof result === 'object' && result.needsConfirmation) {
+                            await releaseIdempotent('tool-call', idemKey);
+                          }
                         } else {
                           result = await execVoiceTool();
                         }
-                        if (!(result && result.denied)) {
+                        if (!(result && (result.denied || result.needsConfirmation))) {
                           recordToolExecution({
                             tool: fcName,
                             user: currentUser,

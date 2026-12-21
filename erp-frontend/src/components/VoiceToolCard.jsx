@@ -12,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { STATUS_LABELS } from '../constants/tickets';
+import { getPendingToolLabel } from './PendingActionCard';
 import { BarChart, Bar, XAxis, ResponsiveContainer, Cell } from 'recharts';
 
 // Badges sombres adaptés au fond noir du mode vocal
@@ -210,6 +211,9 @@ export default function VoiceToolCard({ result, onNavigate }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-sm text-white/90 leading-snug">{data.message}</p>
+            {data.suggestion && (
+              <p className="mt-2 text-xs text-violet-200/90 leading-snug">💡 {data.suggestion}</p>
+            )}
             {data.ticket && (
               <button
                 type="button"
@@ -264,17 +268,32 @@ export default function VoiceToolCard({ result, onNavigate }) {
             <div className="flex items-center gap-2 px-3 py-1.5 border-b border-amber-400/20">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
-                {data.tool === 'send_ticket_report' ? 'Rapport par email'
-                  : data.tool === 'add_ticket_followup' ? 'Ajout de commentaire'
-                  : 'Confirmation requise'}
+                {getPendingToolLabel(data.tool)}
               </span>
+              {data.expiresAt && Date.parse(data.expiresAt) > Date.now() && (
+                <span className="ml-auto text-[10px] text-amber-200/80 font-medium">
+                  expire à {new Date(data.expiresAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
             </div>
             <p className="px-3 py-2 text-[12.5px] leading-relaxed text-white/90 whitespace-pre-line line-clamp-5">
               {data.prompt}
             </p>
+            {data.details && typeof data.details === 'object' && Object.keys(data.details).length > 0 && (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 px-3 pb-2.5 border-t border-amber-400/15 pt-2">
+                {Object.entries(data.details)
+                  .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+                  .map(([label, value]) => (
+                    <div key={label} className="min-w-0">
+                      <dt className="text-[9.5px] uppercase tracking-wider text-amber-200/70 font-semibold">{label}</dt>
+                      <dd className="text-[11.5px] text-white/90 font-medium break-words line-clamp-2" title={String(value)}>{String(value)}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
           </div>
           <p className="mt-2 text-[11px] text-white/60 text-center">
-            Réponds par la voix : <span className="text-amber-200 font-semibold">« oui »</span> pour envoyer,{' '}
+            Réponds par la voix : <span className="text-amber-200 font-semibold">« oui »</span> pour confirmer,{' '}
             <span className="text-white/80 font-semibold">« non »</span> pour annuler. Rien n'est encore exécuté.
           </p>
         </div>

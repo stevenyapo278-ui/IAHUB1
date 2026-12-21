@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import MarkdownContent from '../components/MarkdownContent';
 import TypewriterText from '../components/TypewriterText';
 import MarieLoader from '../components/MarieLoader';
+import PendingActionCard from '../components/PendingActionCard';
 import { postChatWithStream, TOOL_LABELS } from '../utils/chatStream';
 import copyText from '../utils/copyText';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip } from 'recharts';
@@ -22,6 +23,9 @@ import { useVoiceRecognition } from '../hooks/useVoiceRecognition';
 
 const QUICK_ACTIONS = [
   { label: 'Répartition équipe', icon: Users, message: 'Répartition des tickets ouverts par équipe', color: 'text-emerald-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
+  { label: 'Rapport de la semaine', icon: Download, message: 'Envoie-moi le rapport de la semaine par email', color: 'text-violet-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE'] },
+  { label: 'Tickets en attente', icon: MessageSquare, message: 'Quels sont les tickets en attente ?', color: 'text-rose-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
+  { label: 'SLA à risque', icon: AlertTriangle, message: 'Quels tickets risquent de dépasser le SLA ?', color: 'text-red-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { label: 'Top Magasins', icon: TrendingUp, message: 'Quel magasin a le plus de problèmes ce mois-ci ?', color: 'text-amber-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { label: 'Anal. causes racines', icon: BarChart3, message: 'Analyse les causes racines des pannes Réseau', color: 'text-orange-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
   { label: 'Top Techniciens', icon: Timer, message: 'Quel est le technicien le plus performant ?', color: 'text-cyan-500', roles: ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'] },
@@ -698,6 +702,19 @@ export default function ChatPage() {
                       : 'bg-surface-container border border-outline-variant/40 text-on-surface rounded-bl-md'
                   }`}>
                     {msg.role === 'assistant' ? <TypewriterText content={msg.content} isNew={!msg.id || !revealedIds.has(msg.id)} /> : <p>{msg.content}</p>}
+                    {msg.role === 'assistant' && /rapport envoyé/i.test(msg.content || '') && !/chaque lundi/i.test(msg.content || '') && !isArchived && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={() => sendMessage('Programme ce rapport chaque lundi à 8h')}
+                          disabled={loading}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-500/10 border border-violet-500/30 text-violet-600 dark:text-violet-300 text-[11px] font-semibold hover:bg-violet-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">event_repeat</span>
+                          Programmer chaque lundi
+                        </button>
+                      </div>
+                    )}
                     {msg.widget && <WidgetRenderer widget={msg.widget} />}
                     {msg.sources && msg.sources.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-outline-variant/30">
@@ -781,38 +798,13 @@ export default function ChatPage() {
           <div className="max-w-3xl mx-auto">
             {/* Carte « action en attente » — confirmation d'envoi, etc. */}
             {pendingAction && (
-              <div className="mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 overflow-hidden animate-fade-in">
-                <div className="flex items-center gap-2 px-3 py-2 border-b border-amber-500/25">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wide">
-                    Action en attente ·{' '}
-                    {pendingAction.tool === 'send_ticket_report' ? 'Rapport par email'
-                      : pendingAction.tool === 'add_ticket_followup' ? 'Ajout de commentaire'
-                      : 'Confirmation requise'}
-                  </span>
-                  <span className="ml-auto text-[10px] text-amber-600/70 dark:text-amber-400/70 font-medium hidden sm:inline">
-                    Rien n'est encore exécuté
-                  </span>
-                </div>
-                <div className="px-3 py-2 text-[12.5px] leading-relaxed text-on-surface whitespace-pre-line line-clamp-4">
-                  {pendingAction.prompt}
-                </div>
-                <div className="flex items-center gap-2 px-3 pb-2.5">
-                  <button
-                    onClick={() => sendMessage('oui')}
-                    disabled={loading || isArchived}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[12px] font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Check className="w-3.5 h-3.5" /> Envoyer
-                  </button>
-                  <button
-                    onClick={() => sendMessage('non annule')}
-                    disabled={loading || isArchived}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-outline-variant/50 hover:bg-surface-container-high text-on-surface-variant text-[12px] font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <X className="w-3.5 h-3.5" /> Annuler
-                  </button>
-                </div>
+              <div className="mb-2">
+                <PendingActionCard
+                  pendingAction={pendingAction}
+                  onConfirm={() => sendMessage('oui')}
+                  onCancel={() => sendMessage('non annule')}
+                  disabled={loading || isArchived}
+                />
               </div>
             )}
             {attachmentPreview && (
