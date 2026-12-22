@@ -1,6 +1,30 @@
 {
-  "currentVersion": "1.30.4",
+  "currentVersion": "1.31.0",
   "releases": [
+    {
+      "version": "1.31.0",
+      "date": "2026-12-22",
+      "title": "Tickets fusionnés : historique par ticket d'origine et suivi clair",
+      "summary": "Un ticket fusionné se distingue désormais clairement : bandeau dédié, couleur et pastille d'origine sur chaque élément, filtre pour revoir l'historique de chaque ticket avant la fusion. Les commentaires, emails, pièces jointes et événements des tickets absorbés sont conservés, et les échanges comme les réponses email continuent dans le suivi du ticket cible.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Un bandeau « Ticket fusionné » présente les tickets d'origine réunis dans le ticket : titre, description d'origine, volume d'éléments repris (commentaires, emails, pièces jointes, événements) et demandeurs ajoutés. Un clic sur un ticket source filtre l'historique sur celui-ci."
+        },
+        {
+          "type": "feat",
+          "text": "Dans le suivi, chaque commentaire, email ou événement provenant d'un ticket fusionné est repérable par sa couleur d'origine et une pastille #numéro ; un filtre « Origines » permet de voir soit l'historique complet, soit le ticket initial, soit un ticket fusionné précis."
+        },
+        {
+          "type": "feat",
+          "text": "Le point de fusion dans la chronologie récapitule le ticket absorbé (titre, description, compteurs, demandeurs ajoutés), et l'historique d'origine de chaque ticket (création, changements de statut, etc.) reste visible avec son repère de couleur."
+        },
+        {
+          "type": "improve",
+          "text": "Les échanges et emails continuent dans le suivi du ticket fusionné : les réponses aux anciens fils sont rattachées au ticket cible grâce aux messages conservés, et les nouveaux envois rejoignent le fil de conversation du ticket cible (ou celui de la source s'il n'en avait pas)."
+        }
+      ]
+    },
     {
       "version": "1.30.4",
       "date": "2026-12-22",

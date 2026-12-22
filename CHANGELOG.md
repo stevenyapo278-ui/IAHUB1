@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.31.0 — 2026-12-22
+
+**Tickets fusionnés : historique par ticket d'origine et suivi clair**
+
+Un ticket fusionné se distingue désormais clairement : bandeau dédié, couleur et pastille d'origine sur chaque élément, filtre pour revoir l'historique de chaque ticket avant la fusion. Les commentaires, emails, pièces jointes et événements des tickets absorbés sont conservés, et les échanges comme les réponses email continuent dans le suivi du ticket cible.
+
+### Nouveautés
+
+- Un bandeau « Ticket fusionné » présente les tickets d'origine réunis dans le ticket : titre, description d'origine, volume d'éléments repris (commentaires, emails, pièces jointes, événements) et demandeurs ajoutés. Un clic sur un ticket source filtre l'historique sur celui-ci.
+- Dans le suivi, chaque commentaire, email ou événement provenant d'un ticket fusionné est repérable par sa couleur d'origine et une pastille #numéro ; un filtre « Origines » permet de voir soit l'historique complet, soit le ticket initial, soit un ticket fusionné précis.
+- Le point de fusion dans la chronologie récapitule le ticket absorbé (titre, description, compteurs, demandeurs ajoutés), et l'historique d'origine de chaque ticket (création, changements de statut, etc.) reste visible avec son repère de couleur.
+
+### Améliorations
+
+- Les échanges et emails continuent dans le suivi du ticket fusionné : les réponses aux anciens fils sont rattachées au ticket cible grâce aux messages conservés, et les nouveaux envois rejoignent le fil de conversation du ticket cible (ou celui de la source s'il n'en avait pas).
+
 ## 1.30.4 — 2026-12-22
 
 **Fusion de tickets : les demandeurs des tickets sources sont conservés**

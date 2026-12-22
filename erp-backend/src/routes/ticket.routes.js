@@ -51,6 +51,8 @@ const ATTACHMENT_LIST_SELECT = {
   incomingEmailId: true,
   uploadedById: true,
   contentHash: true,
+  mergedFromTicketId: true,
+  mergedFromTitle: true,
   createdAt: true,
   extractionStatus: true,
   extractionError: true,

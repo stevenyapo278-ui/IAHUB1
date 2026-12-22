@@ -17,6 +17,8 @@ import RemoteUserMultiSelect from '../components/RemoteUserMultiSelect';
 import SlaBadge from '../components/SlaBadge';
 import ImageAttachmentsEditor from '../components/ImageAttachmentsEditor';
 import ActivityStream, { buildTimeline } from '../components/ActivityStream';
+import MergedTicketsBanner from '../components/MergedTicketsBanner';
+import { buildMergedSources, paletteForSource } from '../utils/mergeOrigins';
 import { clipboardImageFiles, imageItemsFromFiles, imageSrc, revokeImageItems } from '../utils/imageAttachments';
 import copyText from '../utils/copyText';
 import { flattenCategoryTree } from '../utils/categoryTree';
@@ -266,6 +268,8 @@ export default function TicketDetail() {
   }, [followupDraft, id, user?.id]);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [events, setEvents] = useState([]);
+  // Filtre d'origine de la timeline : 'all' | 'main' | <id ticket source fusionné>
+  const [timelineOrigin, setTimelineOrigin] = useState('all');
 
   // Mentions @ Outlook-like dans les suivis
   const followupEditorRef = useRef(null);
@@ -465,27 +469,33 @@ export default function TicketDetail() {
     [ticket, events]
   );
 
+  // Tickets sources fusionnés dans celui-ci (événements MERGED_FROM), avec leur couleur
+  // stable reprise dans la bannière, les filtres et la timeline.
+  const mergedSources = useMemo(() => buildMergedSources(events), [events]);
+
   // Événement de clôture (le plus récent) : qui a fermé le ticket, quand, et pourquoi.
   // Priorité : STATUS_CHANGED → CLOSED (action humaine) > REJECTED (rejet Hotline) > CLOSED_AUTO.
   const closingEvent = useMemo(() => {
     if (ticket?.status !== 'CLOSED') return null;
     const isClosing = (e) =>
-      (e.type === 'STATUS_CHANGED' && (e.payload?.to === 'CLOSED' || e.payload?.toLabel === 'Fermé'))
-      || e.type === 'CLOSED_AUTO'
-      || e.type === 'REJECTED';
+      !e.mergedFromTicketId && (
+        (e.type === 'STATUS_CHANGED' && (e.payload?.to === 'CLOSED' || e.payload?.toLabel === 'Fermé'))
+        || e.type === 'CLOSED_AUTO'
+        || e.type === 'REJECTED'
+      );
     // events est trié du plus récent au plus ancien (API orderBy desc)
     return events.find(isClosing) || null;
   }, [events, ticket?.status]);
 
   // Origine « nouvelle demande » : ce ticket a été créé depuis le fil d'un ticket fermé.
   const closedThreadOriginEvent = useMemo(
-    () => events.find((e) => e.type === 'CREATED_FROM_CLOSED_TICKET') || null,
+    () => events.find((e) => e.type === 'CREATED_FROM_CLOSED_TICKET' && !e.mergedFromTicketId) || null,
     [events]
   );
 
   // Inverse : une nouvelle demande a été créée depuis CE ticket fermé.
   const closedThreadFollowupEvent = useMemo(
-    () => events.find((e) => e.type === 'NEW_REQUEST_CREATED') || null,
+    () => events.find((e) => e.type === 'NEW_REQUEST_CREATED' && !e.mergedFromTicketId) || null,
     [events]
   );
 
@@ -619,7 +629,9 @@ export default function TicketDetail() {
       .get(`/tickets/${id}/events`)
       .then(({ data }) => {
         setEvents(data);
-        setSyncFailures(data.filter((e) => e.type === 'GLPI_SYNC_FAILED'));
+        // Les événements issus d'un ticket fusionné ne doivent pas déclencher les
+        // alertes propres au ticket cible (sync GLPI de la source par ex.).
+        setSyncFailures(data.filter((e) => e.type === 'GLPI_SYNC_FAILED' && !e.mergedFromTicketId));
       })
       .catch(() => {});
     api
@@ -634,6 +646,7 @@ export default function TicketDetail() {
     load();
     indexPollCountRef.current = 0;
     setPreviewTab('file');
+    setTimelineOrigin('all');
   }, [id, load]);
 
   // Tant qu'une pièce jointe est en attente d'extraction (text/OCR + embeddings),
@@ -1897,6 +1910,7 @@ export default function TicketDetail() {
       setMergeSelected([]);
       setMergeSearch('');
       setMergeResults([]);
+      setTimelineOrigin('all');
       load();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Échec de la fusion');
@@ -2475,6 +2489,18 @@ export default function TicketDetail() {
         </div>
       )}
 
+      {/* Bandeau des tickets fusionnés dans celui-ci : historique par origine + continuité */}
+      <MergedTicketsBanner
+        sources={mergedSources}
+        activeOrigin={timelineOrigin}
+        onSelectOrigin={(sourceId) => {
+          setTimelineOrigin((current) => (String(current) === String(sourceId) ? 'all' : sourceId));
+          requestAnimationFrame(() => {
+            document.getElementById('ticket-timeline-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        }}
+      />
+
       {/* Bannière de clôture — visible en haut de fiche : qui a fermé, quand, pourquoi */}
       {ticket.status === 'CLOSED' && (
         <div className="border border-slate-400/40 bg-slate-500/10 rounded-xl p-4 flex items-start gap-3 text-slate-700 dark:text-slate-300">
@@ -2706,6 +2732,13 @@ export default function TicketDetail() {
                                 <Mail className="w-3 h-3 text-primary" />
                               </span>
                             )}
+                            {a.mergedFromTicketId && (
+                              <span
+                                title={`Pièce jointe issue du ticket fusionné #${a.mergedFromTicketId}${a.mergedFromTitle ? ` — ${a.mergedFromTitle}` : ''}`}
+                                className="absolute top-1 left-1 z-10 h-2.5 w-2.5 rounded-full border-2 border-white shadow"
+                                style={{ backgroundColor: paletteForSource(a.mergedFromTicketId, mergedSources).hex }}
+                              />
+                            )}
                           </button>
                           {/* Statut de l'extraction/OCR du contenu de l'image */}
                           <div className="absolute bottom-1 left-1 z-10">
@@ -2769,6 +2802,19 @@ export default function TicketDetail() {
                             <span className="block text-xs font-bold text-on-surface truncate max-w-[190px] leading-tight">{a.filename}</span>
                             <span className="block text-[11px] font-medium text-on-surface-variant truncate">
                               {a.mimeType || kind.toUpperCase()} {a.size ? `· ${formatBytes(a.size)}` : ''} {fromEmail ? '· email' : ''}
+                              {a.mergedFromTicketId && (
+                                <span
+                                  title={`Pièce jointe issue du ticket fusionné #${a.mergedFromTicketId}${a.mergedFromTitle ? ` — ${a.mergedFromTitle}` : ''}`}
+                                  className="ml-1 inline-flex items-center gap-1 rounded-full border px-1.5 py-px align-middle text-[9px] font-bold"
+                                  style={{
+                                    color: paletteForSource(a.mergedFromTicketId, mergedSources).hex,
+                                    borderColor: `${paletteForSource(a.mergedFromTicketId, mergedSources).hex}55`,
+                                    backgroundColor: `${paletteForSource(a.mergedFromTicketId, mergedSources).hex}14`,
+                                  }}
+                                >
+                                  #{a.mergedFromTicketId}
+                                </span>
+                              )}
                             </span>
                             {/* Contenu indexé pour le chatbot (texte du document ou OCR) */}
                             <AttachmentIndexBadge
@@ -2849,12 +2895,18 @@ export default function TicketDetail() {
           {/* overflow: visible — indispensable pour que les séparateurs de jour
               en position sticky se collent au conteneur de scroll de la page
               (.bento-card force overflow: hidden, ce qui neutralise le sticky). */}
-          <div className="bento-card p-6 space-y-6" style={{ overflow: 'visible' }}>
+          <div id="ticket-timeline-card" className="bento-card p-6 space-y-6 scroll-mt-24" style={{ overflow: 'visible' }}>
             <h3 className="text-sm font-extrabold uppercase tracking-wider text-on-surface border-b border-outline-variant/20 pb-3 flex items-center gap-2">
               <span className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                 <MessageSquare className="w-4 h-4" />
               </span>
               Suivi & Échanges
+              {mergedSources.length > 0 && (
+                <span className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-1 text-[10px] font-bold normal-case tracking-normal text-indigo-700 dark:text-indigo-300">
+                  <Layers className="w-3 h-3" />
+                  {mergedSources.length} ticket{mergedSources.length > 1 ? 's' : ''} fusionné{mergedSources.length > 1 ? 's' : ''}
+                </span>
+              )}
             </h3>
 
             {/* Historique — Activity Stream (dense, façon Linear) */}
@@ -2863,6 +2915,9 @@ export default function TicketDetail() {
               containerRef={followupContainerRef}
               stickyTop="88px" /* en-têtes de jour sous la barre collée, pas derrière */
               showFilters
+              mergedSources={mergedSources}
+              originFilter={timelineOrigin}
+              onOriginFilterChange={setTimelineOrigin}
               empty="Aucun échange pour le moment."
               editingId={editingFollowupId}
               expandedIds={expandedEmails}
@@ -5066,9 +5121,10 @@ export default function TicketDetail() {
             </div>
 
             <p className="text-[11px] text-on-surface-variant leading-relaxed">
-              Les commentaires, emails, pièces jointes, demandeurs et observateurs des tickets sélectionnés
-              seront reportés sur #{id}, puis les tickets sources seront supprimés. Le demandeur principal
-              de #{id} reste inchangé. <b>Action irréversible.</b>
+              Les commentaires, emails, pièces jointes, événements, demandeurs et observateurs des
+              tickets sélectionnés seront reportés sur #{id} en conservant leur historique, repéré par une
+              couleur propre à chaque ticket d'origine. Les échanges et emails à venir continueront dans le
+              suivi de #{id}, et le demandeur principal reste inchangé. <b>Action irréversible.</b>
             </p>
 
             <div className="relative">

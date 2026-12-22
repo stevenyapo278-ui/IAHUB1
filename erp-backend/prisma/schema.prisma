@@ -632,12 +632,16 @@ model TicketAttachment {
   extractionStatus String  @default("PENDING")
   extractionError  String? @db.Text
   extractedAt      DateTime?
+  // Ticket d'origine si cette pièce jointe provient de la fusion d'un autre ticket
+  mergedFromTicketId Int?
+  mergedFromTitle    String?
   uploadedBy      User?                 @relation("TicketAttachmentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   uploadedById    Int? // auteur de l'upload (null pour les PJ reçues par email)
   createdAt       DateTime              @default(now())
 
   @@index([incomingEmailId])
   @@index([extractionStatus])
+  @@index([mergedFromTicketId])
 }
 
 model Followup {
@@ -653,10 +657,14 @@ model Followup {
   // Permet aux extractions de savoir si un technicien a rempli un rapport d'intervention
   // sans dépendre du libellé exact du contenu (les anciens suivis restent détectés par signature).
   isInterventionReport Boolean @default(false)
+  // Ticket d'origine si ce suivi provient de la fusion d'un autre ticket
+  mergedFromTicketId Int?
+  mergedFromTitle    String?
   createdAt DateTime  @default(now())
   updatedAt DateTime?
 
   @@index([authorId])
+  @@index([mergedFromTicketId])
 }
 
 // Liens entre tickets (liés, doublon, bloque/bloqué)
@@ -1256,9 +1264,14 @@ model TicketMessage {
   summary            String? @db.Text
   ticketStatusAtTime String?
 
+  // Ticket d'origine si cet email provient de la fusion d'un autre ticket
+  mergedFromTicketId Int?
+  mergedFromTitle    String?
+
   @@index([ticketId])
   @@index([conversationId])
   @@index([emailAccountId])
+  @@index([mergedFromTicketId])
 }
 
 // Journal d'audit de toutes les actions sur un ticket
@@ -1269,9 +1282,13 @@ model TicketEvent {
   type      TicketEventType
   actor     String          @default("SYSTEM") // email utilisateur ou "SYSTEM" / "AI"
   payload   Json? // données contextuelles de l'événement
+  // Ticket d'origine si cet événement provient de la fusion d'un autre ticket
+  mergedFromTicketId Int?
+  mergedFromTitle    String?
   createdAt DateTime        @default(now())
 
   @@index([ticketId])
+  @@index([mergedFromTicketId])
 }
 
 // Configuration des relances automatiques (délais en jours)

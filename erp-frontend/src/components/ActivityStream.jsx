@@ -3,10 +3,11 @@ import {
   Inbox, Sparkles, Plus, Flame, RefreshCw, ChevronDown,
   UserCheck, MessageSquare, Trash2, FileText, HelpCircle, TrendingUp,
   Clock, CheckCircle2, Shield, AlertTriangle, Layers, Link2, History,
-  GitBranch,
+  GitBranch, Paperclip, UserPlus,
 } from 'lucide-react';
 import { sanitizeHtml } from '../utils/sanitize';
 import { FIELD_LABELS, formatLogValue } from '../utils/logFields';
+import { paletteForSource, plainTextExcerpt } from '../utils/mergeOrigins';
 
 /* ════════════════════════════════════════════════════════════════════════
    ActivityStream — historique en timeline « à gouttière »
@@ -151,6 +152,11 @@ function eventTitle(event) {
   if (type === 'ESCALATED' && p.toTeam?.name) return `Escaladé vers « ${p.toTeam.name} »`;
   if (type === 'REJECTED') return 'Demande rejetée par la Hotline';
   if (type === 'APPROVED') return 'Demande approuvée par la Hotline';
+  if (type === 'MERGED_FROM') {
+    return p.sourceTitle
+      ? `Fusion du ticket #${p.sourceTicketId} — « ${p.sourceTitle} »`
+      : `Fusion du ticket #${p.sourceTicketId}`;
+  }
   return eventLabel(type);
 }
 
@@ -294,10 +300,26 @@ export default function ActivityStream({
   emailPreview,
   emailBody,
   scrollToEnd = false,
+  // Tickets sources fusionnés dans le ticket courant : [{ id, title, palette, … }]
+  // (voir utils/mergeOrigins.js). Active la barre « Origines » et le repérage
+  // coloré des entrées issues d'une fusion.
+  mergedSources = [],
+  // Filtre d'origine contrôlé (optionnel) : 'all' | 'main' | <id ticket source>
+  originFilter: controlledOriginFilter,
+  onOriginFilterChange,
 }) {
   const [filter, setFilter] = useState(defaultFilter);
+  const [internalOriginFilter, setInternalOriginFilter] = useState('all');
+  const originFilter = controlledOriginFilter !== undefined ? controlledOriginFilter : internalOriginFilter;
+  const setOriginFilter = onOriginFilterChange || setInternalOriginFilter;
   // Horloge de référence pour le calcul des regroupements/jours.
   const [now, setNow] = useState(() => Date.now());
+
+  const hasOrigins = mergedSources.length > 0;
+  const originById = useMemo(
+    () => new Map(mergedSources.map((s) => [Number(s.id), s])),
+    [mergedSources]
+  );
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60000);
@@ -310,15 +332,35 @@ export default function ActivityStream({
     }
   }, [items.length, scrollToEnd, containerRef]);
 
-  const counts = useMemo(() => {
-    const c = { all: items.length, comment: 0, email: 0, system: 0 };
-    items.forEach((i) => { if (c[i.kind] !== undefined) c[i.kind] += 1; });
-    return c;
+  // Filtre par ticket d'origine : 'all' = tout, 'main' = entrées du ticket
+  // principal (hors fusion), sinon uniquement les entrées du ticket source.
+  const originFiltered = useMemo(() => {
+    if (!hasOrigins || originFilter === 'all') return items;
+    if (originFilter === 'main') return items.filter((i) => !i.data?.mergedFromTicketId);
+    return items.filter((i) => Number(i.data?.mergedFromTicketId) === Number(originFilter));
+  }, [items, originFilter, hasOrigins]);
+
+  // Compteurs par origine (tous types confondus) pour les puces de filtre.
+  const originCounts = useMemo(() => {
+    const map = new Map();
+    let main = 0;
+    items.forEach((i) => {
+      const originId = i.data?.mergedFromTicketId;
+      if (originId) map.set(Number(originId), (map.get(Number(originId)) || 0) + 1);
+      else main += 1;
+    });
+    return { map, main };
   }, [items]);
 
+  const counts = useMemo(() => {
+    const c = { all: originFiltered.length, comment: 0, email: 0, system: 0 };
+    originFiltered.forEach((i) => { if (c[i.kind] !== undefined) c[i.kind] += 1; });
+    return c;
+  }, [originFiltered]);
+
   const visible = useMemo(
-    () => (filter === 'all' ? items : items.filter((i) => i.kind === filter)),
-    [items, filter]
+    () => (filter === 'all' ? originFiltered : originFiltered.filter((i) => i.kind === filter)),
+    [originFiltered, filter]
   );
 
   const decorated = useMemo(() => visible.map((i) => ({ ...i, now })), [visible, now]);
@@ -376,6 +418,51 @@ export default function ActivityStream({
         </div>
       )}
 
+      {/* ── Filtre par ticket d'origine (visible si le ticket a fusionné) ── */}
+      {hasOrigins && items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pb-3" role="tablist" aria-label="Filtrer l'historique par ticket d'origine">
+          <span className="inline-flex items-center gap-1 pr-1 text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+            <Layers className="h-3 w-3" />
+            Origines
+          </span>
+          {[
+            { key: 'all', label: 'Tout', count: items.length },
+            { key: 'main', label: 'Ticket initial', count: originCounts.main },
+            ...mergedSources.map((s) => ({
+              key: s.id,
+              label: `#${s.id}`,
+              title: s.title,
+              palette: s.palette,
+              count: originCounts.map.get(Number(s.id)) || 0,
+            })),
+          ].map((o) => {
+            const active = String(originFilter) === String(o.key);
+            return (
+              <button
+                key={String(o.key)}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setOriginFilter?.(o.key)}
+                title={o.title ? `Historique du ticket #${o.key} — ${o.title}` : o.label}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
+                  active
+                    ? (o.palette ? `border-transparent ring-2 ${o.palette.ring} ${o.palette.soft}` : 'border-primary bg-primary text-on-primary')
+                    : 'border-outline-variant bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+                }`}
+              >
+                {o.palette && <span className={`h-2 w-2 shrink-0 rounded-full ${o.palette.dot}`} aria-hidden="true" />}
+                <span>{o.label}</span>
+                {o.title && <span className="hidden max-w-[150px] truncate font-medium opacity-75 lg:inline">· {o.title}</span>}
+                <span className={`font-mono text-[9px] tabular-nums ${active ? 'opacity-80' : 'act-faint'}`}>
+                  {o.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* ── Flux ─────────────────────────────────────────────────────── */}
       <div ref={containerRef} className="min-w-0">
         {!hasItems && (
@@ -417,8 +504,22 @@ export default function ActivityStream({
               {day.segments.map((seg) => {
                 const item = seg.item;
                 const [time, dayShort] = gutterDate(item.date);
-                const common = { item, time, dayShort };
-                if (item.kind === 'system') return <SystemRow key={item.key} {...common} />;
+                // Repérage d'une entrée issue d'un ticket fusionné (couleur d'origine)
+                const originId = item.data?.mergedFromTicketId;
+                const origin = originId
+                  ? {
+                      id: Number(originId),
+                      title: originById.get(Number(originId))?.title || item.data.mergedFromTitle || '',
+                      palette: paletteForSource(originId, mergedSources),
+                    }
+                  : null;
+                const common = { item, time, dayShort, origin };
+                if (item.kind === 'system') {
+                  if (item.data.type === 'MERGED_FROM') {
+                    return <MergeEventRow key={item.key} item={item} time={time} dayShort={dayShort} />;
+                  }
+                  return <SystemRow key={item.key} {...common} />;
+                }
                 if (item.kind === 'email') {
                   return (
                     <EmailRow
@@ -467,9 +568,12 @@ export default function ActivityStream({
 }
 
 /* ── Ligne générique : gouttière · nœud · contenu · action ─────────────── */
-function RailRow({ time, dayShort, nodeClass, children, right }) {
+function RailRow({ time, dayShort, nodeClass, children, right, origin }) {
   return (
-    <article className="group relative flex items-start act-row border-b border-dashed act-dots transition-colors duration-150">
+    <article
+      className={`group relative flex items-start act-row border-b border-dashed act-dots transition-colors duration-150 ${origin?.palette?.rowBg || ''}`}
+      style={origin?.palette?.hex ? { boxShadow: `inset 3px 0 0 0 ${origin.palette.hex}80` } : undefined}
+    >
       {/* Gouttière date */}
       <div className="w-16 shrink-0 pr-3 pt-2.5 text-right">
         <div className="text-[11px] font-bold text-on-surface leading-tight tabular-nums">{time}</div>
@@ -495,8 +599,123 @@ function RailRow({ time, dayShort, nodeClass, children, right }) {
   );
 }
 
+/* ── Pastille d'origine d'un élément fusionné ──────────────────────────── */
+function OriginPill({ origin }) {
+  if (!origin?.palette) return null;
+  const label = origin.title ? `#${origin.id} · ${origin.title}` : `#${origin.id}`;
+  return (
+    <span
+      title={`Provient de la fusion du ticket #${origin.id}${origin.title ? ` — ${origin.title}` : ''}`}
+      className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-bold leading-tight ${origin.palette.badge}`}
+    >
+      <Layers className="h-2.5 w-2.5 shrink-0" />
+      <span className="max-w-[150px] truncate">{label}</span>
+    </span>
+  );
+}
+
+/* ── Événement de fusion enrichi : instantané du ticket absorbé ─────────── */
+function MergeEventRow({ item, time, dayShort }) {
+  const p = item.data?.payload || {};
+  const sourceId = Number(p.sourceTicketId);
+  const actor = item.data.actorName
+    || (item.data.actor && item.data.actor !== 'SYSTEM' ? item.data.actor : null);
+  const absolute = new Date(item.date).toLocaleString('fr-FR');
+  const counts = p.counts || {};
+  const identity = [p.sourceName, p.sourceEmail].filter(Boolean).join(' · ');
+  const excerpt = plainTextExcerpt(p.sourceContent, 260);
+
+  const stat = (count, singular, plural) => `${count} ${count > 1 ? plural : singular}`;
+
+  return (
+    <RailRow
+      time={time}
+      dayShort={dayShort}
+      nodeClass="text-indigo-500 dark:text-indigo-400"
+      right={(
+        <span
+          title={absolute}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+        >
+          <Layers className="h-3 w-3" />
+        </span>
+      )}
+    >
+      <div
+        className="relative overflow-hidden rounded-xl border border-indigo-500/25 bg-gradient-to-r from-indigo-500/[0.08] via-violet-500/[0.04] to-transparent p-3"
+        title={absolute}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+            <Layers className="h-3 w-3" />
+            Fusion
+          </span>
+          {sourceId > 0 && (
+            <span className="font-mono text-[10px] font-bold text-on-surface-variant">#{sourceId}</span>
+          )}
+          <h4 className="min-w-0 flex-1 truncate text-[13px] font-bold leading-tight text-on-surface" title={p.sourceTitle || ''}>
+            {p.sourceTitle || 'Ticket fusionné'}
+          </h4>
+        </div>
+
+        <p className="mt-1 text-[11px] leading-snug text-on-surface-variant">
+          {actor && (
+            <>Fusionné par <span className="font-semibold">{actor}</span> · </>
+          )}
+          {absolute}
+          {identity && (
+            <> · Demandeur d'origine : <span className="font-semibold">{identity}</span></>
+          )}
+        </p>
+
+        {(counts.followups || counts.messages || counts.attachments || counts.events) && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {counts.followups > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-on-surface-variant">
+                <MessageSquare className="h-3 w-3 opacity-70" />
+                {stat(counts.followups, 'commentaire', 'commentaires')}
+              </span>
+            )}
+            {counts.messages > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-on-surface-variant">
+                <Inbox className="h-3 w-3 opacity-70" />
+                {stat(counts.messages, 'email', 'emails')}
+              </span>
+            )}
+            {counts.attachments > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-on-surface-variant">
+                <Paperclip className="h-3 w-3 opacity-70" />
+                {stat(counts.attachments, 'pièce jointe', 'pièces jointes')}
+              </span>
+            )}
+            {counts.events > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-on-surface-variant">
+                <History className="h-3 w-3 opacity-70" />
+                {stat(counts.events, 'événement', 'événements')}
+              </span>
+            )}
+          </div>
+        )}
+
+        {Array.isArray(p.addedRequesterIds) && p.addedRequesterIds.length > 0 && (
+          <p className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+            <UserPlus className="h-3 w-3" />
+            {stat(p.addedRequesterIds.length, 'demandeur ajouté', 'demandeurs ajoutés')}
+          </p>
+        )}
+
+        {excerpt && (
+          <blockquote className="mt-2 line-clamp-3 rounded-lg border-l-2 border-indigo-400/60 bg-surface-container-lowest/70 px-2.5 py-1.5 text-[11px] italic leading-snug text-on-surface-variant">
+            « {excerpt} »
+          </blockquote>
+        )}
+      </div>
+    </RailRow>
+  );
+}
+
 /* ── Événement système ─────────────────────────────────────────────────── */
-function SystemRow({ item, time, dayShort }) {
+function SystemRow({ item, time, dayShort, origin }) {
   const type = item.data.type || '';
   const tone = TONES[toneOf(type)];
   const label = eventTitle(item.data);
@@ -516,6 +735,7 @@ function SystemRow({ item, time, dayShort }) {
       time={time}
       dayShort={dayShort}
       nodeClass={NODE[toneOf(type)]}
+      origin={origin}
       right={(
         <span
           title={absolute}
@@ -526,7 +746,10 @@ function SystemRow({ item, time, dayShort }) {
       )}
     >
       <div title={absolute}>
-        <h4 className="text-[13px] font-semibold leading-tight text-on-surface">{label}</h4>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h4 className="text-[13px] font-semibold leading-tight text-on-surface">{label}</h4>
+          <OriginPill origin={origin} />
+        </div>
         {(actor || detail) && (
           <p className="act-muted mt-1 text-[11px] leading-snug">
             {actor && (
@@ -576,7 +799,7 @@ function SystemRow({ item, time, dayShort }) {
 }
 
 /* ── Commentaire ───────────────────────────────────────────────────────── */
-function CommentRow({ item, time, dayShort, editing, badges, body, actions }) {
+function CommentRow({ item, time, dayShort, editing, badges, body, actions, origin }) {
   const f = item.data;
   const name = f.source === 'glpi' ? 'GLPI' : (f.author?.fullName || f.authorName || 'Système');
   const absolute = new Date(item.date).toLocaleString('fr-FR');
@@ -586,6 +809,7 @@ function CommentRow({ item, time, dayShort, editing, badges, body, actions }) {
       time={time}
       dayShort={dayShort}
       nodeClass="text-primary"
+      origin={origin}
       right={actions && (
         <span className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
           {actions}
@@ -594,6 +818,7 @@ function CommentRow({ item, time, dayShort, editing, badges, body, actions }) {
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h4 className="text-[13px] font-bold leading-tight text-on-surface" title={absolute}>{name}</h4>
+        <OriginPill origin={origin} />
         {badges}
         {f.updatedAt && (
           <span className="act-faint text-[10px]" title={`Modifié le ${new Date(f.updatedAt).toLocaleString('fr-FR')}`}>
@@ -607,7 +832,7 @@ function CommentRow({ item, time, dayShort, editing, badges, body, actions }) {
 }
 
 /* ── Email : pilule « Voir / Replier » à droite ────────────────────────── */
-function EmailRow({ item, time, dayShort, expanded, onToggle, preview, body }) {
+function EmailRow({ item, time, dayShort, expanded, onToggle, preview, body, origin }) {
   const m = item.data;
   const inbound = m.direction === 'INBOUND';
   const absolute = new Date(item.date).toLocaleString('fr-FR');
@@ -617,6 +842,7 @@ function EmailRow({ item, time, dayShort, expanded, onToggle, preview, body }) {
       time={time}
       dayShort={dayShort}
       nodeClass={inbound ? 'text-blue-500 dark:text-blue-400' : 'text-emerald-500 dark:text-emerald-400'}
+      origin={origin}
       right={(
         <button
           type="button"
@@ -642,6 +868,7 @@ function EmailRow({ item, time, dayShort, expanded, onToggle, preview, body }) {
         >
           {inbound ? 'Reçu' : 'Envoyé'}
         </span>
+        <OriginPill origin={origin} />
         <h4 className="min-w-0 flex-1 truncate text-[13px] font-bold leading-tight text-on-surface" title={m.subject}>
           {m.subject || 'Sans objet'}
         </h4>
