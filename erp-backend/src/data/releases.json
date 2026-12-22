@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.30.3",
+  "currentVersion": "1.30.4",
   "releases": [
+    {
+      "version": "1.30.4",
+      "date": "2026-12-22",
+      "title": "Fusion de tickets : les demandeurs des tickets sources sont conservés",
+      "summary": "Lorsqu'un ticket est fusionné dans un autre, les demandeurs des tickets sources sont désormais reportés sur le ticket cible. Le demandeur principal de la cible reste inchangé et les doublons sont automatiquement écartés.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "La fusion ne perd plus les demandeurs des tickets absorbés : chaque demandeur est ajouté à la liste des demandeurs du ticket cible et conserve donc l'accès au suivi de sa demande."
+        },
+        {
+          "type": "improve",
+          "text": "Le demandeur principal du ticket cible reste le demandeur principal après la fusion ; les autres demandeurs sont ajoutés à la suite, sans doublon lorsqu'une même personne figure sur plusieurs tickets."
+        },
+        {
+          "type": "improve",
+          "text": "Les tickets historiques qui n'avaient que les champs demandeur principal/secondaire sont également pris en compte lors de la fusion."
+        }
+      ]
+    },
     {
       "version": "1.30.3",
       "date": "2026-12-22",

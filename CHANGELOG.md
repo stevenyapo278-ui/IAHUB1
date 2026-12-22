@@ -3,6 +3,21 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.30.4 — 2026-12-22
+
+**Fusion de tickets : les demandeurs des tickets sources sont conservés**
+
+Lorsqu'un ticket est fusionné dans un autre, les demandeurs des tickets sources sont désormais reportés sur le ticket cible. Le demandeur principal de la cible reste inchangé et les doublons sont automatiquement écartés.
+
+### Améliorations
+
+- Le demandeur principal du ticket cible reste le demandeur principal après la fusion ; les autres demandeurs sont ajoutés à la suite, sans doublon lorsqu'une même personne figure sur plusieurs tickets.
+- Les tickets historiques qui n'avaient que les champs demandeur principal/secondaire sont également pris en compte lors de la fusion.
+
+### Corrections
+
+- La fusion ne perd plus les demandeurs des tickets absorbés : chaque demandeur est ajouté à la liste des demandeurs du ticket cible et conserve donc l'accès au suivi de sa demande.
+
 ## 1.30.3 — 2026-12-22
 
 **Validation hiérarchique et emails de ticket regroupés dans un même fil Outlook**

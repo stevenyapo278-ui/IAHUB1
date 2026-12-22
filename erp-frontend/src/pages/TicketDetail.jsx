@@ -1889,7 +1889,10 @@ export default function TicketDetail() {
     setMerging(true);
     try {
       const { data } = await api.post(`/tickets/${id}/merge`, { sourceTicketIds: mergeSelected });
-      toast.success(`${data.merged} ticket(s) fusionné(s) dans #${id} (${data.movedItems} élément(s) déplacé(s))`);
+      const requesterSuffix = data.requesters?.length
+        ? `, ${data.requesters.length} demandeur(s) ajouté(s)`
+        : '';
+      toast.success(`${data.merged} ticket(s) fusionné(s) dans #${id} (${data.movedItems} élément(s) déplacé(s)${requesterSuffix})`);
       setMergeModalOpen(false);
       setMergeSelected([]);
       setMergeSearch('');
@@ -5063,8 +5066,9 @@ export default function TicketDetail() {
             </div>
 
             <p className="text-[11px] text-on-surface-variant leading-relaxed">
-              Les commentaires, emails, pièces jointes et observateurs des tickets sélectionnés seront
-              déplacés vers #{id}, puis les tickets sources seront supprimés. <b>Action irréversible.</b>
+              Les commentaires, emails, pièces jointes, demandeurs et observateurs des tickets sélectionnés
+              seront reportés sur #{id}, puis les tickets sources seront supprimés. Le demandeur principal
+              de #{id} reste inchangé. <b>Action irréversible.</b>
             </p>
 
             <div className="relative">
