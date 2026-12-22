@@ -455,6 +455,12 @@ model Ticket {
 
   // Identifiants de conversation Outlook pour le rattachement automatique
   outlookConversationId String?
+  // Ancre du fil email du ticket : références du premier message sortant (Graph
+  // ou SMTP) utilisées pour envoyer les notifications suivantes en réponse dans
+  // la même conversation, même si le ticket n'a aucun e-mail entrant.
+  threadOutlookMessageId  String?
+  threadInternetMessageId String?
+  threadConversationId    String?
   lastUserReplyAt       DateTime?
   reminderSentAt        DateTime?
   reminderCount         Int                         @default(0)

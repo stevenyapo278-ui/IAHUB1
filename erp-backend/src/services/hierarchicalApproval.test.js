@@ -59,6 +59,8 @@ describe('sendManagerApprovalEmail', () => {
     expect(arg.to).toBe('boss@x.ci');
     expect(arg.cc).toEqual(['copie@x.ci']);
     expect(arg.saveAsMessage).toBe(false);
+    // ticketId : le premier e-mail du processus pose (ou rejoint) le fil du ticket
+    expect(arg.ticketId).toBe(42);
     expect(arg.subject).toContain('#42');
     expect(arg.subject).toContain('[Validation]');
     expect(arg.subject).toContain(`Réf: ${replyRefOf(RECORD)}`);
@@ -141,6 +143,7 @@ describe('decideApproval — approbation', () => {
     const mail = sendEmail.mock.calls[sendEmail.mock.calls.length - 1][0];
     expect(mail.to).toBe('dem@x.ci');
     expect(mail.cc).toEqual(['boss@x.ci', 'copie@x.ci']);
+    expect(mail.ticketId).toBe(42);
     expect(mail.subject).toContain('validée');
   });
 
@@ -231,6 +234,7 @@ describe('notification de l\'équipe', () => {
     const teamMail = sendEmail.mock.calls.find(([arg]) => Array.isArray(arg.to) && arg.to.includes('team@x.ci'));
     expect(teamMail).toBeTruthy();
     expect(teamMail[0].to).toEqual(['team@x.ci', 'other@x.ci']);
+    expect(teamMail[0].ticketId).toBe(42);
     expect(teamMail[0].subject).toContain('[Validation]');
     expect(teamMail[0].subject).toContain('refusée');
   });

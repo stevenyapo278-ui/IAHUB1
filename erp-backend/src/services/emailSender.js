@@ -260,15 +260,60 @@ async function resolveThreadReference(ticketId) {
       orderBy: { timestamp: 'desc' },
       select: { outlookMessageId: true, conversationId: true, internetMessageId: true },
     });
-    if (!lastInbound?.outlookMessageId) return null;
+    if (lastInbound?.outlookMessageId) {
+      return {
+        inReplyToGraphMessageId: lastInbound.outlookMessageId,
+        conversationId: lastInbound.conversationId || null,
+        inReplyTo: lastInbound.internetMessageId || null,
+      };
+    }
+    // Aucun message entrant (ticket créé à la main, via formulaire/portail ou
+    // chatbot) : on s'appuie sur l'ancre du premier e-mail sortant du ticket pour
+    // que les notifications suivantes restent dans la même conversation Outlook.
+    if (typeof prisma.ticket?.findUnique !== 'function') return null;
+    const ticket = await prisma.ticket.findUnique({
+      where: { id: ticketId },
+      select: {
+        threadOutlookMessageId: true,
+        threadInternetMessageId: true,
+        threadConversationId: true,
+      },
+    });
+    if (!ticket?.threadOutlookMessageId && !ticket?.threadInternetMessageId) return null;
     return {
-      inReplyToGraphMessageId: lastInbound.outlookMessageId,
-      conversationId: lastInbound.conversationId || null,
-      inReplyTo: lastInbound.internetMessageId || null,
+      inReplyToGraphMessageId: ticket.threadOutlookMessageId || null,
+      conversationId: ticket.threadConversationId || null,
+      inReplyTo: ticket.threadInternetMessageId || null,
     };
   } catch (err) {
     console.warn(`[emailSender] Résolution du fil du ticket ${ticketId} échouée : ${err.message}`);
     return null;
+  }
+}
+
+// Mémorise le premier e-mail sortant du ticket comme ancre de son fil de
+// conversation. Best-effort : une panne de mise à jour ne doit jamais faire
+// échouer un e-mail déjà parti. `updateMany` avec condition sur le champ
+// manquant évite d'écraser une ancre déjà posée (ou de la déplacer à chaque envoi).
+async function rememberTicketThread(ticketId, { outlookMessageId = null, internetMessageId = null, conversationId = null } = {}) {
+  if (!ticketId) return;
+  const hasGraphAnchor = Boolean(outlookMessageId);
+  if (!hasGraphAnchor && !internetMessageId) return;
+  if (typeof prisma.ticket?.updateMany !== 'function') return;
+  try {
+    const where = hasGraphAnchor
+      ? { id: ticketId, threadOutlookMessageId: null }
+      : { id: ticketId, threadInternetMessageId: null };
+    const data = hasGraphAnchor
+      ? {
+          threadOutlookMessageId: outlookMessageId,
+          ...(internetMessageId ? { threadInternetMessageId: internetMessageId } : {}),
+          ...(conversationId ? { threadConversationId: conversationId } : {}),
+        }
+      : { threadInternetMessageId: internetMessageId };
+    await prisma.ticket.updateMany({ where, data });
+  } catch (err) {
+    console.warn(`[emailSender] Mémorisation du fil email du ticket ${ticketId} échouée : ${err.message}`);
   }
 }
 
@@ -352,6 +397,19 @@ async function buildReplyDraft(account, { sourceMessageId, subject, bodyHtml, to
 }
 
 async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo = null, conversationId = null, inReplyToGraphMessageId = null, saveAsMessage = true, attachments = [] }) {
+  // Sans référence explicite, un e-mail lié à un ticket rejoint automatiquement
+  // le fil du ticket : dernier message entrant (fil d'origine) ou, si le ticket
+  // n'a aucun e-mail entrant, l'ancre de son premier e-mail sortant. C'est ce
+  // qui regroupe dans une même conversation Outlook la validation hiérarchique,
+  // sa décision, les notifications d'équipe et les autres alertes du ticket.
+  if (ticketId && !inReplyToGraphMessageId && !inReplyTo) {
+    const resolvedThread = await resolveThreadReference(ticketId);
+    if (resolvedThread) {
+      inReplyToGraphMessageId = resolvedThread.inReplyToGraphMessageId || null;
+      conversationId = conversationId || resolvedThread.conversationId || null;
+      inReplyTo = resolvedThread.inReplyTo || null;
+    }
+  }
   const account = await resolveSendAccount({ ticketId, inReplyToGraphMessageId });
   if (!account) throw new Error('Aucun compte email configuré pour l\'envoi (Outlook/M365 ou SMTP)');
   const isOutlook = account.provider === 'OUTLOOK';
@@ -402,6 +460,7 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     const smtpTo = toFiltered.length > 0 ? toFiltered : toList;
     const ccList = (cc || []).filter((addr) => addr && String(addr).toLowerCase().trim() !== senderAddress);
     const info = await sendEmailViaSmtp({ to: smtpTo, cc: ccList, subject, bodyHtml: effectiveBodyHtml, account, logoAttachments, attachments, inReplyTo });
+    await rememberTicketThread(ticketId, { internetMessageId: info?.messageId || null });
     if (saveAsMessage && ticketId) {
       const sender = account.emailAddress || account.username;
       // Récupérer le statut actuel du ticket pour le suivi
@@ -546,6 +605,12 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
   // repartait en 404, donc dans une nouvelle conversation.
   const sentItem = await resolveSentMessageId(sendingAccount, draft.internetMessageId);
   const sentMessageId = sentItem?.id || null;
+  const finalConversationId = sentItem?.conversationId || draft.conversationId || conversationId || null;
+  await rememberTicketThread(ticketId, {
+    outlookMessageId: sentMessageId,
+    internetMessageId: draft.internetMessageId || null,
+    conversationId: finalConversationId,
+  });
 
   if (saveAsMessage && ticketId) {
     // Récupérer le statut actuel du ticket pour le suivi
@@ -593,7 +658,7 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     provider: 'OUTLOOK',
     internetMessageId: draft.internetMessageId || null,
     outlookMessageId: sentMessageId,
-    conversationId: sentItem?.conversationId || draft.conversationId || conversationId || null,
+    conversationId: finalConversationId,
   };
 }
 
@@ -1336,12 +1401,12 @@ ${buildActionLink(approvalLink, 'Relire et valider la réponse')}
   });
 }
 
-async function sendDraftPendingReminderEmail({ recipientEmail, recipientName, draftId, draftSubject, draftRecipientEmail, draftContent, minutesWaiting, approvalToken }) {
+async function sendDraftPendingReminderEmail({ recipientEmail, recipientName, draftId, draftSubject, draftRecipientEmail, draftContent, minutesWaiting, approvalToken, ticketId = null }) {
   const frontendUrl = resolveFrontendUrl(await getSystemSettings());
   const approvalLink = `${frontendUrl}/approve/${approvalToken}`;
   const subject = `[Relance] Réponse IA en attente de validation depuis ${minutesWaiting} min`;
   const bodyHtml = buildDraftPendingReminderHtml({ recipientName, draftSubject, draftRecipientEmail, draftContent, minutesWaiting, approvalLink });
-  return sendEmail({ to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
+  return sendEmail({ ticketId, to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
 }
 
 // ── Template : Réinitialisation de mot de passe ──────────────────────────────
@@ -1412,7 +1477,7 @@ async function sendHotlineApprovalReminderEmail({ recipientEmail, recipientName,
   const signature = await getEmailSignature();
   const bodyHtml = buildHotlineApprovalReminderHtml({ recipientName, ticketId, ticketTitle, priority, category, requesterName, reminderCount, minutesWaiting, signature, ticketLink });
 
-  return sendEmail({ to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
+  return sendEmail({ ticketId, to: recipientEmail, subject, bodyHtml, saveAsMessage: false });
 }
 
 // ── Notifications demandeur : Approbation & Résolution ──────────────────────

@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.30.3 — 2026-12-22
+
+**Validation hiérarchique et emails de ticket regroupés dans un même fil Outlook**
+
+Tous les emails liés à un ticket — demande de validation hiérarchique, décision au demandeur, notification à l'équipe et alertes de suivi — partent désormais dans la même conversation Outlook, y compris pour les tickets créés par formulaire ou portail sans email entrant.
+
+### Améliorations
+
+- Pour les tickets créés manuellement, par formulaire ou via le portail (sans email entrant), le premier email envoyé sert d'ancre au fil de conversation et les envois suivants le réutilisent.
+- Le regroupement fonctionne avec Outlook/Microsoft Graph (createReply) comme avec les comptes SMTP (en-têtes In-Reply-To et References), sans modifier les destinataires ni le contenu des emails.
+
+### Corrections
+
+- La demande de validation envoyée au supérieur, la notification de décision au demandeur et le récapitulatif destiné à l'équipe ne créent plus des conversations séparées : ils s'enchaînent en réponse dans le fil du ticket.
+- Les autres notifications liées à un ticket (assignation, dépassement SLA, échéance, escalade, réouverture, mention dans un suivi, relance Hotline ou relance de brouillon) rejoignent elles aussi la conversation existante au lieu d'en ouvrir une nouvelle.
+
 ## 1.30.2 — 2026-12-21
 
 **Tickets fermés : plus aucune réouverture automatique sur une réponse**

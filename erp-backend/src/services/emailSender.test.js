@@ -1,6 +1,6 @@
 jest.mock('../prismaClient', () => ({
   emailAccount: { findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
-  ticket: { findUnique: jest.fn() },
+  ticket: { findUnique: jest.fn(), updateMany: jest.fn() },
   ticketMessage: { findFirst: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
 }));
 jest.mock('../utils/graphClient', () => ({ graphFetch: jest.fn() }));
@@ -679,5 +679,168 @@ describe('notifications demandeur — dans le fil du ticket', () => {
     expect(graphFetch.mock.calls.some(([, p]) => String(p).includes('/createReply'))).toBe(false);
     const createCall = graphFetch.mock.calls.find(([, p, o]) => String(p) === '/me/messages' && o?.method === 'POST');
     expect(createCall).toBeTruthy();
+  });
+});
+
+describe('sendEmail — ancrage de fil d\'un ticket sans message entrant', () => {
+  const account = { id: 1, provider: 'OUTLOOK', emailAddress: 'support@prosuma.ci', refreshToken: 'r', isActive: true };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.emailAccount.findFirst.mockResolvedValue(account);
+    prisma.emailAccount.findUnique.mockResolvedValue(null);
+    prisma.emailAccount.findMany.mockResolvedValue([]);
+    prisma.ticketMessage.findFirst.mockResolvedValue(null);
+    prisma.ticketMessage.create.mockResolvedValue({ id: 1 });
+    prisma.ticket.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it('pose l\'ancre du premier message sortant puis répond dans ce fil aux notifications suivantes', async () => {
+    const ticketState = {
+      id: 77, status: 'OPEN', title: 'Formulaire',
+      threadOutlookMessageId: null, threadInternetMessageId: null, threadConversationId: null,
+    };
+    prisma.ticket.findUnique.mockImplementation(async ({ select } = {}) => {
+      if (select && ('threadOutlookMessageId' in select || 'threadInternetMessageId' in select)) {
+        return { ...ticketState };
+      }
+      return { status: ticketState.status, title: ticketState.title };
+    });
+    prisma.ticket.updateMany.mockImplementation(async ({ where, data }) => {
+      if (where.id !== ticketState.id) return { count: 0 };
+      if ('threadOutlookMessageId' in where && where.threadOutlookMessageId === null && ticketState.threadOutlookMessageId !== null) {
+        return { count: 0 };
+      }
+      if ('threadInternetMessageId' in where && where.threadInternetMessageId === null && ticketState.threadInternetMessageId !== null) {
+        return { count: 0 };
+      }
+      Object.assign(ticketState, data);
+      return { count: 1 };
+    });
+
+    let newMessageCount = 0;
+    graphFetch.mockImplementation(async (_account, path, opts = {}) => {
+      const p = String(path);
+      if (p === '/me/messages' && opts.method === 'POST') {
+        newMessageCount += 1;
+        return { id: 'draft-new-1', internetMessageId: '<new1@support>' };
+      }
+      if (p.includes('/createReply')) {
+        return { id: 'draft-reply-1', conversationId: 'conv-1', internetMessageId: '<reply1@support>' };
+      }
+      if (p.includes('/sentitems/messages')) {
+        const decoded = decodeURIComponent(p);
+        if (decoded.includes('<new1@support>')) return { value: [{ id: 'AAQk-anchor', conversationId: 'conv-1' }] };
+        return { value: [{ id: 'AAQk-reply', conversationId: 'conv-1' }] };
+      }
+      return {};
+    });
+
+    await sendTicketStatusNotification({
+      ticketId: 77, ticketTitle: 'Formulaire', status: 'OPEN', priority: 'P3',
+      recipientEmail: 'dem@x.ci', recipientName: 'Awa',
+    });
+
+    expect(newMessageCount).toBe(1);
+    expect(prisma.ticket.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 77, threadOutlookMessageId: null },
+      data: expect.objectContaining({
+        threadOutlookMessageId: 'AAQk-anchor',
+        threadInternetMessageId: '<new1@support>',
+        threadConversationId: 'conv-1',
+      }),
+    }));
+    expect(ticketState.threadOutlookMessageId).toBe('AAQk-anchor');
+
+    await sendTicketStatusNotification({
+      ticketId: 77, ticketTitle: 'Formulaire', status: 'SOLVED', priority: 'P3',
+      recipientEmail: 'dem@x.ci', recipientName: 'Awa',
+    });
+
+    // Le second envoi reste dans la conversation : un seul message neuf au total.
+    expect(newMessageCount).toBe(1);
+    const replyCall = graphFetch.mock.calls.find(([, p]) => String(p) === '/me/messages/AAQk-anchor/createReply');
+    expect(replyCall).toBeTruthy();
+    const patches = graphFetch.mock.calls.filter(([, p, o]) => String(p) === '/me/messages/draft-reply-1' && o?.method === 'PATCH');
+    expect(JSON.parse(patches[patches.length - 1][2].body).subject).toMatch(/^RE: \[Ticket #77\]/);
+    expect(ticketState.threadOutlookMessageId).toBe('AAQk-anchor');
+  });
+
+  it('en SMTP, pose le Message-ID comme ancre et le réutilise en In-Reply-To/References', async () => {
+    const smtpAccount = {
+      id: 3, provider: 'IMAP_SMTP', label: 'SMTP', emailAddress: 'smtp@prosuma.ci',
+      username: 'smtp@prosuma.ci', password: 'x', smtpHost: 'mail.prosuma.ci', smtpPort: 587, isActive: true,
+    };
+    const ticketState = {
+      id: 78, status: 'OPEN', title: 'Portail',
+      threadOutlookMessageId: null, threadInternetMessageId: null, threadConversationId: null,
+    };
+    prisma.emailAccount.findFirst.mockResolvedValue(smtpAccount);
+    prisma.ticket.findUnique.mockImplementation(async ({ select } = {}) => {
+      if (select && ('threadOutlookMessageId' in select || 'threadInternetMessageId' in select)) {
+        return { ...ticketState };
+      }
+      return { status: ticketState.status, title: ticketState.title };
+    });
+    prisma.ticket.updateMany.mockImplementation(async ({ where, data }) => {
+      if (where.id !== ticketState.id) return { count: 0 };
+      if ('threadInternetMessageId' in where && where.threadInternetMessageId === null && ticketState.threadInternetMessageId !== null) {
+        return { count: 0 };
+      }
+      Object.assign(ticketState, data);
+      return { count: 1 };
+    });
+    const sendMail = jest.fn()
+      .mockResolvedValueOnce({ messageId: '<root@smtp.local>' })
+      .mockResolvedValueOnce({ messageId: '<second@smtp.local>' });
+    nodemailer.createTransport.mockReturnValue({ sendMail, verify: jest.fn() });
+
+    await sendTicketStatusNotification({
+      ticketId: 78, ticketTitle: 'Portail', status: 'OPEN', priority: 'P3',
+      recipientEmail: 'dem@x.ci', recipientName: 'Awa',
+    });
+    expect(ticketState.threadInternetMessageId).toBe('<root@smtp.local>');
+    expect(prisma.ticket.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 78, threadInternetMessageId: null },
+      data: { threadInternetMessageId: '<root@smtp.local>' },
+    }));
+
+    await sendTicketStatusNotification({
+      ticketId: 78, ticketTitle: 'Portail', status: 'SOLVED', priority: 'P3',
+      recipientEmail: 'dem@x.ci', recipientName: 'Awa',
+    });
+    expect(graphFetch).not.toHaveBeenCalled();
+    expect(sendMail.mock.calls[1][0]).toMatchObject({
+      subject: expect.stringMatching(/^RE: \[Ticket #78\]/),
+      inReplyTo: '<root@smtp.local>',
+      references: '<root@smtp.local>',
+    });
+    // L'ancre historique n'est jamais déplacée par les envois suivants.
+    expect(ticketState.threadInternetMessageId).toBe('<root@smtp.local>');
+  });
+
+  it('un ticket avec email entrant rejoint son fil même pour un envoi direct sans référence', async () => {
+    prisma.ticketMessage.findFirst.mockResolvedValue({
+      emailAccountId: account.id,
+      outlookMessageId: 'AAQk-in',
+      conversationId: 'conv-1',
+      internetMessageId: '<in@ex.com>',
+    });
+    prisma.emailAccount.findUnique.mockResolvedValue(account);
+    prisma.ticket.findUnique.mockResolvedValue({ status: 'OPEN', title: 'T' });
+    graphFetch.mockImplementation(async (_account, path) => {
+      if (String(path).includes('/createReply')) return { id: 'draft-reply', conversationId: 'conv-1', internetMessageId: '<reply@x>' };
+      if (String(path).includes('/sentitems/messages')) return { value: [{ id: 'AAQk-reply', conversationId: 'conv-1' }] };
+      return {};
+    });
+
+    const { sendEmail } = require('./emailSender');
+    await sendEmail({
+      ticketId: 42, to: 'tech@x.ci', subject: '[SLA] Dépassement',
+      bodyHtml: '<p>x</p>', saveAsMessage: false,
+    });
+
+    expect(graphFetch.mock.calls.find(([, p]) => String(p) === '/me/messages/AAQk-in/createReply')).toBeTruthy();
+    expect(graphFetch.mock.calls.some(([, p, o]) => String(p) === '/me/messages' && o?.method === 'POST')).toBe(false);
   });
 });

@@ -55,6 +55,7 @@ async function runDraftReminderScheduler() {
       try {
         const { id: approvalTokenId, token: approvalToken } = await createApprovalToken(draft.id);
         const sentMessage = await sendDraftPendingReminderEmail({
+          ticketId: draft.ticketId || null,
           recipientEmail: recipient.email,
           recipientName: recipient.fullName,
           draftId: draft.id,

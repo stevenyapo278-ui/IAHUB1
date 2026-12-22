@@ -167,7 +167,10 @@ async function sendManagerApprovalEmail({ ticket, approval, requesterName }) {
     headerSubtitle: `Ticket #${ticket.id}`,
     children,
   });
-  const sent = await sendEmail({ to: approval.managerEmail, cc: finalCc, subject, bodyHtml, saveAsMessage: false });
+  // ticketId : le premier e-mail du ticket pose son ancre de fil (ou rejoint son
+  // fil entrant s'il existe) ; décision demandeur et notification équipe suivront
+  // ensuite dans la même conversation Outlook.
+  const sent = await sendEmail({ ticketId: ticket.id, to: approval.managerEmail, cc: finalCc, subject, bodyHtml, saveAsMessage: false });
   // Références du fil de ce premier e-mail : la notification de décision partira
   // en réponse dans la même conversation (Graph createReply ou In-Reply-To/References
   // en SMTP). Un envoi sans références (ex. mock, SMTP sans Message-ID) laisse à null.
@@ -289,12 +292,14 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
       children,
     });
     sendEmail({
+      ticketId,
       to: requesterEmail,
       cc: ccList,
       subject,
       bodyHtml,
       saveAsMessage: false,
-      // Fil du premier e-mail de validation (null si inconnu : message neuf)
+      // Fil du premier e-mail de validation (null si inconnu : repli sur l'ancre
+      // du ticket dans sendEmail, sinon message neuf)
       inReplyToGraphMessageId: record.threadOutlookMessageId || null,
       conversationId: record.threadConversationId || null,
       inReplyTo: record.threadInternetMessageId || null,
@@ -337,7 +342,7 @@ async function decideApproval({ record, decision, comment, actorEmail }) {
         headerSubtitle: `Ticket #${ticketId}`,
         children,
       });
-      sendEmail({ to: team, subject, bodyHtml, saveAsMessage: false })
+      sendEmail({ ticketId, to: team, subject, bodyHtml, saveAsMessage: false })
         .catch((err) => console.error(`[hierarchicalApproval] Échec email équipe (ticket ${ticketId}):`, err.message));
     }
   } catch (err) {
