@@ -8,7 +8,7 @@ const { authenticateApiKey, requireApiScope, isApiKeyRequest } = require('../mid
 const { requirePermission, hasPermission } = require('../middleware/permissions');
 const { notifyMajorIncidentResolved, sendTicketStatusNotification, sendResolvedNotificationEmail, sendTicketCreationNotification, sendAcknowledgement, sendAssignmentNotificationEmail, sendEmail } = require('../services/emailSender');
 const { approveTicket } = require('../services/ticketApproval');
-const { isRequesterOnly, buildTicketWhereClause } = require('../services/ticketQueryService');
+const { isRequesterOnly, buildTicketWhereClause, ticketStatusMetadata, buildTicketCursorWhere, formatTicketCursor, TICKET_STATUS_CODES } = require('../services/ticketQueryService');
 const {
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
@@ -17,6 +17,9 @@ const {
   needsRecentMessages,
   attachReopeningInfo,
   attachInterventionReports,
+  ticketDescriptionText,
+  shortDescriptionText,
+  formatMailCell,
   MAIL_COLUMN_KEYS,
 } = require('../services/ticketReportService');
 const { autoAssignTechnician } = require('../services/ticketAutoAssign');
@@ -27,6 +30,7 @@ const { recordDecision } = require('../services/senderReputation');
 const { applySla, recordFirstResponse } = require('../services/slaService');
 const { escalateTicket } = require('../services/escalationService');
 const { mergeTickets } = require('../services/ticketMergeService');
+const { touchTicket } = require('../services/ticketTouch');
 const { normalizeLinkType, normalizeLinkEndpoints, normalizeParentChildType, resolveChildrenIds } = require('../utils/ticketLinks');
 const { formatTicketTitle, UNDETERMINED } = require('../utils/ticketTitle');
 const { resolveLocationFromRequesterLinks } = require('../services/locationDetector');
@@ -358,40 +362,77 @@ router.get('/search-suggestions', async (req, res) => {
   return res.json({ items: rows.map((r) => ({ type: 'ticket', ...r })) });
 });
 
-// List tickets (with optional filters + pagination + sorting)
-// Également le point d'entrée lecture seule des comptes API (scope tickets.read) : la
-// réponse est la même que pour le navigateur (items, total, pages, stats), sans écriture.
+// Champs additionnels de la liste JSON, demandés via `columns=` ou `fields=`.
+// Les alias historiques de l'export (description_courte, dernier_mail…) et les
+// noms camelCase sont acceptés indifféremment.
+function parseListRequestedFields(req) {
+  const rawValues = [req.query.columns, req.query.fields]
+    .filter((v) => v !== undefined && v !== null)
+    .flatMap((v) => String(v).split(','))
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean);
+  const requested = new Set(rawValues);
+  const wantsAll = requested.has('all') || requested.has('*');
+  const wantsDescription = wantsAll || requested.has('description') || requested.has('content');
+  const wantsShortDescription = wantsAll || [
+    'description_courte', 'descriptioncourte', 'short_description', 'shortdescription',
+  ].some((key) => requested.has(key));
+  const wantsMail = (wantsAll || [
+    ...MAIL_COLUMN_KEYS.map((key) => key.toLowerCase()),
+    'lastmail', 'last_mail', 'lastmailmessage', 'recent_messages', 'recentmessages', 'messages',
+  ].some((key) => requested.has(key)));
+  return { wantsDescription, wantsShortDescription, wantsMail };
+}
+
+// Liste JSON (filtres + pagination + tri) — également point d'entrée lecture
+// seule des comptes API (scope tickets.read).
 router.get('/', requireApiScope('tickets.read'), async (req, res) => {
-  const { limit, page, sortBy, sortOrder } = req.query;
+  const { limit, page, sortBy, sortOrder, after, cursor } = req.query;
 
   const pageNum = Math.max(1, parseInt(page) || 1);
   const pageSize = Math.min(500, Math.max(1, parseInt(limit) || 50));
-  const skip = (pageNum - 1) * pageSize;
+  const effectiveSortBy = sortBy || 'createdAt';
+  const sortDirection = sortOrder === 'asc' ? 'asc' : 'desc';
 
-  const where = buildTicketWhereClause(req.user, req.query);
+  const filterWhere = buildTicketWhereClause(req.user, req.query);
 
-  // Tri dynamique
-  let orderBy = { createdAt: 'desc' };
+  // Pagination stable : tri secondaire par id et curseur `after=<date ISO>,<id>`
+  // (ou `after=<id>` pour sortBy=id). Le curseur ignore `page` et reprend après
+  // le dernier élément renvoyé, sans doublon ni saut si un ticket est modifié.
+  const afterToken = after || cursor;
+  let where = filterWhere;
+  if (afterToken) {
+    try {
+      const cursorWhere = buildTicketCursorWhere(afterToken, effectiveSortBy, sortDirection);
+      where = cursorWhere ? { AND: [filterWhere, cursorWhere] } : filterWhere;
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+  const skip = afterToken ? 0 : (pageNum - 1) * pageSize;
+
+  // Tri dynamique, toujours complété par l'id pour un ordre total déterministe.
+  let orderBy = [{ createdAt: sortDirection }, { id: sortDirection }];
   if (sortBy) {
-    const order = sortOrder === 'asc' ? 'asc' : 'desc';
-    if (sortBy === 'id') orderBy = { id: order };
-    else if (sortBy === 'createdAt') orderBy = { createdAt: order };
-    else if (sortBy === 'title') orderBy = { title: order };
-    else if (sortBy === 'priority') orderBy = { priority: order };
-    else if (sortBy === 'status') orderBy = { status: order };
-    else if (sortBy === 'assignedTo') orderBy = { assignedTo: { fullName: order } };
-    else if (sortBy === 'requester') orderBy = { requester: { fullName: order } };
-    else if (sortBy === 'updatedAt') orderBy = { updatedAt: order };
+    const order = sortDirection;
+    if (sortBy === 'id') orderBy = [{ id: order }];
+    else if (sortBy === 'createdAt') orderBy = [{ createdAt: order }, { id: order }];
+    else if (sortBy === 'title') orderBy = [{ title: order }, { id: order }];
+    else if (sortBy === 'priority') orderBy = [{ priority: order }, { id: order }];
+    else if (sortBy === 'status') orderBy = [{ status: order }, { id: order }];
+    else if (sortBy === 'assignedTo') orderBy = [{ assignedTo: { fullName: order } }, { id: order }];
+    else if (sortBy === 'requester') orderBy = [{ requester: { fullName: order } }, { id: order }];
+    else if (sortBy === 'updatedAt') orderBy = [{ updatedAt: order }, { id: order }];
   }
 
   // Stats calculées en une seule passe GROUP BY (status × priorité) au lieu de
   // 6 COUNT séparés — chaque COUNT re-scançait l'ensemble filtré (recherche
   // textuelle comprise) à chaque appel, et cet endpoint est pollé toutes les 15 s.
-  const [tickets, total, breakdown, aiCount, unassignedCount] = await Promise.all([
+  const [rawTickets, total, breakdown, aiCount, unassignedCount] = await Promise.all([
     prisma.ticket.findMany({
       where,
       skip,
-      take: pageSize,
+      take: pageSize + 1,
       include: {
         requester: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
         secondaryRequester: { select: { id: true, fullName: true, email: true, avatarUrl: true } },
@@ -403,11 +444,32 @@ router.get('/', requireApiScope('tickets.read'), async (req, res) => {
       },
       orderBy,
     }),
-    prisma.ticket.count({ where }),
-    prisma.ticket.groupBy({ where, by: ['status', 'priority'], _count: true }),
-    prisma.ticket.count({ where: { ...where, aiProcessed: true } }),
-    prisma.ticket.count({ where: { ...where, assignedToId: null } }),
+    prisma.ticket.count({ where: filterWhere }),
+    prisma.ticket.groupBy({ where: filterWhere, by: ['status', 'priority'], _count: true }),
+    prisma.ticket.count({ where: { ...filterWhere, aiProcessed: true } }),
+    prisma.ticket.count({ where: { ...filterWhere, assignedToId: null } }),
   ]);
+
+  const hasMore = rawTickets.length > pageSize;
+  const tickets = hasMore ? rawTickets.slice(0, pageSize) : rawTickets;
+
+  // Catégorie : racine + sous-catégorie + IDs stables + chemin complet.
+  await decorateCategoryPaths(tickets);
+
+  const { wantsDescription, wantsShortDescription, wantsMail } = parseListRequestedFields(req);
+  if (wantsShortDescription) {
+    for (const t of tickets) t.shortDescription = shortDescriptionText(t.content);
+  }
+  if (wantsDescription) {
+    for (const t of tickets) t.description = ticketDescriptionText(t.content);
+  }
+  if (wantsMail && tickets.length > 0) {
+    await attachRecentMessages(tickets);
+    for (const t of tickets) {
+      const recent = Array.isArray(t.recentMessages) ? t.recentMessages : [];
+      t.lastMail = formatMailCell(recent[0]);
+    }
+  }
 
   // Agrégation des compteurs de statut/priorité côté serveur (coût négligeable :
   // au plus ~6 statuts × 4 priorités lignes retournées par le GROUP BY).
@@ -441,8 +503,21 @@ router.get('/', requireApiScope('tickets.read'), async (req, res) => {
     }
   }
 
+  const cursorSortSupported = ['id', 'createdAt', 'updatedAt'].includes(effectiveSortBy);
+  const lastTicket = tickets[tickets.length - 1];
+  const nextCursor = hasMore && cursorSortSupported && lastTicket
+    ? formatTicketCursor(lastTicket, effectiveSortBy)
+    : null;
+
   return res.json({
-    items: tickets, total, page: pageNum, pages: Math.ceil(total / pageSize),
+    items: tickets,
+    total,
+    page: afterToken ? 1 : pageNum,
+    pages: Math.ceil(total / pageSize),
+    hasMore,
+    nextCursor,
+    ...ticketStatusMetadata(),
+    statusCodes: TICKET_STATUS_CODES,
     stats: {
       open: openCount,
       pending: pendingCount,
@@ -1625,6 +1700,7 @@ router.delete('/:id/attachments/:attachmentId', async (req, res) => {
     const { deleteAttachmentChunks } = require('../services/attachmentIndexer');
     await deleteAttachmentChunks(attachment.id).catch(() => {});
     await prisma.ticketAttachment.delete({ where: { id: attachment.id } });
+    await touchTicket(Number(req.params.id), prisma, req.user.sub);
     return res.json({ ok: true });
   } catch (err) {
     console.error('[ticket.routes] Erreur suppression pièce jointe:', err);
@@ -3116,6 +3192,7 @@ router.post('/:id/attachments', ticketAttachmentUpload.array('files', 10), async
     );
   }
 
+  await touchTicket(ticketId, prisma, req.user.sub);
   await logEvent(ticketId, 'FOLLOWUP_ADDED', req.user.email || String(req.user.sub), { attachmentCount: created.length }).catch(() => {});
   const updated = await prisma.ticket.findUnique({ where: { id: ticketId }, include: { attachments: { select: ATTACHMENT_LIST_SELECT } } });
   return res.json({ attachments: updated.attachments });
@@ -3241,6 +3318,10 @@ router.post('/:id/followups', followupUpload.array('images', 10), [body('content
     },
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
+
+  // Un suivi (privé ou public, avec ou sans première réponse) modifie le ticket :
+  // `updatedAt` doit avancer pour que la synchro incrémentale `updatedFrom` le voie.
+  await touchTicket(ticketId, prisma, req.user.sub);
 
   // Le temps de première réponse est fixé au premier suivi PUBLIC d'un technicien/hotline/admin.
   // Un suivi privé (note interne) reste invisible pour le demandeur : il ne compte pas.
@@ -3374,6 +3455,7 @@ router.patch('/:id/followups/:followupId/visibility', forbidTechnicianTicketEdit
     data: { isPrivate },
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
+  await touchTicket(ticketId, prisma, req.user.sub);
 
   try {
     await logEvent(ticketId, isPrivate ? 'FOLLOWUP_MADE_PRIVATE' : 'FOLLOWUP_MADE_PUBLIC', req.user.email || String(req.user.sub), {
@@ -3455,6 +3537,7 @@ router.patch('/:id/followups/:followupId', requirePermission('tickets.assign', [
 
   // Une image retirée du suivi ne doit plus apparaître dans « Pièces jointes »
   const cleanup = await cleanupOrphanFollowupImages(ticketId);
+  await touchTicket(ticketId, prisma, req.user.sub);
 
   try {
     // Qui a édité quoi : l'éditeur (acteur) peut être différent de l'auteur
@@ -3509,6 +3592,7 @@ router.delete('/:id/followups/:followupId', requirePermission('tickets.assign', 
 
   // Les images propres à ce suivi ne doivent plus figer dans « Pièces jointes »
   await cleanupOrphanFollowupImages(ticketId);
+  await touchTicket(ticketId, prisma, req.user.sub);
 
   try {
     // Qui a supprimé quoi : l'auteur du suivi supprimé + extrait du contenu
@@ -3736,7 +3820,7 @@ router.delete('/:id', forbidTechnicianTicketEdits, requireDeleteTicketPermission
       return res.status(400).json({ error: 'Ticket déjà dans la corbeille' });
     }
 
-    await prisma.ticket.update({ where: { id }, data: { deletedAt: new Date(), deletedById: req.user.sub } });
+    await prisma.ticket.update({ where: { id }, data: { deletedAt: new Date(), deletedById: req.user.sub, updatedAt: new Date() } });
     await logEvent(id, 'DELETED', req.user.email || 'SYSTEM');
     await auditLog('TICKET_SOFT_DELETED', { actor: req.user, targetType: 'Ticket', targetId: id, metadata: { ticketId: id } });
 
@@ -3762,7 +3846,7 @@ router.post('/:id/restore', forbidTechnicianTicketEdits, requireDeleteTicketPerm
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable' });
   if (!ticket.deletedAt) return res.status(400).json({ error: "Ce ticket n'est pas supprimé" });
 
-  await prisma.ticket.update({ where: { id }, data: { deletedAt: null, deletedById: null } });
+  await prisma.ticket.update({ where: { id }, data: { deletedAt: null, deletedById: null, updatedAt: new Date() } });
   await logEvent(id, 'RESTORED', req.user.email || 'SYSTEM');
   await auditLog('TICKET_RESTORED', { actor: req.user, targetType: 'Ticket', targetId: id, metadata: { ticketId: id } });
   return res.json({ ok: true, id });
@@ -3784,7 +3868,7 @@ router.post('/bulk-delete', forbidTechnicianTicketEdits, requireDeleteTicketPerm
   // Soft delete groupé — uniquement des tickets non déjà supprimés
   const result = await prisma.ticket.updateMany({
     where: { id: { in: ids }, deletedAt: null },
-    data: { deletedAt: new Date(), deletedById: req.user.sub },
+    data: { deletedAt: new Date(), deletedById: req.user.sub, updatedAt: new Date() },
   });
   // Rejeter les brouillons IA PENDING des tickets mis à la corbeille
   await prisma.aiEmailDraft.updateMany({
@@ -3808,7 +3892,7 @@ router.post('/bulk-restore', forbidTechnicianTicketEdits, requireDeleteTicketPer
 
   const result = await prisma.ticket.updateMany({
     where: { id: { in: ids }, deletedAt: { not: null } },
-    data: { deletedAt: null, deletedById: null },
+    data: { deletedAt: null, deletedById: null, updatedAt: new Date() },
   });
   for (const id of ids) {
     await logEvent(id, 'RESTORED', req.user.email || 'SYSTEM').catch(() => {});

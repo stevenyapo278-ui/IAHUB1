@@ -1,6 +1,38 @@
 {
-  "currentVersion": "1.31.0",
+  "currentVersion": "1.32.0",
   "releases": [
+    {
+      "version": "1.32.0",
+      "date": "2026-12-23",
+      "title": "API tickets : synchronisation incrémentale fiable et lecture enrichie",
+      "summary": "La liste JSON des tickets permet désormais à une application externe de ne relire que les tickets modifiés depuis un instant précis, avec une pagination stable par curseur, l’historique de la corbeille et les champs lisibles (catégorie hiérarchisée, description courte, dernier mail). Les suivis, emails, pièces jointes et fusions mettent désormais toujours à jour la date de modification du ticket.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "La liste JSON accepte les filtres `updatedFrom`/`updatedTo` sur la date de modification (précision à la seconde) et `dateField=updatedAt`, pour ne récupérer que les tickets changés depuis la dernière synchronisation."
+        },
+        {
+          "type": "feat",
+          "text": "La pagination devient stable avec un tri secondaire par identifiant et un curseur `after`/`nextCursor` : aucun ticket n’est sauté ni renvoyé en double lorsqu’un ticket est modifié en cours de parcours."
+        },
+        {
+          "type": "feat",
+          "text": "La liste expose la catégorie racine et la sous-catégorie séparément, avec leurs identifiants stables et le chemin complet, ainsi que la nomenclature des statuts (dont « En attente » = `PENDING`) et les groupes de statuts."
+        },
+        {
+          "type": "feat",
+          "text": "`columns=` ou `fields=` ajoute à la demande la description complète, la description courte et le dernier mail (avec les derniers messages du fil), lisibles directement sans passer par l’export CSV."
+        },
+        {
+          "type": "improve",
+          "text": "`includeDeleted=true` (ou `onlyDeleted=true`) permet de détecter les tickets passés à la corbeille ou restaurés, et `deletedAt` indique leur état."
+        },
+        {
+          "type": "fix",
+          "text": "La date de modification d’un ticket avance désormais aussi après l’ajout, la modification ou la suppression d’un suivi, un email entrant ou sortant, une pièce jointe ou une fusion de tickets."
+        }
+      ]
+    },
     {
       "version": "1.31.0",
       "date": "2026-12-22",

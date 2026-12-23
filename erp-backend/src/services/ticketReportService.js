@@ -430,7 +430,9 @@ async function buildCategoryPathResolver() {
   const cache = new Map();
 
   return function resolve(name) {
-    if (!name) return { root: '', sub: '' };
+    if (!name) {
+      return { root: '', sub: '', rootId: null, subId: null, leafId: null, path: [] };
+    }
     if (cache.has(name)) return cache.get(name);
 
     const chain = [];
@@ -441,25 +443,43 @@ async function buildCategoryPathResolver() {
       chain.unshift(current);
       current = current.parentId == null ? null : byId.get(Number(current.parentId));
     }
-    // Catégorie inconnue (renommée ou supprimée) : on garde le libellé brut en racine
+    // Catégorie inconnue (renommée ou supprimée) : on garde le libellé brut en
+    // racine, sans identifiants stables (ils n'existent plus).
     const res = chain.length === 0
-      ? { root: name, sub: '' }
-      : { root: chain[0].name, sub: chain.slice(1).map((c) => c.name).join(' > ') };
+      ? { root: name, sub: '', rootId: null, subId: null, leafId: null, path: [] }
+      : {
+          root: chain[0].name,
+          sub: chain.slice(1).map((c) => c.name).join(' > '),
+          rootId: chain[0].id ?? null,
+          // Sous-catégorie de premier niveau sous la racine (stable même si
+          // l'arbre comporte plus de deux niveaux ; `path` porte tout le chemin).
+          subId: chain.length > 1 ? (chain[1].id ?? null) : null,
+          leafId: chain[chain.length - 1].id ?? null,
+          path: chain.map((c) => ({ id: c.id ?? null, name: c.name })),
+        };
     cache.set(name, res);
     return res;
   };
 }
 
-// Ajoute t.categoryRoot / t.categorySub sur chaque ticket. Idempotent : on ne
-// recharge l'arbre des catégories que si un ticket n'a pas encore été traité.
+// Ajoute sur chaque ticket la hiérarchie de catégorie (libellés + IDs stables) :
+//   categoryRoot / categorySub  → mêmes colonnes que les exports CSV/XLSX
+//   categoryRootId / categorySubId / categoryId → identifiants de l'arbre
+//   categoryPath → [{ id, name }, …] de la racine vers la feuille
+// Idempotent : on ne recharge l'arbre des catégories que si un ticket n'a pas
+// encore été traité.
 async function decorateCategoryPaths(tickets) {
   if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
   if (tickets.every((t) => t.categoryRoot !== undefined)) return tickets;
   const resolve = await buildCategoryPathResolver();
   for (const t of tickets) {
-    const { root, sub } = resolve(t.category);
+    const { root, sub, rootId, subId, leafId, path } = resolve(t.category);
     t.categoryRoot = root;
     t.categorySub = sub;
+    t.categoryRootId = rootId;
+    t.categorySubId = subId;
+    t.categoryId = leafId;
+    t.categoryPath = path;
   }
   return tickets;
 }
@@ -1096,6 +1116,10 @@ module.exports = {
   decorateCategoryPaths,
   attachRecentMessages,
   needsRecentMessages,
+  ticketDescriptionText,
+  shortDescriptionText,
+  formatMailCell,
+  resolveExtraColumns,
   attachReopeningInfo,
   attachInterventionReports,
   computeReopeningInfo,

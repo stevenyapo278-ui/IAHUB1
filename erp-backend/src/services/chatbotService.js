@@ -6,6 +6,7 @@ const { sanitizeTicketHtml } = require('../utils/security');
 const { htmlToText } = require('../utils/htmlToText');
 const { recordFirstResponse, applySla } = require('./slaService');
 const { logEvent } = require('./ticketEvent');
+const { touchTicket } = require('./ticketTouch');
 const analyticsTools = require('./analyticsTools');
 const { searchEmailRag } = require('./emailRagService');
 const { previewReport, sendTicketReportEmail } = require('./ticketReportService');
@@ -3620,6 +3621,7 @@ async function addTicketFollowup(ticketId, content, isPrivate, user) {
     },
     include: { author: { select: { id: true, fullName: true, avatarUrl: true } } },
   });
+  await touchTicket(id, prisma, user.sub || user.id);
 
   // Seul un suivi public d'un technicien/hotline/admin compte comme première réponse.
   if (['ADMIN', 'TECHNICIAN', 'HOTLINE', 'SUPERADMIN'].includes(user.role) && !isPrivate) {

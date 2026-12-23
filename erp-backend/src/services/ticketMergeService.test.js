@@ -183,13 +183,12 @@ describe('mergeTickets — fusion de tickets sources dans une cible', () => {
     });
   });
 
-  it('ne connecte aucun observateur quand la source n\'en a pas', async () => {
+  it('ne connecte aucun observateur quand la source n\'en a pas et marque quand même la cible modifiée', async () => {
     const { tx, calls } = makeTx();
 
     await mergeTickets(1, [2], 'SYSTEM', tx);
 
-    expect(tx.ticket.update).not.toHaveBeenCalled();
-    expect(calls.updates).toEqual([]);
+    expect(calls.updates).toEqual([{ where: { id: 1 }, data: { updatedAt: expect.any(Date) } }]);
   });
 
   it('reporte les demandeurs des sources sur la cible en conservant le demandeur principal', async () => {
@@ -253,7 +252,7 @@ describe('mergeTickets — fusion de tickets sources dans une cible', () => {
     expect(result.requesters).toEqual([7, 8]);
   });
 
-  it('n\'écrit pas les demandeurs quand la cible les porte déjà tous', async () => {
+  it('n\'écrit pas les demandeurs quand la cible les porte déjà tous, mais rafraîchit updatedAt', async () => {
     const { tx, calls } = makeTx({
       1: { id: 1, title: 'Cible', requesterIds: [1, 2], requesterId: 1, secondaryRequesterId: 2, observers: [] },
       2: { id: 2, title: 'Source A', requesterIds: [2], requesterId: 2 },
@@ -261,7 +260,7 @@ describe('mergeTickets — fusion de tickets sources dans une cible', () => {
 
     const result = await mergeTickets(1, [2], 'SYSTEM', tx);
 
-    expect(tx.ticket.update).not.toHaveBeenCalled();
+    expect(calls.updates).toEqual([{ where: { id: 1 }, data: { updatedAt: expect.any(Date) } }]);
     expect(result.requesters).toEqual([]);
   });
 
@@ -355,8 +354,8 @@ describe('mergeTickets — fusion de tickets sources dans une cible', () => {
 
       await mergeTickets(1, [2], 'SYSTEM', tx);
 
-      expect(tx.ticket.update).not.toHaveBeenCalled();
-      expect(calls.updates).toEqual([]);
+      // Fil de la cible conservé intact ; la cible est seulement marquée modifiée.
+      expect(calls.updates).toEqual([{ where: { id: 1 }, data: { updatedAt: expect.any(Date) } }]);
     });
 
     it('complète uniquement les champs de fil manquants de la cible', async () => {

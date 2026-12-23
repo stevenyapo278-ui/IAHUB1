@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const prisma = require('../prismaClient');
+const { touchTicket } = require('./ticketTouch');
 const { fetchMessageAttachments } = require('./emailPoller');
 
 const { getActiveProviders, callProviderWithFallback } = require('./mailAnalyzer');
@@ -80,6 +81,7 @@ async function saveAttachmentLocally({ ticketId, filename, mimeType, contentByte
       localFilepath: filepath,
     },
   });
+  if (ticketId) await touchTicket(ticketId, prisma);
   // Extraction du texte + OCR Vision puis indexation RAG de la PJ (fire-and-forget) :
   // le contenu des fichiers joints devient interrogeable comme celui du mail.
   // require paresseux : évite un cycle d'imports au chargement du module.

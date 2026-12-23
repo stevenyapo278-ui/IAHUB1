@@ -6,6 +6,7 @@ const { runIdempotent } = require('./idempotency');
 const { graphFetch } = require('../utils/graphClient');
 const { getSystemSettings, resolveFrontendUrl } = require('./systemSettings');
 const { logEvent } = require('./ticketEvent');
+const { touchTicket } = require('./ticketTouch');
 const { generateEmailSummary } = require('./emailSummaryGenerator');
 const { indexTicketMessage } = require('./emailRagService');
 const { resolveTemplate } = require('./emailTemplates');
@@ -482,6 +483,8 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
       });
       // RAG mails : indexer la réponse sortante
       if (outMsg?.id) indexTicketMessage(outMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
+      // Réponse envoyée = ticket modifié (même si les ancres du fil étaient déjà posées).
+      await touchTicket(ticketId, prisma);
       // Générer le résumé IA en arrière-plan
       generateEmailSummary({ body: plainBody, direction: 'OUTBOUND', ticketTitle: currentTicket?.title })
         .then((summary) => {
@@ -636,6 +639,8 @@ async function sendEmail({ ticketId, to, cc = [], subject, bodyHtml, inReplyTo =
     });
     // RAG mails : indexer la réponse sortante
     if (sentMsg?.id) indexTicketMessage(sentMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
+    // Réponse envoyée = ticket modifié (même si les ancres du fil étaient déjà posées).
+    await touchTicket(ticketId, prisma);
     // Générer le résumé IA en arrière-plan
     generateEmailSummary({ body: plainBody, direction: 'OUTBOUND', ticketTitle: currentTicket?.title })
       .then((summary) => {

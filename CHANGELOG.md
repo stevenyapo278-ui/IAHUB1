@@ -3,6 +3,27 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.32.0 — 2026-12-23
+
+**API tickets : synchronisation incrémentale fiable et lecture enrichie**
+
+La liste JSON des tickets permet désormais à une application externe de ne relire que les tickets modifiés depuis un instant précis, avec une pagination stable par curseur, l’historique de la corbeille et les champs lisibles (catégorie hiérarchisée, description courte, dernier mail). Les suivis, emails, pièces jointes et fusions mettent désormais toujours à jour la date de modification du ticket.
+
+### Nouveautés
+
+- La liste JSON accepte les filtres `updatedFrom`/`updatedTo` sur la date de modification (précision à la seconde) et `dateField=updatedAt`, pour ne récupérer que les tickets changés depuis la dernière synchronisation.
+- La pagination devient stable avec un tri secondaire par identifiant et un curseur `after`/`nextCursor` : aucun ticket n’est sauté ni renvoyé en double lorsqu’un ticket est modifié en cours de parcours.
+- La liste expose la catégorie racine et la sous-catégorie séparément, avec leurs identifiants stables et le chemin complet, ainsi que la nomenclature des statuts (dont « En attente » = `PENDING`) et les groupes de statuts.
+- `columns=` ou `fields=` ajoute à la demande la description complète, la description courte et le dernier mail (avec les derniers messages du fil), lisibles directement sans passer par l’export CSV.
+
+### Améliorations
+
+- `includeDeleted=true` (ou `onlyDeleted=true`) permet de détecter les tickets passés à la corbeille ou restaurés, et `deletedAt` indique leur état.
+
+### Corrections
+
+- La date de modification d’un ticket avance désormais aussi après l’ajout, la modification ou la suppression d’un suivi, un email entrant ou sortant, une pièce jointe ou une fusion de tickets.
+
 ## 1.31.0 — 2026-12-22
 
 **Tickets fusionnés : historique par ticket d'origine et suivi clair**

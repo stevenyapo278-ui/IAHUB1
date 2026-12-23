@@ -251,9 +251,16 @@ describe('emailPipeline — conversation IA multi-tours sur les emails de suivi'
 
     // applyIntentActions garde la main pour poser la suggestion vers le Centre de validation
     expect(mockApplyIntentActions).toHaveBeenCalled();
-    // Le seuil de tours ne doit pas déclencher l'escalade WAITING_FOR_USER sur un ticket fermé
+    // Le seuil de tours ne doit pas déclencher l'escalade WAITING_FOR_USER sur un ticket fermé.
+    // Seul le horodatage de modification (touchTicket) est mis à jour par l'email entrant.
     expect(mockGenerateFollowupReply).not.toHaveBeenCalled();
-    expect(mockTicketUpdate).not.toHaveBeenCalled();
+    expect(mockTicketUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 42 }, data: { updatedAt: expect.any(Date) },
+    }));
+    expect(mockTicketUpdate.mock.calls.some(([arg]) => arg?.data && (
+      Object.prototype.hasOwnProperty.call(arg.data, 'status')
+      || Object.prototype.hasOwnProperty.call(arg.data, 'aiExchangeCount')
+    ))).toBe(false);
     expect(mockAiEmailDraftCreate).not.toHaveBeenCalled();
     expect(logEvent).not.toHaveBeenCalledWith(42, 'AI_CONVERSATION_ESCALATED', 'AI', expect.anything());
     expect(mockIncomingEmailUpdate).toHaveBeenCalledWith(expect.objectContaining({
@@ -271,7 +278,10 @@ describe('emailPipeline — conversation IA multi-tours sur les emails de suivi'
     await processMessage(buildMessage(), { id: 1 });
 
     expect(mockGenerateFollowupReply).not.toHaveBeenCalled();
-    expect(mockTicketUpdate).not.toHaveBeenCalled();
+    expect(mockTicketUpdate.mock.calls.some(([arg]) => arg?.data && (
+      Object.prototype.hasOwnProperty.call(arg.data, 'status')
+      || Object.prototype.hasOwnProperty.call(arg.data, 'aiExchangeCount')
+    ))).toBe(false);
     expect(mockAiEmailDraftCreate).not.toHaveBeenCalled();
   });
 });

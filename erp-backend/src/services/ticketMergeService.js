@@ -1,4 +1,5 @@
 const prisma = require('../prismaClient');
+const { touchTicket } = require('./ticketTouch');
 
 // Normalise une liste d'identifiants de demandeurs : entiers positifs, sans doublon,
 // ordre conservé. Tolère les valeurs null/undefined/chaînes (colonnes historiques).
@@ -224,6 +225,10 @@ async function mergeTickets(targetId, sourceIds, actorEmail = 'SYSTEM', tx = nul
         ...threadPatch,
       },
     });
+  } else {
+    // Même sans changement de demandeurs/observateurs/fil, la fusion déplace
+    // l'historique sur la cible : son `updatedAt` doit avancer.
+    await touchTicket(targetId, db);
   }
 
   const sum = (list) => list.reduce((a, b) => a + b, 0);

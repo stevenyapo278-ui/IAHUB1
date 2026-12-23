@@ -17,6 +17,7 @@ const { getSystemSettings } = require('./systemSettings');
 const { getBreaker } = require('../utils/circuitBreaker');
 const { fetchWithTimeout } = require('../utils/fetchWithTimeout');
 const { auditLog } = require('./auditLogService');
+const { touchTicket } = require('./ticketTouch');
 const { logger } = require('../utils/logger');
 
 const BUDIBASE_SERVICE = 'budibase';
@@ -657,6 +658,7 @@ async function saveProvisioningRecord({ ticketId, accounts, noAccountCreated = f
           isPrivate: true,
         },
       });
+      await touchTicket(numericTicketId, prisma, createdById);
     } catch (err) {
       logger.warn(`[accountProvisioning] Note interne échouée: ${err.message}`);
     }

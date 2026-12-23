@@ -14,6 +14,7 @@ const { notifyNewPendingTicket } = require('./approvalReminderScheduler');
 const { processIncomingAttachments } = require('./emailAttachmentProcessor');
 const { stripSignature } = require('./signatureStripper');
 const { logEvent } = require('./ticketEvent');
+const { touchTicket } = require('./ticketTouch');
 const { getSystemSettings, resolveFrontendUrl } = require('./systemSettings');
 const { resolveAiReplyCc } = require('./aiReplyCc');
 const { emitTicketCreated, emitTicketAssigned, persistNotification, userHasPermission } = require('../utils/socket');
@@ -449,6 +450,8 @@ async function processMessage(message, account) {
           ticketStatusAtTime: ticket?.status || null,
         },
       });
+      // Nouvel email entrant dans le fil = ticket modifié (même sans changement de statut).
+      await touchTicket(match.ticketId, prisma);
       // RAG mails : indexer le message entrant
       if (ticketMsg?.id) indexTicketMessage(ticketMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
 
@@ -1118,6 +1121,7 @@ async function processMessage(message, account) {
         },
       });
 
+      await touchTicket(created.erpTicketId, tx);
       await logEvent(created.erpTicketId, 'CREATED', fromEmail, { source: 'EMAIL' }, tx);
       await logEvent(created.erpTicketId, 'AI_ANALYZED', 'AI', { analysis }, tx);
 
@@ -1375,6 +1379,7 @@ async function processMessage(message, account) {
                 summary: '[FALLBACK] Message brut — analyse IA échouée',
               },
             });
+            await touchTicket(fallbackTicket.id, prisma);
             // RAG mails : indexer le message fallback
             if (fallbackMsg?.id) indexTicketMessage(fallbackMsg.id).catch((e) => console.warn('[emailRag] indexTicketMessage failed', e.message));
 

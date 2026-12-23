@@ -34,41 +34,72 @@ Authorization: Bearer iah_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ### `GET /api/tickets` — liste JSON (lecture seule)
 
-Même réponse que la liste du navigateur : `items`, `total`, `page`, `pages` et `stats`
-(compteurs par statut/priorité). Aucune écriture n'est possible avec une clé d'API.
+Réponse : `items`, `total`, `page`, `pages`, `hasMore`, `nextCursor`, `stats`
+(compteurs par statut/priorité), ainsi que la nomenclature stable des statuts :
+`statuses` (`[{ code, label }]`), `statusCodes` et `statusGroups`
+(`OPEN_GROUP`, `PENDING_GROUP`, `CLOSED_GROUP`, `SOLVED_GROUP`). Aucune écriture
+n'est possible avec une clé d'API.
+
+Chaque ticket expose notamment `id`, `title`, `content` (HTML brut), `status`,
+`priority`, `requester`, `assignedTo`/`assignees`, `team`, `createdAt`, `updatedAt`,
+`firstResponseAt`, `solvedAt`, `closedAt`, `slaBreachedAt`, `sourceSubject`, `deletedAt`,
+et la catégorie décomposée avec des identifiants stables :
+`categoryRoot` (racine), `categorySub` (sous-chemin), `categoryRootId`, `categorySubId`,
+`categoryId` (feuille) et `categoryPath` (`[{ id, name }, …]` de la racine vers la feuille).
 
 | Paramètre | Valeurs |
 |-----------|---------|
-| `page`, `limit` | pagination (`limit` max 500, défaut 50) |
-| `sortBy`, `sortOrder` | `id`, `createdAt`, `updatedAt`, `title`, `priority`, `status`, `assignedTo`, `requester` ; `asc`/`desc` |
-| `status` | statut exact (`NEW`, `OPEN`, `PENDING`, `SOLVED`, `CLOSED`…) ou groupe (`OPEN_GROUP`, `PENDING_GROUP`, `CLOSED_GROUP`, `NOT_CLOSED`) |
-| `priority`, `teamId`, `assignedToId`, `category`, `locationId`, `source` | filtres |
-| `dateFrom`, `dateTo` | bornes de création (ISO) |
+| `page`, `limit` | pagination classique (`limit` max 500, défaut 50) |
+| `after` | curseur stable renvoyé par `nextCursor` : `<updatedAt ISO>,<id>` (ou `<id>` pour `sortBy=id`) ; ignore `page` |
+| `sortBy`, `sortOrder` | `id`, `createdAt`, `updatedAt`, `title`, `priority`, `status`, `assignedTo`, `requester` ; `asc`/`desc`. Tri secondaire toujours par `id` |
+| `updatedFrom`, `updatedTo` | borne(s) ISO 8601 sur `updatedAt` (précision seconde ou milliseconde) pour ne relire que les tickets modifiés |
+| `dateFrom`, `dateTo`, `dateField` | bornes ISO ; `dateField=updatedAt` cible `updatedAt`, sinon `createdAt` |
+| `includeDeleted`, `onlyDeleted` | `true` inclut la corbeille (`deletedAt` renseigné) ; `onlyDeleted=true` ne renvoie que les tickets supprimés |
+| `status` | code exact (`NEW`, `OPEN`, `PLANNED`, `PENDING` = « En attente », `WAITING_FOR_USER`, `SOLVED`, `CLOSED`) ou groupe (`OPEN_GROUP`, `PENDING_GROUP`, `CLOSED_GROUP`, `SOLVED_GROUP`, `NOT_CLOSED`) |
+| `columns` / `fields` | champs calculés optionnels : `description` (texte complet compacté de `content`), `description_courte`/`shortDescription` (140 car. max), `dernier_mail`/`lastMail`, `deuxieme_mail`, `troisieme_mail`, `quatrieme_mail`, `recentMessages` ; `all` ou `*` pour tout |
+| `priority`, `teamId`, `assignedToId`, `category`, `locationId`, `source`, `origin` | filtres |
 | `search` (ou `q`, `title`) + `field` | recherche plein texte, éventuellement ciblée sur un champ |
-| `slaBreached`, `due`, `approvalStatus`, `aiProcessed` | filtres avancés |
+| `slaBreached`, `due`, `closeSuggested`, `approvalStatus`, `aiProcessed`, `mine` | filtres avancés |
+
+Avec `columns=shortDescription,lastMail` (ou `fields=…`), chaque ticket porte en plus
+`shortDescription`, `lastMail` (dernier message formaté comme dans l'export) et
+`recentMessages` (les 4 derniers messages du fil, corps complets). `content` reste le
+HTML brut ; `description` est sa version texte ; la liste compare donc `content !== description`
+quand le HTML contient des balises ou des espaces multiples.
+
+**Synchronisation incrémentale stable** (aucun doublon si un ticket est modifié entre deux
+pages : le curseur `after` reprend strictement après le dernier `updatedAt,id` reçu) :
 
 ```bash
 curl -H "X-API-Key: iah_votre_cle" \
-  "https://erp.exemple.ci/api/tickets?status=OPEN_GROUP&limit=100&page=1"
+  "https://erp.exemple.ci/api/tickets?sortBy=updatedAt&sortOrder=asc&updatedFrom=2026-12-23T10:00:00Z&includeDeleted=true&limit=500&columns=shortDescription,lastMail"
 ```
 
 ```js
-const res = await fetch('https://erp.exemple.ci/api/tickets?status=OPEN_GROUP', {
+const res = await fetch('https://erp.exemple.ci/api/tickets?status=OPEN_GROUP&limit=100', {
   headers: { 'X-API-Key': process.env.ERP_API_KEY },
 });
-const { items, total, pages, stats } = await res.json();
+const { items, total, pages, stats, statuses, nextCursor } = await res.json();
 ```
+
+`updatedAt` est mis à jour par toutes les mutations visibles : changement de champ/statut,
+suivi ajouté/modifié/supprimé (même privé), email entrant ou sortant, pièce jointe
+ajoutée/retirée, fusion, mise à la corbeille ou restauration. Un ticket passé à la corbeille
+ou restauré est donc visible via `updatedFrom` avec `includeDeleted=true` (son `deletedAt`
+indique l'état courant).
 
 ### `GET /api/tickets/export`
 
-Mêmes filtres et colonnes que l'export du navigateur.
+Mêmes filtres et colonnes que l'export du navigateur (y compris `updatedFrom`, `updatedTo`,
+`includeDeleted` et `dateField`).
 
 | Paramètre | Valeurs |
 |-----------|---------|
 | `format` | `json` (défaut), `csv` ou `xlsx` |
 | `columns` | colonnes supplémentaires : `description`, `description_courte`, `dernier_mail`, `deuxieme_mail`, `troisieme_mail`, `quatrieme_mail` |
 | `status`, `priority`, `teamId`, `assignedToId`, `category`, `search` | filtres de la liste des tickets |
-| `dateFrom`, `dateTo` | bornes de création (ISO) |
+| `dateFrom`, `dateTo`, `updatedFrom`, `updatedTo`, `dateField` | bornes ISO (`dateField=updatedAt` pour cibler la dernière modification) |
+| `includeDeleted`, `onlyDeleted` | inclure / isoler la corbeille |
 | `slaBreached`, `due`, `approvalStatus` | filtres avancés |
 
 Les colonnes standard (numéro, titre, objet du mail d'origine, statut, priorité, dates, SLA…) sont **toujours**

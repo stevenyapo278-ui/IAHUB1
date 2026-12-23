@@ -98,10 +98,23 @@ function buildTicketSearchCondition(rawTerm, field) {
 const STATUS_GROUPS = {
   OPEN_GROUP: ['NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER'],
   PENDING_GROUP: ['PENDING', 'WAITING_FOR_USER'],
-  PENDING: ['PENDING', 'WAITING_FOR_USER'],
   CLOSED_GROUP: ['SOLVED', 'CLOSED'],
   SOLVED_GROUP: ['SOLVED'],
 };
+
+// Codes stables de l'énumération TicketStatus + libellé français de référence.
+// Exposés dans GET /api/tickets pour que les clients externes n'aient pas à
+// coder en dur la liste (notamment « En attente » = PENDING).
+const TICKET_STATUS_LABELS = {
+  NEW: 'Nouveau',
+  OPEN: 'En cours',
+  PLANNED: 'Planifié',
+  PENDING: 'En attente',
+  WAITING_FOR_USER: 'En attente demandeur',
+  SOLVED: 'Résolu',
+  CLOSED: 'Fermé',
+};
+const TICKET_STATUS_CODES = Object.keys(TICKET_STATUS_LABELS);
 
 // Un filtre multi-valeurs arrive de l'UI sous la forme « a,b,c » (liste encodée
 // dans l'URL et la query string de l'API). Une valeur simple reste inchangée.
@@ -122,7 +135,9 @@ function statusToCondition(status) {
   if (tokens.length === 1) {
     const single = tokens[0];
     if (single === 'OPEN_GROUP') return { status: { in: STATUS_GROUPS.OPEN_GROUP } };
-    if (single === 'PENDING_GROUP' || single === 'PENDING') return { status: { in: STATUS_GROUPS.PENDING_GROUP } };
+    // `PENDING` est un code de statut exact (« En attente ») ; le groupe qui
+    // englobe PENDING + WAITING_FOR_USER reste `PENDING_GROUP`.
+    if (single === 'PENDING_GROUP') return { status: { in: STATUS_GROUPS.PENDING_GROUP } };
     if (single === 'CLOSED_GROUP') return { status: { in: STATUS_GROUPS.CLOSED_GROUP } };
     if (single === 'NOT_CLOSED') return { status: { notIn: STATUS_GROUPS.CLOSED_GROUP } };
     if (single === 'SOLVED_GROUP') return { status: 'SOLVED' };
@@ -144,17 +159,37 @@ function statusToCondition(status) {
   return orConditions.length === 1 ? orConditions[0] : { OR: orConditions };
 }
 
+// Convertit une borne de date ISO 8601 en Date. Pour une date sans heure
+// (`YYYY-MM-DD`), `endOfDay` étend la borne à 23:59:59.999 comme les filtres
+// historiques dateFrom/dateTo. Renvoie null si la valeur est invalide.
+function parseDateBound(value, { endOfDay = false } = {}) {
+  if (value === undefined || value === null || value === '') return null;
+  const raw = String(value);
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return null;
+  if (endOfDay && !raw.includes('T')) date.setHours(23, 59, 59, 999);
+  return date;
+}
+
 function buildTicketWhereClause(user, queryParams = {}) {
   const {
     status, priority, teamId, assignedToId, mine, title, search, query, field,
     category, locationId, aiProcessed, due, closeSuggested, approvalStatus,
-    dateFrom, dateTo, source, origin, replyOnClosedSuggested,
+    dateFrom, dateTo, dateField, updatedFrom, updatedTo, includeDeleted, onlyDeleted,
+    source, origin, replyOnClosedSuggested,
     resolutionFrom, resolutionTo, slaBreached,
   } = queryParams;
 
-  const andConditions = [
-    { deletedAt: null },
-  ];
+  const andConditions = [];
+
+  // Corbeille : exclue par défaut. `includeDeleted=true` ramène aussi les tickets
+  // supprimés (champ deletedAt renseigné) pour qu'un client puisse détecter une
+  // suppression ; `onlyDeleted=true` ne renvoie que la corbeille.
+  if (onlyDeleted === 'true') {
+    andConditions.push({ deletedAt: { not: null } });
+  } else if (includeDeleted !== 'true') {
+    andConditions.push({ deletedAt: null });
+  }
 
   if (approvalStatus) {
     andConditions.push({ approvalStatus });
@@ -297,14 +332,27 @@ function buildTicketWhereClause(user, queryParams = {}) {
 
   if (dateFrom || dateTo) {
     const dateCond = {};
-    if (dateFrom) dateCond.gte = new Date(dateFrom);
-    if (dateTo) {
-      const end = new Date(dateTo);
-      // Only append end-of-day if no time was provided (plain date like "2026-09-13")
-      if (!dateTo.includes('T')) end.setHours(23, 59, 59, 999);
-      dateCond.lte = end;
+    const from = parseDateBound(dateFrom);
+    if (from) dateCond.gte = from;
+    const to = parseDateBound(dateTo, { endOfDay: true });
+    if (to) dateCond.lte = to;
+    if (Object.keys(dateCond).length > 0) {
+      const targetField = dateField === 'updatedAt' ? 'updatedAt' : 'createdAt';
+      andConditions.push({ [targetField]: dateCond });
     }
-    andConditions.push({ createdAt: dateCond });
+  }
+
+  // Filtre incrémental dédié à la synchronisation : borne sur updatedAt à la
+  // seconde (ou milliseconde si fournie), sans confondre avec la date de création.
+  if (updatedFrom || updatedTo) {
+    const updatedCond = {};
+    const from = parseDateBound(updatedFrom);
+    const to = parseDateBound(updatedTo, { endOfDay: true });
+    if (from) updatedCond.gte = from;
+    if (to) updatedCond.lte = to;
+    if (Object.keys(updatedCond).length > 0) {
+      andConditions.push({ updatedAt: updatedCond });
+    }
   }
 
   const searchQuery = title || search || query;
@@ -316,4 +364,85 @@ function buildTicketWhereClause(user, queryParams = {}) {
   return { AND: andConditions };
 }
 
-module.exports = { isRequesterOnly, buildTicketSearchCondition, buildTicketWhereClause, statusToCondition };
+// ── Pagination par curseur stable (keyset) ──────────────────────────────────
+// Évite les doublons et les sauts quand des tickets sont modifiés pendant la
+// pagination sur updatedAt/createdAt : le tri secondaire est l'id, et le curseur
+// encode donc `<date ISO>,<id>` renvoyé par le champ `nextCursor`.
+function normalizeCursorSortField(sortBy) {
+  if (sortBy === 'id' || sortBy === 'createdAt' || sortBy === 'updatedAt') return sortBy;
+  return null;
+}
+
+function cursorError(message) {
+  const err = new Error(message);
+  err.statusCode = 400;
+  return err;
+}
+
+function buildTicketCursorWhere(after, sortBy = 'createdAt', sortOrder = 'desc') {
+  if (!after) return null;
+  const field = normalizeCursorSortField(sortBy);
+  if (!field) {
+    throw cursorError('Le curseur `after` nécessite sortBy=updatedAt, createdAt ou id');
+  }
+  const order = sortOrder === 'asc' ? 'asc' : 'desc';
+  const cmp = order === 'asc' ? 'gt' : 'lt';
+  const raw = String(after).trim();
+
+  if (field === 'id') {
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0) throw cursorError('Curseur `after` invalide pour sortBy=id');
+    return { id: { [cmp]: id } };
+  }
+
+  const comma = raw.lastIndexOf(',');
+  if (comma <= 0) throw cursorError('Curseur `after` invalide : format attendu <ISO 8601>,<id>');
+  const dateRaw = raw.slice(0, comma);
+  const idRaw = raw.slice(comma + 1);
+  const date = new Date(dateRaw);
+  const id = Number(idRaw);
+  if (Number.isNaN(date.getTime()) || !Number.isInteger(id) || id <= 0) {
+    throw cursorError('Curseur `after` invalide : format attendu <ISO 8601>,<id>');
+  }
+  return {
+    OR: [
+      { [field]: { [cmp]: date } },
+      { [field]: date, id: { [cmp]: id } },
+    ],
+  };
+}
+
+function formatTicketCursor(ticket, sortBy = 'createdAt') {
+  if (!ticket) return null;
+  const field = normalizeCursorSortField(sortBy) || 'createdAt';
+  if (field === 'id') return String(ticket.id);
+  const value = ticket[field];
+  if (!value) return null;
+  const iso = value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+  return `${iso},${ticket.id}`;
+}
+
+function ticketStatusMetadata() {
+  return {
+    statuses: TICKET_STATUS_CODES.map((code) => ({
+      code,
+      label: TICKET_STATUS_LABELS[code],
+    })),
+    statusGroups: Object.fromEntries(
+      Object.entries(STATUS_GROUPS).map(([group, statuses]) => [group, [...statuses]])
+    ),
+  };
+}
+
+module.exports = {
+  isRequesterOnly,
+  buildTicketSearchCondition,
+  buildTicketWhereClause,
+  statusToCondition,
+  buildTicketCursorWhere,
+  formatTicketCursor,
+  ticketStatusMetadata,
+  TICKET_STATUS_CODES,
+  TICKET_STATUS_LABELS,
+  STATUS_GROUPS,
+};
