@@ -270,6 +270,23 @@ export default function TicketDetail() {
   const [events, setEvents] = useState([]);
   // Filtre d'origine de la timeline : 'all' | 'main' | <id ticket source fusionné>
   const [timelineOrigin, setTimelineOrigin] = useState('all');
+  // Présentation du suivi : « timeline » (fil) ou « bubbles » (conversation).
+  // Préférence mémorisée par utilisateur dans le navigateur.
+  const timelineViewStorageKey = `erp.ticketActivityView.${user?.id ?? 'anon'}`;
+  const [timelineView, setTimelineView] = useState(() => {
+    try {
+      return window.localStorage.getItem(timelineViewStorageKey) === 'bubbles' ? 'bubbles' : 'timeline';
+    } catch {
+      return 'timeline';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(timelineViewStorageKey, timelineView);
+    } catch {
+      // Stockage indisponible : la préférence reste en mémoire pour la session.
+    }
+  }, [timelineView, timelineViewStorageKey]);
 
   // Mentions @ Outlook-like dans les suivis
   const followupEditorRef = useRef(null);
@@ -808,7 +825,7 @@ export default function TicketDetail() {
       followupBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       followupBlobUrlsRef.current = [];
     };
-  }, [ticket?.followups, ticket?.messages]);
+  }, [ticket?.followups, ticket?.messages, timelineView]);
 
   // Convertir les URLs relatives /uploads/ en absolues pour les images de suivi
   useEffect(() => {
@@ -827,7 +844,7 @@ export default function TicketDetail() {
       img.style.maxHeight = '300px';
       img.style.objectFit = 'contain';
     });
-  }, [ticket?.followups, ticket?.messages]);
+  }, [ticket?.followups, ticket?.messages, timelineView]);
 
   // Lightbox : clic sur une image de suivi pour l'agrandir
   useEffect(() => {
@@ -842,7 +859,7 @@ export default function TicketDetail() {
     }
     container.addEventListener('click', handleClick);
     return () => container.removeEventListener('click', handleClick);
-  }, [ticket?.followups, ticket?.messages]);
+  }, [ticket?.followups, ticket?.messages, timelineView]);
 
   async function downloadAttachment(attachment) {
     try {
@@ -2918,6 +2935,9 @@ export default function TicketDetail() {
               mergedSources={mergedSources}
               originFilter={timelineOrigin}
               onOriginFilterChange={setTimelineOrigin}
+              viewMode={timelineView}
+              onViewModeChange={setTimelineView}
+              allowViewToggle
               empty="Aucun échange pour le moment."
               editingId={editingFollowupId}
               expandedIds={expandedEmails}

@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.33.0 — 2026-12-24
+
+**Suivi des tickets : mode bulles de conversation**
+
+Le suivi d’un ticket peut désormais s’afficher comme une conversation de messagerie : les échanges de l’équipe à droite, les emails des demandeurs à gauche et les événements système au centre. Chaque utilisateur bascule entre le fil chronologique et le mode bulles, et son choix est mémorisé.
+
+### Nouveautés
+
+- Un sélecteur « Fil / Bulles » dans la carte « Suivi & Échanges » permet de passer d’un historique chronologique à une présentation en bulles de conversation.
+- Les commentaires et emails envoyés apparaissent à droite, les emails reçus à gauche, avec avatar, nom de l’expéditeur, sujet, aperçu et bouton « Voir le message » pour déplier le contenu complet.
+- Les événements système (statuts, assignations, fusions, modifications) restent lisibles au centre de la conversation.
+
+### Améliorations
+
+- Les filtres Tout / Commentaires / Emails / Système et le filtre Origines des tickets fusionnés restent disponibles dans les deux affichages.
+- Le choix Fil ou Bulles est mémorisé par utilisateur dans le navigateur et conservé à la prochaine visite.
+
 ## 1.32.0 — 2026-12-23
 
 **API tickets : synchronisation incrémentale fiable et lecture enrichie**

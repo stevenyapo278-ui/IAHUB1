@@ -1,6 +1,34 @@
 {
-  "currentVersion": "1.32.0",
+  "currentVersion": "1.33.0",
   "releases": [
+    {
+      "version": "1.33.0",
+      "date": "2026-12-24",
+      "title": "Suivi des tickets : mode bulles de conversation",
+      "summary": "Le suivi d’un ticket peut désormais s’afficher comme une conversation de messagerie : les échanges de l’équipe à droite, les emails des demandeurs à gauche et les événements système au centre. Chaque utilisateur bascule entre le fil chronologique et le mode bulles, et son choix est mémorisé.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Un sélecteur « Fil / Bulles » dans la carte « Suivi & Échanges » permet de passer d’un historique chronologique à une présentation en bulles de conversation."
+        },
+        {
+          "type": "feat",
+          "text": "Les commentaires et emails envoyés apparaissent à droite, les emails reçus à gauche, avec avatar, nom de l’expéditeur, sujet, aperçu et bouton « Voir le message » pour déplier le contenu complet."
+        },
+        {
+          "type": "feat",
+          "text": "Les événements système (statuts, assignations, fusions, modifications) restent lisibles au centre de la conversation."
+        },
+        {
+          "type": "improve",
+          "text": "Les filtres Tout / Commentaires / Emails / Système et le filtre Origines des tickets fusionnés restent disponibles dans les deux affichages."
+        },
+        {
+          "type": "improve",
+          "text": "Le choix Fil ou Bulles est mémorisé par utilisateur dans le navigateur et conservé à la prochaine visite."
+        }
+      ]
+    },
     {
       "version": "1.32.0",
       "date": "2026-12-23",

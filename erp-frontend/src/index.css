@@ -3715,6 +3715,31 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   background-color: color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
 
+/* ── Mode bulles de conversation (façon messagerie) ───────────────────── */
+.act-chat-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-outline-variant) 85%, transparent) transparent;
+}
+.act-chat-scroll::-webkit-scrollbar { width: 6px; }
+.act-chat-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-outline-variant) 85%, transparent);
+  border-radius: 999px;
+}
+.act-chat-scroll::-webkit-scrollbar-track { background: transparent; }
+.act-chat-canvas {
+  background-color: color-mix(in srgb, var(--color-surface-container-low) 78%, var(--color-surface-container-lowest));
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--color-outline-variant) 55%, transparent) 0.7px,
+    transparent 0.7px
+  );
+  background-size: 16px 16px;
+}
+.act-bubble { position: relative; }
+.dark .act-bubble { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+@media (prefers-reduced-motion: reduce) {
+  .act-bubble, .act-chat-scroll { transition: none; }
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════ */
 /* ÉDITEUR RICHE (TipTap) — zone de suivi des tickets                          */
 /* L'élément éditable porte la classe « rte-content » (editorProps.attributes)  */

@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox, Sparkles, Plus, Flame, RefreshCw, ChevronDown,
   UserCheck, MessageSquare, Trash2, FileText, HelpCircle, TrendingUp,
   Clock, CheckCircle2, Shield, AlertTriangle, Layers, Link2, History,
-  GitBranch, Paperclip, UserPlus,
+  GitBranch, Paperclip, UserPlus, Send,
 } from 'lucide-react';
 import { sanitizeHtml } from '../utils/sanitize';
 import { FIELD_LABELS, formatLogValue } from '../utils/logFields';
 import { paletteForSource, plainTextExcerpt } from '../utils/mergeOrigins';
+import UserAvatar from './UserAvatar';
 
 /* ════════════════════════════════════════════════════════════════════════
-   ActivityStream — historique en timeline « à gouttière »
-   • colonne de date à gauche (heure + jour)
-   • rail vertical continu avec nœud coloré par type d'entrée
-   • contenu à droite : titre, méta, notes
-   • séparateurs pointillés entre les entrées + terminal de rail
-   • en-têtes de jour collants (en couleur d'accent)
+   ActivityStream — historique du ticket en deux présentations :
+   • « Fil » : timeline chronologique à gouttière (rail vertical, nœuds colorés)
+   • « Bulles » : conversation façon messagerie (bulles gauche/droite, avatars,
+     séparateurs de jour), activable depuis la barre d'outils du suivi
    ════════════════════════════════════════════════════════════════════════ */
 
 const TONES = {
@@ -307,11 +306,21 @@ export default function ActivityStream({
   // Filtre d'origine contrôlé (optionnel) : 'all' | 'main' | <id ticket source>
   originFilter: controlledOriginFilter,
   onOriginFilterChange,
+  // Présentation : 'timeline' (fil chronologique) ou 'bubbles' (conversation).
+  // Contrôlée par le parent pour persister le choix, ou état interne par défaut.
+  viewMode: controlledViewMode,
+  onViewModeChange,
+  allowViewToggle = false,
 }) {
   const [filter, setFilter] = useState(defaultFilter);
   const [internalOriginFilter, setInternalOriginFilter] = useState('all');
   const originFilter = controlledOriginFilter !== undefined ? controlledOriginFilter : internalOriginFilter;
   const setOriginFilter = onOriginFilterChange || setInternalOriginFilter;
+  const [internalViewMode, setInternalViewMode] = useState('timeline');
+  const viewMode = controlledViewMode !== undefined ? controlledViewMode : internalViewMode;
+  const setViewMode = onViewModeChange || setInternalViewMode;
+  const isBubbles = viewMode === 'bubbles';
+  const lastViewModeRef = useRef(viewMode);
   // Horloge de référence pour le calcul des regroupements/jours.
   const [now, setNow] = useState(() => Date.now());
 
@@ -330,7 +339,26 @@ export default function ActivityStream({
     if (scrollToEnd && containerRef?.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
-  }, [items.length, scrollToEnd, containerRef]);
+  }, [items.length, scrollToEnd, containerRef, isBubbles]);
+
+  // En mode conversation, positionner le défilement en bas à l'ouverture et
+  // suivre les nouveaux messages uniquement si l'utilisateur y était déjà.
+  useEffect(() => {
+    const el = containerRef?.current;
+    if (!el) {
+      lastViewModeRef.current = viewMode;
+      return;
+    }
+    if (isBubbles) {
+      if (lastViewModeRef.current !== 'bubbles') {
+        requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+      } else {
+        const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+        if (nearBottom) el.scrollTop = el.scrollHeight;
+      }
+    }
+    lastViewModeRef.current = viewMode;
+  }, [isBubbles, viewMode, containerRef, items]);
 
   // Filtre par ticket d'origine : 'all' = tout, 'main' = entrées du ticket
   // principal (hors fusion), sinon uniquement les entrées du ticket source.
@@ -385,36 +413,87 @@ export default function ActivityStream({
 
   const hasItems = decorated.length > 0;
 
+  // Origine d'une entrée issue d'un ticket fusionné (pastille + teinte).
+  const resolveOrigin = (item) => {
+    const originId = item.data?.mergedFromTicketId;
+    if (!originId) return null;
+    return {
+      id: Number(originId),
+      title: originById.get(Number(originId))?.title || item.data.mergedFromTitle || '',
+      palette: paletteForSource(originId, mergedSources),
+    };
+  };
+
   return (
     <div className="min-w-0">
-      {/* ── Barre de filtres ─────────────────────────────────────────── */}
-      {showFilters && hasItems && (
-        <div className="flex flex-wrap items-center gap-1.5 pb-3 mb-1" role="tablist" aria-label="Filtrer l'historique">
-          {FILTERS.map((f) => {
-            const active = filter === f.id;
-            const n = counts[f.id] ?? 0;
-            return (
+      {/* ── Barre d'outils : filtres + bascule Fil / Bulles ──────────── */}
+      {(showFilters || allowViewToggle) && items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 pb-3 mb-1">
+          {showFilters && (
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0" role="tablist" aria-label="Filtrer l'historique">
+              {FILTERS.map((f) => {
+                const active = filter === f.id;
+                const n = counts[f.id] ?? 0;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(f.id)}
+                    disabled={n === 0 && !active}
+                    className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-semibold
+                      transition-colors duration-150 cursor-pointer border
+                      ${active
+                        ? 'bg-primary text-on-primary border-primary'
+                        : 'bg-surface-container-low text-on-surface-variant border-outline-variant hover:bg-surface-container hover:text-on-surface'}
+                      ${n === 0 && !active ? 'opacity-40 cursor-not-allowed hover:bg-surface-container-low hover:text-on-surface-variant' : ''}`}
+                  >
+                    {f.label}
+                    <span className={`text-[9px] font-mono tabular-nums ${active ? 'opacity-75' : 'act-faint'}`}>
+                      {n}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {allowViewToggle && (
+            <div
+              className="ml-auto inline-flex items-center gap-0.5 rounded-full border border-outline-variant/70 bg-surface-container-low p-0.5 shrink-0"
+              role="group"
+              aria-label="Mode d'affichage du suivi"
+            >
               <button
-                key={f.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(f.id)}
-                disabled={n === 0 && !active}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-semibold
-                  transition-colors duration-150 cursor-pointer border
-                  ${active
-                    ? 'bg-primary text-on-primary border-primary'
-                    : 'bg-surface-container-low text-on-surface-variant border-outline-variant hover:bg-surface-container hover:text-on-surface'}
-                  ${n === 0 && !active ? 'opacity-40 cursor-not-allowed hover:bg-surface-container-low hover:text-on-surface-variant' : ''}`}
+                onClick={() => setViewMode('timeline')}
+                aria-pressed={!isBubbles}
+                title="Affichage chronologique (fil)"
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                  !isBubbles
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                }`}
               >
-                {f.label}
-                <span className={`text-[9px] font-mono tabular-nums ${active ? 'opacity-75' : 'act-faint'}`}>
-                  {n}
-                </span>
+                <History className="h-3.5 w-3.5" />
+                Fil
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => setViewMode('bubbles')}
+                aria-pressed={isBubbles}
+                title="Mode bulles de conversation"
+                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-bold transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+                  isBubbles
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Bulles
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -464,7 +543,14 @@ export default function ActivityStream({
       )}
 
       {/* ── Flux ─────────────────────────────────────────────────────── */}
-      <div ref={containerRef} className="min-w-0">
+      <div
+        ref={containerRef}
+        className={
+          isBubbles && hasItems
+            ? 'act-chat-scroll min-w-0 max-h-[min(72vh,680px)] overflow-y-auto overscroll-contain rounded-2xl border border-outline-variant/60'
+            : 'min-w-0'
+        }
+      >
         {!hasItems && (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <span className="w-11 h-11 rounded-2xl bg-surface-container-high text-on-surface-variant flex items-center justify-center mb-3">
@@ -474,7 +560,60 @@ export default function ActivityStream({
           </div>
         )}
 
-        {days.map((day) => (
+        {hasItems && isBubbles && (
+          <div className="act-chat-canvas px-2 sm:px-4 py-2">
+            {days.map((day) => (
+              <section key={day.key}>
+                {/* Séparateur de jour centré, collant dans la conversation */}
+                <div className="sticky top-2 z-10 flex justify-center py-2 pointer-events-none">
+                  <span className="rounded-full border border-outline-variant/60 bg-surface-container-lowest/95 px-3 py-1 text-[10px] font-bold text-on-surface-variant shadow-sm backdrop-blur-md">
+                    {day.label}
+                  </span>
+                </div>
+                <div className="space-y-3 pb-2">
+                  {day.items.map((item) => {
+                    const origin = resolveOrigin(item);
+                    const [time] = gutterDate(item.date);
+                    if (item.kind === 'system') {
+                      return <ChatSystemNotice key={item.key} item={item} time={time} origin={origin} />;
+                    }
+                    if (item.kind === 'email') {
+                      return (
+                        <ChatEmailBubble
+                          key={item.key}
+                          item={item}
+                          time={time}
+                          origin={origin}
+                          expanded={!!expandedIds?.has(item.data.id)}
+                          onToggle={onToggleExpand}
+                          preview={emailPreview?.(item.data)}
+                          body={emailBody?.(item.data)}
+                        />
+                      );
+                    }
+                    const editing = editingId === item.data.id;
+                    return (
+                      <ChatCommentBubble
+                        key={item.key}
+                        item={item}
+                        time={time}
+                        origin={origin}
+                        editing={editing}
+                        badges={commentBadges?.(item.data)}
+                        body={commentEditor && editing
+                          ? commentEditor(item.data)
+                          : (commentBody ? commentBody(item.data) : defaultCommentBody(item.data?.content))}
+                        actions={commentActions?.(item.data)}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+
+        {hasItems && !isBubbles && days.map((day) => (
           <section key={day.key}>
             {/* En-tête de jour — collant, en couleur d'accent */}
             <div
@@ -504,15 +643,7 @@ export default function ActivityStream({
               {day.segments.map((seg) => {
                 const item = seg.item;
                 const [time, dayShort] = gutterDate(item.date);
-                // Repérage d'une entrée issue d'un ticket fusionné (couleur d'origine)
-                const originId = item.data?.mergedFromTicketId;
-                const origin = originId
-                  ? {
-                      id: Number(originId),
-                      title: originById.get(Number(originId))?.title || item.data.mergedFromTitle || '',
-                      palette: paletteForSource(originId, mergedSources),
-                    }
-                  : null;
+                const origin = resolveOrigin(item);
                 const common = { item, time, dayShort, origin };
                 if (item.kind === 'system') {
                   if (item.data.type === 'MERGED_FROM') {
@@ -616,17 +747,7 @@ function OriginPill({ origin }) {
 
 /* ── Événement de fusion enrichi : instantané du ticket absorbé ─────────── */
 function MergeEventRow({ item, time, dayShort }) {
-  const p = item.data?.payload || {};
-  const sourceId = Number(p.sourceTicketId);
-  const actor = item.data.actorName
-    || (item.data.actor && item.data.actor !== 'SYSTEM' ? item.data.actor : null);
   const absolute = new Date(item.date).toLocaleString('fr-FR');
-  const counts = p.counts || {};
-  const identity = [p.sourceName, p.sourceEmail].filter(Boolean).join(' · ');
-  const excerpt = plainTextExcerpt(p.sourceContent, 260);
-
-  const stat = (count, singular, plural) => `${count} ${count > 1 ? plural : singular}`;
-
   return (
     <RailRow
       time={time}
@@ -641,10 +762,29 @@ function MergeEventRow({ item, time, dayShort }) {
         </span>
       )}
     >
-      <div
-        className="relative overflow-hidden rounded-xl border border-indigo-500/25 bg-gradient-to-r from-indigo-500/[0.08] via-violet-500/[0.04] to-transparent p-3"
-        title={absolute}
-      >
+      <MergeCard item={item} />
+    </RailRow>
+  );
+}
+
+/* Carte de fusion réutilisée dans le fil et dans la vue bulles. */
+function MergeCard({ item }) {
+  const p = item.data?.payload || {};
+  const sourceId = Number(p.sourceTicketId);
+  const actor = item.data.actorName
+    || (item.data.actor && item.data.actor !== 'SYSTEM' ? item.data.actor : null);
+  const absolute = new Date(item.date).toLocaleString('fr-FR');
+  const counts = p.counts || {};
+  const identity = [p.sourceName, p.sourceEmail].filter(Boolean).join(' · ');
+  const excerpt = plainTextExcerpt(p.sourceContent, 260);
+
+  const stat = (count, singular, plural) => `${count} ${count > 1 ? plural : singular}`;
+
+  return (
+    <div
+      className="relative overflow-hidden rounded-xl border border-indigo-500/25 bg-gradient-to-r from-indigo-500/[0.08] via-violet-500/[0.04] to-transparent p-3"
+      title={absolute}
+    >
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
             <Layers className="h-3 w-3" />
@@ -709,8 +849,7 @@ function MergeEventRow({ item, time, dayShort }) {
             « {excerpt} »
           </blockquote>
         )}
-      </div>
-    </RailRow>
+    </div>
   );
 }
 
@@ -884,6 +1023,276 @@ function EmailRow({ item, time, dayShort, expanded, onToggle, preview, body, ori
       )}
       {expanded && body && <div className="mt-2">{body}</div>}
     </RailRow>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   MODE BULLES — conversation façon messagerie (style WhatsApp)
+   Les commentaires et emails sortants sont à droite, les emails entrants à
+   gauche, les événements système au centre. Les filtres et origines de fusion
+   s'appliquent à l'identique du fil chronologique.
+   ════════════════════════════════════════════════════════════════════════ */
+
+const CHAT_AVATAR_COLORS = [
+  'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+];
+
+function chatAvatarColor(name) {
+  const value = String(name || '?');
+  let hash = 0;
+  for (let i = 0; i < value.length; i += 1) hash = (hash * 31 + value.charCodeAt(i)) | 0;
+  return CHAT_AVATAR_COLORS[Math.abs(hash) % CHAT_AVATAR_COLORS.length];
+}
+
+function originBubbleStyle(origin, outbound) {
+  if (!origin?.palette?.hex) return undefined;
+  return {
+    boxShadow: `0 1px 2px rgba(15, 23, 42, 0.07), inset ${outbound ? '-3px' : '3px'} 0 0 ${origin.palette.hex}80`,
+  };
+}
+
+function ChatCommentBubble({ item, time, origin, editing, badges, body, actions }) {
+  const f = item.data || {};
+  const name = f.source === 'glpi' ? 'GLPI' : (f.author?.fullName || f.authorName || 'Système');
+  const absolute = new Date(item.date).toLocaleString('fr-FR');
+  const isPrivate = f.isPrivate === true;
+  const bubbleTone = isPrivate
+    ? 'rounded-2xl rounded-br-md border-purple-500/35 bg-purple-500/[0.09]'
+    : 'rounded-2xl rounded-br-md border-primary/25 bg-primary/[0.07]';
+
+  return (
+    <div className="group flex items-end justify-end gap-2.5">
+      <div className={`flex min-w-0 flex-col items-end ${editing ? 'w-[94%] sm:w-[86%]' : 'max-w-[88%] sm:max-w-[78%]'}`}>
+        <div className="mb-1 flex max-w-full flex-wrap items-center justify-end gap-1.5 px-1">
+          <span className="text-[11px] font-bold leading-tight text-on-surface">{name}</span>
+          <OriginPill origin={origin} />
+          {badges && <span className="inline-flex flex-wrap items-center gap-1">{badges}</span>}
+        </div>
+        <div
+          className={`act-bubble w-full min-w-0 border px-3.5 py-2.5 shadow-sm ${bubbleTone}`}
+          style={originBubbleStyle(origin, true)}
+        >
+          {body}
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+            <span
+              title={`${name} · ${absolute}`}
+              className="inline-flex items-center gap-1 text-[10px] tabular-nums text-on-surface-variant/75"
+            >
+              {isPrivate && <span className="font-bold text-purple-600 dark:text-purple-300">Note interne ·</span>}
+              {time}
+              {f.updatedAt && (
+                <span title={`Modifié le ${new Date(f.updatedAt).toLocaleString('fr-FR')}`}> · modifié</span>
+              )}
+            </span>
+            {actions && (
+              <span className="flex items-center gap-1 opacity-100 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+                {actions}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+      <UserAvatar
+        user={f.author}
+        name={name}
+        size="sm"
+        colorClass="bg-primary/15 text-primary"
+        className="mb-0.5 ring-2 ring-surface-container-lowest"
+      />
+    </div>
+  );
+}
+
+function ChatEmailBubble({ item, time, origin, expanded, onToggle, preview, body }) {
+  const m = item.data || {};
+  const inbound = m.direction === 'INBOUND';
+  const absolute = new Date(item.date).toLocaleString('fr-FR');
+  const speaker = inbound ? (m.sender || 'Demandeur') : 'Équipe support';
+  const avatarName = inbound ? speaker : 'Support';
+  const sizing = expanded ? 'w-[94%] sm:w-[86%]' : 'max-w-[88%] sm:max-w-[78%]';
+
+  return (
+    <div className={`group flex items-end gap-2.5 ${inbound ? 'justify-start' : 'justify-end'}`}>
+      {inbound && (
+        <UserAvatar
+          name={avatarName}
+          size="sm"
+          colorClass={chatAvatarColor(avatarName)}
+          className="mb-0.5 ring-2 ring-surface-container-lowest"
+        />
+      )}
+      <div className={`flex min-w-0 flex-col ${inbound ? 'items-start' : 'items-end'} ${sizing}`}>
+        <div className={`mb-1 flex max-w-full flex-wrap items-center gap-1.5 px-1 ${inbound ? 'justify-start' : 'justify-end'}`}>
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-black uppercase tracking-wider ${
+              inbound
+                ? 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {inbound ? <Inbox className="h-2.5 w-2.5" aria-hidden="true" /> : <Send className="h-2.5 w-2.5" aria-hidden="true" />}
+            {inbound ? 'Reçu' : 'Envoyé'}
+          </span>
+          <span className="max-w-[220px] truncate text-[11px] font-bold leading-tight text-on-surface">{speaker}</span>
+          <OriginPill origin={origin} />
+        </div>
+        <div
+          className={`act-bubble w-full min-w-0 border px-3.5 py-2.5 shadow-sm ${
+            inbound
+              ? 'rounded-2xl rounded-bl-md border-sky-500/30 bg-surface-container-lowest'
+              : 'rounded-2xl rounded-br-md border-emerald-500/30 bg-emerald-500/[0.08] dark:bg-emerald-500/[0.10]'
+          }`}
+          style={originBubbleStyle(origin, !inbound)}
+        >
+          <h4 className="text-[12px] font-bold leading-snug text-on-surface">
+            {m.subject || 'Sans objet'}
+          </h4>
+          <p className="mt-0.5 text-[10px] leading-snug text-on-surface-variant">
+            {inbound ? (
+              <>
+                <span className="font-semibold">De</span>{' '}
+                <span className="font-semibold text-on-surface">{m.sender || '—'}</span>
+              </>
+            ) : (
+              <>
+                <span className="font-semibold">À</span>{' '}
+                <span className="font-semibold text-on-surface">{m.recipients?.join(', ') || '—'}</span>
+                {m.sender && <span className="text-on-surface-variant/65"> · via {m.sender}</span>}
+              </>
+            )}
+          </p>
+          {!expanded && preview && (
+            <p className="mt-1.5 line-clamp-3 text-[12px] italic leading-relaxed text-on-surface-variant">
+              {preview}
+            </p>
+          )}
+          {expanded && body && (
+            <div className="mt-2 min-w-0 border-t border-outline-variant/25 pt-2">{body}</div>
+          )}
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onToggle?.(m.id)}
+              aria-expanded={expanded}
+              title={absolute}
+              className={`act-pill inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[10px] font-semibold text-primary
+                transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40
+                ${expanded ? 'is-open' : ''}`}
+            >
+              {expanded ? 'Replier' : 'Voir le message'}
+              <ChevronDown className={`h-3 w-3 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+            </button>
+            <span className="text-[10px] tabular-nums text-on-surface-variant/75" title={absolute}>{time}</span>
+          </div>
+        </div>
+      </div>
+      {!inbound && (
+        <UserAvatar
+          name="Support"
+          size="sm"
+          colorClass="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+          className="mb-0.5 ring-2 ring-surface-container-lowest"
+        />
+      )}
+    </div>
+  );
+}
+
+function ChatSystemNotice({ item, time, origin }) {
+  const event = item.data || {};
+  const type = event.type || '';
+  const absolute = new Date(item.date).toLocaleString('fr-FR');
+
+  if (type === 'MERGED_FROM') {
+    return (
+      <div className="flex justify-center">
+        <div className="w-full max-w-2xl">
+          <MergeCard item={item} />
+        </div>
+      </div>
+    );
+  }
+
+  const tone = TONES[toneOf(type)];
+  const label = eventTitle(event);
+  const detail = eventDetail(event);
+  const actor = event.actorName
+    || (event.actor && event.actor !== 'SYSTEM' ? event.actor : null);
+  const p = event.payload || {};
+  const changes = Array.isArray(p.changes) ? p.changes : null;
+  const showContentDiff = type === 'FOLLOWUP_EDITED' && p.contentChanged && (p.contentBefore || p.contentAfter);
+
+  return (
+    <div className="flex justify-center">
+      <div className="w-full max-w-[94%] rounded-2xl border border-outline-variant/50 bg-surface-container-lowest/90 px-3 py-2 shadow-sm backdrop-blur-sm sm:max-w-[78%]">
+        <div className="flex items-start gap-2">
+          <span
+            className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${tone}`}
+            aria-hidden="true"
+          >
+            {eventIcon(type)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold leading-tight text-on-surface">{label}</span>
+              <OriginPill origin={origin} />
+            </div>
+            {(actor || detail) && (
+              <p className="mt-0.5 text-[10px] leading-snug text-on-surface-variant">
+                {actor && (
+                  p.via === 'ai'
+                    ? <span className="font-semibold">suite à la réponse de {actor}</span>
+                    : <span className="font-semibold">par {actor}</span>
+                )}
+                {actor && detail && ' · '}
+                {detail && <span>{detail}</span>}
+              </p>
+            )}
+
+            {changes && changes.length > 0 && (
+              <div className="mt-1.5 overflow-hidden rounded-lg border border-outline-variant/20">
+                {changes.map((c, i) => (
+                  <div
+                    key={`${item.key}-chat-chg-${i}`}
+                    className="flex items-start gap-2 px-2 py-1 text-[10px] odd:bg-surface-container-low/40"
+                  >
+                    <span className="min-w-[90px] shrink-0 font-bold text-on-surface">{FIELD_LABELS[c.field] || c.field}</span>
+                    <span className="break-all text-red-600 line-through dark:text-red-400">{formatLogValue(c.fromLabel ?? c.from)}</span>
+                    <span className="act-faint shrink-0">→</span>
+                    <span className="break-all font-semibold text-emerald-600 dark:text-emerald-400">{formatLogValue(c.toLabel ?? c.to)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {showContentDiff && (
+              <div className="mt-1.5 overflow-hidden rounded-lg border border-outline-variant/20">
+                {p.contentBefore && (
+                  <div className="bg-surface-container-low/40 px-2 py-1 text-[10px]">
+                    <span className="font-bold text-on-surface">Avant : </span>
+                    <span className="break-all text-red-600 line-through dark:text-red-400">{p.contentBefore}</span>
+                  </div>
+                )}
+                {p.contentAfter && (
+                  <div className="px-2 py-1 text-[10px]">
+                    <span className="font-bold text-on-surface">Après : </span>
+                    <span className="break-all font-semibold text-emerald-600 dark:text-emerald-400">{p.contentAfter}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-1 text-[9px] tabular-nums text-on-surface-variant/60" title={absolute}>
+              {time}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
