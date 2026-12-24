@@ -106,7 +106,7 @@ describe('normalizeTaskConfig', () => {
     const config = normalizeTaskConfig({
       recipients: ['a@b.ci'],
       scope: 'filtered',
-      columns: ['description', 'dernier_mail', 'inconnue'],
+      columns: ['description', 'suivis', 'dernier_mail', 'inconnue'],
       status: 'open_group,solved',
       priority: 'p1,p2',
       teamId: '4',
@@ -121,7 +121,7 @@ describe('normalizeTaskConfig', () => {
       search: 'facture',
     });
     expect(config.scope).toBe('filtered');
-    expect(config.columns).toEqual(['description', 'dernier_mail']);
+    expect(config.columns).toEqual(['description', 'suivis', 'dernier_mail']);
     expect(config.status).toBe('OPEN_GROUP,SOLVED');
     expect(config.priority).toBe('P1,P2');
     expect(config.teamId).toBe('4');

@@ -48,6 +48,7 @@ export const DYNAMIC_PERIOD_VALUES = DYNAMIC_PERIOD_OPTIONS.map((o) => o.value);
 export const EXTRA_COLUMN_KEYS = [
   'description',
   'description_courte',
+  'suivis',
   'dernier_mail',
   'deuxieme_mail',
   'troisieme_mail',

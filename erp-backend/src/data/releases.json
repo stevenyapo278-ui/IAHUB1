@@ -1,6 +1,34 @@
 {
-  "currentVersion": "1.33.0",
+  "currentVersion": "1.34.0",
   "releases": [
+    {
+      "version": "1.34.0",
+      "date": "2026-12-24",
+      "title": "Extraction des tickets : colonne « Tous les suivis »",
+      "summary": "L’extraction des tickets (Excel, CSV, JSON et envois programmés) propose une nouvelle colonne qui reprend tous les échanges d’un ticket — commentaires et emails entrants/sortants — dans l’ordre chronologique. Les images intégrées y sont signalées par le marqueur [image].",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Dans le volet d’export et les envois programmés, cochez la nouvelle colonne « Tous les suivis (échanges) » pour obtenir l’historique complet du ticket dans une seule colonne."
+        },
+        {
+          "type": "feat",
+          "text": "Commentaires et emails (reçus et envoyés) sont fusionnés chronologiquement, une ligne par échange avec la date, l’auteur ou le sens, l’objet et le texte complet."
+        },
+        {
+          "type": "feat",
+          "text": "Les images intégrées aux suivis et aux emails sont remplacées par le marqueur [image], sans balise HTML ni URL."
+        },
+        {
+          "type": "improve",
+          "text": "Les notes internes privées ne sont incluses que pour les rôles équipe ; elles restent masquées pour les demandeurs."
+        },
+        {
+          "type": "feat",
+          "text": "L’API d’export accepte la colonne `suivis` (`columns=suivis`) en JSON, CSV et XLSX."
+        }
+      ]
+    },
     {
       "version": "1.33.0",
       "date": "2026-12-24",

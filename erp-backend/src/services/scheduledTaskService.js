@@ -20,7 +20,7 @@ const REPORT_STATUSES = [
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}/;
-const EXTRA_COLUMN_KEYS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS];
+const EXTRA_COLUMN_KEYS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS, 'suivis'];
 const SCOPES = ['filtered', 'all'];
 
 class ValidationError extends Error {

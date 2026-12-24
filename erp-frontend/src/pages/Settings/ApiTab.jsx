@@ -151,7 +151,7 @@ export default function ApiTab() {
   }
 
   const curlExample = createdKey
-    ? `curl -H "X-API-Key: ${createdKey.key}" \\\n  "${API_BASE}/tickets/export?format=xlsx&columns=description_courte,dernier_mail"`
+    ? `curl -H "X-API-Key: ${createdKey.key}" \\\n  "${API_BASE}/tickets/export?format=xlsx&columns=description_courte,dernier_mail,suivis"`
     : `curl -H "X-API-Key: iah_votre_cle" \\\n  "${API_BASE}/tickets/export?format=xlsx"`;
 
   return (
@@ -192,7 +192,7 @@ export default function ApiTab() {
           </div>
           <p className="text-[11px] text-on-surface-variant">
             Paramètres identiques à la liste des tickets : <code className="font-mono">format=json|csv|xlsx</code>,{' '}
-            <code className="font-mono">columns=description,description_courte,dernier_mail,…</code>,{' '}
+            <code className="font-mono">columns=description,description_courte,suivis,dernier_mail,…</code>,{' '}
             <code className="font-mono">status</code>, <code className="font-mono">priority</code>, <code className="font-mono">teamId</code>,{' '}
             <code className="font-mono">dateFrom</code>, <code className="font-mono">dateTo</code>, <code className="font-mono">search</code>…
           </p>

@@ -10,8 +10,10 @@ jest.mock('../prismaClient', () => ({
   ticketEvent: { findMany: jest.fn(async () => []) },
   // Journal des (ré)assignations pour la date d'attribution.
   reassignmentLog: { findMany: jest.fn(async () => []) },
-  // Rapports d'intervention (Followup) et résolution des acteurs (User).
+  // Rapports d'intervention (Followup), historique des échanges (Followup + TicketMessage)
+  // et résolution des acteurs (User).
   followup: { findMany: jest.fn(async () => []) },
+  ticketMessage: { findMany: jest.fn(async () => []) },
   user: { findMany: jest.fn(async () => []) },
   // Arbre minimal : « Système » est une sous-catégorie de « Matériel » →
   // l'extraction doit sortir racine + sous-chemin dans deux colonnes distinctes.
@@ -41,7 +43,9 @@ const {
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
   attachReopeningInfo,
+  attachExchangeHistory,
   computeReopeningInfo,
+  fetchReportTickets,
   previewReport,
   sendTicketReportEmail,
 } = require('./ticketReportService');
@@ -705,6 +709,110 @@ describe('résolution, escalades et rapports d\'intervention — colonnes d\'exp
       'rapport_intervention', 'rapport_intervention_par', 'date_rapport_intervention',
     ]));
     expect(line).toContain(';Oui;');
+  });
+});
+
+describe('colonne « Tous les suivis » (suivis) — historique complet des échanges', () => {
+  const at = (iso) => new Date(iso);
+
+  it('fusionne commentaires et emails par date croissante et marque les images [image]', async () => {
+    prisma.followup.findMany.mockResolvedValueOnce([
+      {
+        id: 1, ticketId: 123, isPrivate: false, mergedFromTicketId: null,
+        content: '<p>Bonjour</p><p><img src="/uploads/followup-images/a.png" /></p>',
+        createdAt: at('2026-10-01T09:00:00.000Z'),
+        author: { fullName: 'Tech Test', email: 'tech@prosuma.ci' },
+      },
+      {
+        id: 2, ticketId: 123, isPrivate: true, mergedFromTicketId: null,
+        content: '<p>Note interne</p>',
+        createdAt: at('2026-10-01T11:00:00.000Z'),
+        author: { fullName: 'Admin', email: 'admin@prosuma.ci' },
+      },
+    ]);
+    prisma.ticketMessage.findMany.mockResolvedValueOnce([
+      {
+        id: 3, ticketId: 123, direction: 'INBOUND',
+        sender: 'client@prosuma.ci', recipients: ['support@prosuma.ci'],
+        subject: 'Panne imprimante', body: 'Aperçu tronqué',
+        bodyHtml: '<p>Le papier est coincé</p><p><img src="cid:logo" /></p>',
+        timestamp: at('2026-10-01T10:00:00.000Z'), mergedFromTicketId: null,
+      },
+      {
+        id: 4, ticketId: 123, direction: 'OUTBOUND',
+        sender: 'support@prosuma.ci', recipients: ['client@prosuma.ci'],
+        subject: 'RE: Panne imprimante', body: 'Nous intervenons',
+        bodyHtml: null,
+        timestamp: at('2026-10-01T10:30:00.000Z'), mergedFromTicketId: null,
+      },
+    ]);
+
+    const tickets = [buildTicket()];
+    await attachExchangeHistory(tickets, { includePrivate: true });
+    const lines = tickets[0].suivis.split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toContain('Commentaire — Tech Test');
+    expect(lines[0]).toContain('[image]');
+    expect(lines[1]).toContain('Email reçu');
+    expect(lines[1]).toContain('De: client@prosuma.ci');
+    expect(lines[1]).toContain('Objet : Panne imprimante');
+    expect(lines[1]).toContain('Le papier est coincé');
+    expect(lines[1]).toContain('[image]');
+    expect(lines[2]).toContain('Email envoyé');
+    expect(lines[2]).toContain('À: client@prosuma.ci');
+    expect(lines[2]).toContain('Nous intervenons');
+    expect(lines[3]).toContain('Commentaire — Admin (Note interne)');
+    expect(lines[3]).toContain('Note interne');
+  });
+
+  it('masque les notes internes quand includePrivate=false (demandeur)', async () => {
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+    prisma.ticketMessage.findMany.mockResolvedValueOnce([]);
+    const tickets = [buildTicket()];
+    await attachExchangeHistory(tickets, { includePrivate: false });
+    expect(prisma.followup.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ticketId: { in: [123] }, isPrivate: false },
+    }));
+    expect(tickets[0].suivis).toBe('');
+  });
+
+  it('attache la colonne via fetchReportTickets selon le rôle (privé réservé au staff)', async () => {
+    prisma.ticket.findMany.mockResolvedValueOnce([buildTicket({ id: 123 })]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+    prisma.ticketMessage.findMany.mockResolvedValueOnce([]);
+    await fetchReportTickets(requester, {}, ['suivis']);
+    expect(prisma.followup.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ticketId: { in: [123] } },
+    }));
+
+    prisma.ticket.findMany.mockResolvedValueOnce([buildTicket({ id: 123 })]);
+    prisma.followup.findMany.mockResolvedValueOnce([]);
+    prisma.ticketMessage.findMany.mockResolvedValueOnce([]);
+    await fetchReportTickets({ ...requester, role: 'REQUESTER' }, {}, ['suivis']);
+    expect(prisma.followup.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ticketId: { in: [123] }, isPrivate: false },
+    }));
+  });
+
+  it('ajoute la colonne « Tous les suivis » dans le XLSX et le CSV', async () => {
+    const history = '[24/12/2026 10:00] Commentaire — Tech Test : Bonjour [image]\n[24/12/2026 10:05] Email reçu — De: client@prosuma.ci · Objet : Panne : Aperçu';
+    const ticket = buildTicket({ suivis: history });
+
+    const buffer = await buildTicketsXlsxBuffer([ticket], { extraColumns: ['suivis'] });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    expect(headers).toContain('Tous les suivis');
+    const row = sheet.getRow(2).values;
+    expect(row[headers.indexOf('Tous les suivis') + 1]).toBe(history);
+    const suivisCol = sheet.getColumn(headers.indexOf('Tous les suivis') + 1);
+    expect(suivisCol.alignment).toEqual(expect.objectContaining({ wrapText: true }));
+
+    const csv = await buildTicketsCsv([ticket], { extraColumns: ['suivis'] });
+    expect(csv.split('\n')[0].split(';')).toContain('suivis');
+    expect(csv).toContain('"[');
+    expect(csv).toContain('[image]');
   });
 });
 

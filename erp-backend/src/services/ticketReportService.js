@@ -363,6 +363,9 @@ async function fetchReportTickets(user, query, extraColumns = []) {
   if (needsRecentMessages(extras)) {
     await attachRecentMessages(tickets);
   }
+  if (needsExchangeHistory(extras)) {
+    await attachExchangeHistory(tickets, { includePrivate: canViewPrivateFollowups(user) });
+  }
   return tickets;
 }
 
@@ -554,6 +557,7 @@ function shortDescriptionText(content, max = SHORT_DESCRIPTION_MAX_CHARS) {
 // lot exporté (voir attachRecentMessages), pas une requête par ticket.
 const MAIL_COLUMN_COUNT = 4;
 const MAIL_COLUMN_KEYS = ['dernier_mail', 'deuxieme_mail', 'troisieme_mail', 'quatrieme_mail'];
+const HISTORY_COLUMN_KEY = 'suivis';
 
 const MAIL_DIRECTION_LABELS = { INBOUND: 'Entrant', OUTBOUND: 'Sortant' };
 
@@ -592,6 +596,14 @@ const EXTRA_COLUMN_DEFS = {
     width: 50,
     value: (t) => shortDescriptionText(t.content),
   },
+  [HISTORY_COLUMN_KEY]: {
+    key: HISTORY_COLUMN_KEY,
+    header: 'Tous les suivis',
+    csvHeader: HISTORY_COLUMN_KEY,
+    width: 80,
+    wrapText: true,
+    value: (t) => (typeof t.suivis === 'string' ? t.suivis : ''),
+  },
   ...Object.fromEntries(
     MAIL_COLUMN_KEYS.map((key, index) => [
       key,
@@ -619,6 +631,11 @@ function resolveExtraColumns(extraColumns) {
 function needsRecentMessages(extraColumns) {
   const keys = Array.isArray(extraColumns) ? extraColumns : [];
   return keys.some((k) => MAIL_COLUMN_KEYS.includes(k));
+}
+
+function needsExchangeHistory(extraColumns) {
+  const keys = Array.isArray(extraColumns) ? extraColumns : [];
+  return keys.includes(HISTORY_COLUMN_KEY);
 }
 
 // Attache à chaque ticket ses 4 derniers messages email (les plus récents d'abord).
@@ -656,6 +673,112 @@ async function attachRecentMessages(tickets, limit = MAIL_COLUMN_COUNT) {
     byTicket.set(row.ticketId, list);
   }
   for (const t of tickets) t.recentMessages = byTicket.get(t.id) || [];
+  return tickets;
+}
+
+// ── Colonne « Tous les suivis » : historique complet des échanges ────────────
+// Un suivi = un commentaire (Followup) ou un email du fil (TicketMessage). Les
+// deux sources sont fusionnées par date croissante dans une seule cellule, une
+// ligne par échange. Le HTML est converti en texte et chaque image intégrée est
+// marquée « [image] » (jamais d'URL ni de balise dans l'extraction).
+const PRIVATE_FOLLOWUP_ROLES = ['SUPERADMIN', 'ADMIN', 'HOTLINE', 'TECHNICIAN'];
+
+function canViewPrivateFollowups(user) {
+  return PRIVATE_FOLLOWUP_ROLES.includes(user?.role);
+}
+
+function exchangeBodyText(html) {
+  return htmlToText(String(html || '')).replace(/\s+/g, ' ').trim();
+}
+
+function formatFollowupHistoryEntry(row) {
+  const author = row.author?.fullName || row.author?.email || 'Auteur inconnu';
+  const flags = [];
+  if (row.isPrivate) flags.push('Note interne');
+  if (row.mergedFromTicketId) flags.push(`Ticket fusionné #${row.mergedFromTicketId}`);
+  const head = `[${formatFrenchDateTime(row.createdAt)}] Commentaire — ${author}${flags.length ? ` (${flags.join(' · ')})` : ''}`;
+  const body = exchangeBodyText(row.content);
+  return body ? `${head} : ${body}` : head;
+}
+
+function formatMessageHistoryEntry(row) {
+  const inbound = row.direction === 'INBOUND';
+  const recipients = Array.isArray(row.recipients) ? row.recipients.join(', ') : (row.recipients || '');
+  const parties = inbound
+    ? `De: ${row.sender || '—'}`
+    : `À: ${recipients || '—'}`;
+  const subject = String(row.subject || '').replace(/\s+/g, ' ').trim();
+  const merged = row.mergedFromTicketId ? ` (Ticket fusionné #${row.mergedFromTicketId})` : '';
+  const head = `[${formatFrenchDateTime(row.timestamp)}] Email ${inbound ? 'reçu' : 'envoyé'}${merged} — ${parties} · Objet : ${subject || '(sans objet)'}`;
+  const body = exchangeBodyText(row.bodyHtml || row.body);
+  return body ? `${head} : ${body}` : head;
+}
+
+// Charge en deux requêtes (une par source) tout l'historique des tickets du lot.
+// `includePrivate` est aligné sur la visibilité de la fiche ticket : les notes
+// internes ne sortent jamais pour un demandeur.
+async function attachExchangeHistory(tickets, { includePrivate = true } = {}) {
+  if (!Array.isArray(tickets) || tickets.length === 0) return tickets;
+  const ids = tickets.map((t) => Number(t?.id)).filter((id) => Number.isFinite(id));
+  if (ids.length === 0) return tickets;
+  if (tickets.every((t) => t && typeof t.suivis === 'string')) return tickets;
+
+  let followups = [];
+  let messages = [];
+  try {
+    const followupQuery = typeof prisma.followup?.findMany === 'function'
+      ? prisma.followup.findMany({
+          where: {
+            ticketId: { in: ids },
+            ...(includePrivate ? {} : { isPrivate: false }),
+          },
+          select: {
+            id: true, ticketId: true, content: true, isPrivate: true,
+            mergedFromTicketId: true, createdAt: true,
+            author: { select: { fullName: true, email: true } },
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      : Promise.resolve([]);
+    const messageQuery = typeof prisma.ticketMessage?.findMany === 'function'
+      ? prisma.ticketMessage.findMany({
+          where: { ticketId: { in: ids } },
+          select: {
+            id: true, ticketId: true, direction: true, sender: true, recipients: true,
+            subject: true, body: true, bodyHtml: true, timestamp: true,
+            mergedFromTicketId: true,
+          },
+          orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
+        })
+      : Promise.resolve([]);
+    [followups, messages] = await Promise.all([followupQuery, messageQuery]);
+  } catch (err) {
+    // Colonne d'information : un échec ne doit jamais faire échouer l'export.
+    console.error("[ticketReport] Chargement de l'historique des échanges impossible:", err.message);
+    followups = [];
+    messages = [];
+  }
+
+  const byTicket = new Map(ids.map((id) => [id, []]));
+  const add = (ticketId, sortAt, sourceOrder, line) => {
+    const list = byTicket.get(Number(ticketId));
+    if (list) list.push({ sortAt, sourceOrder, line });
+  };
+  for (const row of followups || []) {
+    const at = new Date(row.createdAt).getTime();
+    add(row.ticketId, Number.isFinite(at) ? at : 0, 0, formatFollowupHistoryEntry(row));
+  }
+  for (const row of messages || []) {
+    const at = new Date(row.timestamp).getTime();
+    add(row.ticketId, Number.isFinite(at) ? at : 0, 1, formatMessageHistoryEntry(row));
+  }
+
+  for (const t of tickets) {
+    if (!t) continue;
+    const list = byTicket.get(Number(t.id)) || [];
+    list.sort((a, b) => a.sortAt - b.sortAt || a.sourceOrder - b.sourceOrder);
+    t.suivis = list.map((entry) => entry.line).join('\n');
+  }
   return tickets;
 }
 
@@ -789,6 +912,9 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
   await attachReopeningInfo(tickets);
   await attachInterventionReports(tickets);
   const extras = resolveExtraColumns(extraColumns);
+  if (extras.some((extra) => extra.key === HISTORY_COLUMN_KEY)) {
+    await attachExchangeHistory(tickets);
+  }
   const techCount = maxTechnicianCount(tickets);
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Tickets');
@@ -843,6 +969,14 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     'slaResponseDueAt', 'slaResolutionDueAt', 'slaBreachedAt', 'firstResponseAt',
   ]) {
     sheet.getColumn(col).numFmt = 'dd/mm/yyyy hh:mm';
+  }
+  for (const extra of extras) {
+    if (extra.wrapText) {
+      const colIndex = sheet.columns.findIndex((col) => col.key === extra.key);
+      if (colIndex >= 0) {
+        sheet.getColumn(colIndex + 1).alignment = { wrapText: true, vertical: 'top' };
+      }
+    }
   }
   const headerRow = sheet.getRow(1);
   headerRow.font = { bold: true };
@@ -911,6 +1045,9 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
   await attachReopeningInfo(tickets);
   await attachInterventionReports(tickets);
   const extras = resolveExtraColumns(extraColumns);
+  if (extras.some((extra) => extra.key === HISTORY_COLUMN_KEY)) {
+    await attachExchangeHistory(tickets);
+  }
   const techCount = maxTechnicianCount(tickets);
   const techHeaders = Array.from(
     { length: techCount },
@@ -1116,6 +1253,9 @@ module.exports = {
   decorateCategoryPaths,
   attachRecentMessages,
   needsRecentMessages,
+  attachExchangeHistory,
+  needsExchangeHistory,
+  canViewPrivateFollowups,
   ticketDescriptionText,
   shortDescriptionText,
   formatMailCell,
@@ -1125,6 +1265,7 @@ module.exports = {
   computeReopeningInfo,
   MAIL_COLUMN_KEYS,
   MAIL_COLUMN_COUNT,
+  HISTORY_COLUMN_KEY,
   sendTicketsExport,
   TICKET_EXPORT_SELECT: REPORT_SELECT,
   previewReport,

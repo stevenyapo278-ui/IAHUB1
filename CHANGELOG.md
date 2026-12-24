@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.34.0 — 2026-12-24
+
+**Extraction des tickets : colonne « Tous les suivis »**
+
+L’extraction des tickets (Excel, CSV, JSON et envois programmés) propose une nouvelle colonne qui reprend tous les échanges d’un ticket — commentaires et emails entrants/sortants — dans l’ordre chronologique. Les images intégrées y sont signalées par le marqueur [image].
+
+### Nouveautés
+
+- Dans le volet d’export et les envois programmés, cochez la nouvelle colonne « Tous les suivis (échanges) » pour obtenir l’historique complet du ticket dans une seule colonne.
+- Commentaires et emails (reçus et envoyés) sont fusionnés chronologiquement, une ligne par échange avec la date, l’auteur ou le sens, l’objet et le texte complet.
+- Les images intégrées aux suivis et aux emails sont remplacées par le marqueur [image], sans balise HTML ni URL.
+- L’API d’export accepte la colonne `suivis` (`columns=suivis`) en JSON, CSV et XLSX.
+
+### Améliorations
+
+- Les notes internes privées ne sont incluses que pour les rôles équipe ; elles restent masquées pour les demandeurs.
+
 ## 1.33.0 — 2026-12-24
 
 **Suivi des tickets : mode bulles de conversation**

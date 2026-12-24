@@ -96,7 +96,7 @@ Mêmes filtres et colonnes que l'export du navigateur (y compris `updatedFrom`, 
 | Paramètre | Valeurs |
 |-----------|---------|
 | `format` | `json` (défaut), `csv` ou `xlsx` |
-| `columns` | colonnes supplémentaires : `description`, `description_courte`, `dernier_mail`, `deuxieme_mail`, `troisieme_mail`, `quatrieme_mail` |
+| `columns` | colonnes supplémentaires : `description`, `description_courte`, `suivis`, `dernier_mail`, `deuxieme_mail`, `troisieme_mail`, `quatrieme_mail` |
 | `status`, `priority`, `teamId`, `assignedToId`, `category`, `search` | filtres de la liste des tickets |
 | `dateFrom`, `dateTo`, `updatedFrom`, `updatedTo`, `dateField` | bornes ISO (`dateField=updatedAt` pour cibler la dernière modification) |
 | `includeDeleted`, `onlyDeleted` | inclure / isoler la corbeille |
@@ -105,9 +105,16 @@ Mêmes filtres et colonnes que l'export du navigateur (y compris `updatedFrom`, 
 Les colonnes standard (numéro, titre, objet du mail d'origine, statut, priorité, dates, SLA…) sont **toujours**
 exportées ; `columns` s'y ajoute à la fin.
 
+La colonne `suivis` (« Tous les suivis ») reprend **tous les échanges** du ticket —
+commentaires (suivis) et emails entrants/sortants — dans l'ordre chronologique, une
+ligne par échange : date, type, auteur/sens, objet éventuel et texte complet. Les
+images intégrées sont remplacées par le marqueur `[image]` (aucune URL ni balise HTML).
+Les notes internes privées ne sont incluses que pour les rôles équipe (jamais pour un
+demandeur). En JSON, le champ correspondant est `suivis`.
+
 ```bash
 curl -H "X-API-Key: iah_votre_cle" \
-  "https://erp.exemple.ci/api/tickets/export?format=xlsx&columns=description_courte,dernier_mail" \
+  "https://erp.exemple.ci/api/tickets/export?format=xlsx&columns=description_courte,dernier_mail,suivis" \
   -o tickets.xlsx
 ```
 

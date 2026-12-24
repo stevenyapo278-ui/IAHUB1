@@ -15,12 +15,16 @@ const {
   decorateCategoryPaths,
   attachRecentMessages,
   needsRecentMessages,
+  attachExchangeHistory,
+  needsExchangeHistory,
+  canViewPrivateFollowups,
   attachReopeningInfo,
   attachInterventionReports,
   ticketDescriptionText,
   shortDescriptionText,
   formatMailCell,
   MAIL_COLUMN_KEYS,
+  HISTORY_COLUMN_KEY,
 } = require('../services/ticketReportService');
 const { autoAssignTechnician } = require('../services/ticketAutoAssign');
 const { logEvent } = require('../services/ticketEvent');
@@ -583,7 +587,7 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
   // Elles s'AJOUTENT aux colonnes de base ci-dessus (jamais à leur place). La clé
   // `description` est un alias : le texte du ticket est stocké dans le champ `content`
   // (il n'existe aucune colonne `description` en base — la sélectionner plantait Prisma).
-  const EXTRA_EXPORT_COLUMNS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS];
+  const EXTRA_EXPORT_COLUMNS = ['description', 'description_courte', ...MAIL_COLUMN_KEYS, HISTORY_COLUMN_KEY];
   const columnsList = String(columns || '')
     .split(',')
     .map((c) => c.trim())
@@ -618,6 +622,12 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
   // fil email du ticket, chargés en une seule requête pour tout le lot.
   if (needsRecentMessages(extraColumns)) {
     await attachRecentMessages(tickets);
+  }
+  // Colonne « Tous les suivis » : tous les commentaires + emails du ticket,
+  // fusionnés chronologiquement, images marquées [image]. Notes internes
+  // masquées aux demandeurs (même règle que la fiche ticket).
+  if (needsExchangeHistory(extraColumns)) {
+    await attachExchangeHistory(tickets, { includePrivate: canViewPrivateFollowups(req.user) });
   }
 
   if (format === 'xlsx') {

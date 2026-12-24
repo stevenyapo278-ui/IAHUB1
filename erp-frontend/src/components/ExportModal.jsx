@@ -46,6 +46,7 @@ const ALL_COLUMNS = [
   { key: 'closedAt', label: 'Date fermeture' },
   { key: 'description', label: 'Description' },
   { key: 'description_courte', label: 'Description courte' },
+  { key: 'suivis', label: 'Tous les suivis (échanges)' },
   { key: 'dernier_mail', label: 'Dernier mail' },
   { key: 'deuxieme_mail', label: '2ème mail' },
   { key: 'troisieme_mail', label: '3ème mail' },
