@@ -22,6 +22,7 @@ export const SKINS = [
   { id: 'amber',    label: 'Amber',    emoji: '🟡', primary: '#f59e0b' },
   { id: 'coral',    label: 'Coral',    emoji: '🩷', primary: '#ff6b5e' },
   { id: 'console',  label: 'Console',  emoji: '💻', primary: '#15803d' },
+  { id: 'liquid',   label: 'Liquid Glass', emoji: '💧', primary: '#6ab5ff' },
 ];
 
 // ─── Layout presets ─────────────────────────────────────────────────────────

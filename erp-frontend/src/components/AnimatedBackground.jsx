@@ -59,6 +59,13 @@ export default function AnimatedBackground() {
             backgroundSize: '24px 24px',
           }}
         />
+
+        {/* ── Lumière ambiante « Liquid Glass » — visible uniquement avec le skin liquid ── */}
+        <div className="liquid-aurora" aria-hidden="true">
+          <span className="liquid-aurora__orb liquid-aurora__orb--one" />
+          <span className="liquid-aurora__orb liquid-aurora__orb--two" />
+          <span className="liquid-aurora__orb liquid-aurora__orb--three" />
+        </div>
       </div>
     </>
   );

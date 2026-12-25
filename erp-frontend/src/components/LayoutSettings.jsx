@@ -67,7 +67,7 @@ export default function LayoutSettings({ open, onClose }) {
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-            className="fixed right-0 top-0 bottom-0 z-[91] w-[380px] max-w-[90vw] flex flex-col shadow-2xl"
+            className="liquid-surface-panel fixed right-0 top-0 bottom-0 z-[91] w-[380px] max-w-[90vw] flex flex-col shadow-2xl"
             style={{
               backgroundColor: 'var(--color-surface-container-lowest)',
               borderLeft: '1px solid var(--color-outline-variant)',

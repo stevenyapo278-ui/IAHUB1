@@ -138,7 +138,7 @@ export default function WhatsNewModal() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.99 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-outline-variant bg-surface-container-lowest shadow-2xl shadow-black/25"
+            className="liquid-surface-panel relative w-full sm:max-w-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-outline-variant bg-surface-container-lowest shadow-2xl shadow-black/25"
           >
             {/* En-tête */}
             <div className="relative shrink-0 overflow-hidden border-b border-outline-variant px-5 sm:px-7 pt-6 pb-5">

@@ -1,6 +1,34 @@
 {
-  "currentVersion": "1.34.0",
+  "currentVersion": "1.35.0",
   "releases": [
+    {
+      "version": "1.35.0",
+      "date": "2026-12-25",
+      "title": "Transitions de pages fluides et thème Liquid Glass",
+      "summary": "L’ERP gagne des transitions de pages fluides inspirées d’HyperOS et un nouveau thème « Liquid Glass » : surfaces en verre dépoli, lumière ambiante douce, palette bleu profond et champs arrondis, disponibles dans Personnaliser > Skins.",
+      "highlights": [
+        {
+          "type": "feat",
+          "text": "Chaque changement de page anime la vue sortante en léger zoom/flou et fait entrer la nouvelle depuis la bonne direction (avant ou retour arrière), sans retarder le chargement des données."
+        },
+        {
+          "type": "feat",
+          "text": "Nouveau thème « Liquid Glass » dans Personnaliser > Skins : sidebar, header, cartes, modales et tiroir mobile passent en verre dépoli avec reflets subtils et dégradés bleu profond."
+        },
+        {
+          "type": "feat",
+          "text": "La lumière ambiante se déploie en arrière-plan du thème Liquid Glass (orbes bleu/cyan/violet en dérive lente) et les champs de formulaire deviennent plus arrondis avec un halo de focus doux."
+        },
+        {
+          "type": "improve",
+          "text": "Le thème fonctionne en mode sombre comme en mode clair, avec un repli lisible si le flou d’arrière-plan n’est pas pris en charge par le navigateur."
+        },
+        {
+          "type": "improve",
+          "text": "Les animations sont réduites automatiquement si l’utilisateur a activé « Réduire les animations » dans son système."
+        }
+      ]
+    },
     {
       "version": "1.34.0",
       "date": "2026-12-24",

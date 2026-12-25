@@ -288,7 +288,7 @@ export default function GlobalSearch() {
             className="relative w-full max-w-2xl z-10"
           >
             <div
-              className="rounded-2xl shadow-2xl border overflow-hidden"
+              className="liquid-surface-panel rounded-2xl shadow-2xl border overflow-hidden"
               style={{
                 backgroundColor: 'var(--color-surface-container-lowest)',
                 borderColor: 'var(--color-outline-variant)',

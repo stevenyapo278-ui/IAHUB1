@@ -3,6 +3,23 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.35.0 — 2026-12-25
+
+**Transitions de pages fluides et thème Liquid Glass**
+
+L’ERP gagne des transitions de pages fluides inspirées d’HyperOS et un nouveau thème « Liquid Glass » : surfaces en verre dépoli, lumière ambiante douce, palette bleu profond et champs arrondis, disponibles dans Personnaliser > Skins.
+
+### Nouveautés
+
+- Chaque changement de page anime la vue sortante en léger zoom/flou et fait entrer la nouvelle depuis la bonne direction (avant ou retour arrière), sans retarder le chargement des données.
+- Nouveau thème « Liquid Glass » dans Personnaliser > Skins : sidebar, header, cartes, modales et tiroir mobile passent en verre dépoli avec reflets subtils et dégradés bleu profond.
+- La lumière ambiante se déploie en arrière-plan du thème Liquid Glass (orbes bleu/cyan/violet en dérive lente) et les champs de formulaire deviennent plus arrondis avec un halo de focus doux.
+
+### Améliorations
+
+- Le thème fonctionne en mode sombre comme en mode clair, avec un repli lisible si le flou d’arrière-plan n’est pas pris en charge par le navigateur.
+- Les animations sont réduites automatiquement si l’utilisateur a activé « Réduire les animations » dans son système.
+
 ## 1.34.0 — 2026-12-24
 
 **Extraction des tickets : colonne « Tous les suivis »**

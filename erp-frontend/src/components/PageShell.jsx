@@ -38,7 +38,7 @@ export default function PageShell({
     <div className={fill ? 'flex flex-col flex-1 min-h-0' : 'flex flex-col min-h-screen'}>
       {/* ── Sticky Top Header ─────────────────────────────────────────── */}
       {!hideHeader && <div
-        className="sticky top-0 z-20 shrink-0 border-b backdrop-blur-sm px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 flex-wrap"
+        className="page-shell-header sticky top-0 z-20 shrink-0 border-b backdrop-blur-sm px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-4 flex-wrap"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--color-surface-container-lowest) 95%, transparent)',
           borderColor: 'color-mix(in srgb, var(--color-outline-variant) 30%, transparent)',

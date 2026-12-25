@@ -21,7 +21,7 @@
     'default': '#0067ff', bento: '#ff5a1f', aqua: '#1597a5', lime: '#9ccc1f',
     lilac: '#6d5ba6', prism: '#6d28d9', midnight: '#4f5bd5', ocean: '#0a84ff',
     graphite: '#2b2b30', emerald: '#059669', amber: '#f59e0b', coral: '#ff6b5e',
-    'console': '#15803d',
+    'console': '#15803d', liquid: '#6ab5ff',
   };
   var skin = null;
   try { skin = localStorage.getItem('skin'); } catch (e) { /* stockage indisponible */ }
@@ -50,7 +50,7 @@
   s.setProperty('--boot-primary-dark', shade(primary, 0.75));
   s.setProperty('--boot-primary-40', 'rgba(' + hexToRgb(primary).r + ',' + hexToRgb(primary).g + ',' + hexToRgb(primary).b + ',0.4)');
   s.setProperty('--boot-primary-25', 'rgba(' + hexToRgb(primary).r + ',' + hexToRgb(primary).g + ',' + hexToRgb(primary).b + ',0.25)');
-  s.setProperty('--boot-bg', dark ? '#060a14' : '#F8FAFC');
+  s.setProperty('--boot-bg', dark ? (skin === 'liquid' ? '#070d1c' : '#060a14') : '#F8FAFC');
   s.setProperty('--boot-text', dark ? '#e2e8f0' : '#0f172a');
   s.setProperty('--boot-track', dark ? '#1f2937' : '#e2e8f0');
 })();

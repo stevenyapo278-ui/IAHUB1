@@ -877,6 +877,63 @@ html.xmas-palette.dark {
   --skin-info:                  #38bdf8;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════════ */
+/* LIQUID GLASS SKIN — verre dépoli, bleu profond, lumière ambiante douce         */
+/* Variables de surfaces légèrement translucides : les cartes, la sidebar et le    */
+/* header deviennent du verre sans modifier les composants au cas par cas.        */
+/* ═══════════════════════════════════════════════════════════════════════════════ */
+[data-skin=liquid] {
+  --skin-background:           #eef4ff;
+  --skin-surface:              rgba(255, 255, 255, 0.74);
+  --skin-surface-muted:        rgba(220, 233, 255, 0.62);
+  --skin-foreground:           #0a1730;
+  --skin-muted-foreground:     #52688c;
+  --skin-border:               rgba(104, 138, 199, 0.24);
+  --skin-primary:              #2f7df6;
+  --skin-primary-hover:        #2568d8;
+  --skin-primary-foreground:   #ffffff;
+  --skin-ring:                 #4c94ff;
+  --skin-success:              #16a34a;
+  --skin-warning:              #d97706;
+  --skin-danger:               #dc2626;
+  --skin-info:                 #0ea5e9;
+  --skin-radius-card:          1.25rem;
+  --liquid-glow-a:             rgba(92, 158, 255, 0.38);
+  --liquid-glow-b:             rgba(124, 214, 255, 0.30);
+  --liquid-glow-c:             rgba(150, 132, 255, 0.24);
+  --liquid-highlight:          rgba(255, 255, 255, 0.55);
+}
+
+[data-skin=liquid].dark {
+  --skin-background:           #070d1c;
+  --skin-surface:              rgba(15, 27, 54, 0.68);
+  --skin-surface-muted:        rgba(22, 38, 74, 0.58);
+  --skin-foreground:           #eaf2ff;
+  --skin-muted-foreground:     #9db3d7;
+  --skin-border:               rgba(148, 184, 255, 0.16);
+  --skin-primary:              #6ab5ff;
+  --skin-primary-hover:        #8ac6ff;
+  --skin-primary-foreground:   #04101f;
+  --skin-ring:                 #6ab5ff;
+  --skin-success:              #5ee79a;
+  --skin-warning:              #fcc85a;
+  --skin-danger:               #ff8f8f;
+  --skin-info:                 #6bd6ff;
+  --skin-radius-card:          1.25rem;
+  --liquid-glow-a:             rgba(43, 124, 255, 0.42);
+  --liquid-glow-b:             rgba(64, 196, 255, 0.24);
+  --liquid-glow-c:             rgba(112, 86, 255, 0.26);
+  --liquid-highlight:          rgba(255, 255, 255, 0.12);
+}
+
+/* Mode OLED : fond noir pur, surfaces verre sombre */
+html[data-skin=liquid][data-oled=true] {
+  --skin-background:           #000000;
+  --skin-surface:              rgba(10, 10, 14, 0.78);
+  --skin-surface-muted:        rgba(22, 22, 30, 0.66);
+  --skin-border:               rgba(160, 190, 255, 0.14);
+}
+
 /* OLED Dark Mode */
 [data-oled=true] {
   --skin-background:           #000000;
@@ -4095,4 +4152,229 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   background: #10b981;
   border: 3px solid #fff;
   box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.25), 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════ */
+/* LIQUID GLASS — effets verre dépoli, lumière ambiante, champs arrondis          */
+/* Tout est scopé sur html[data-skin="liquid"] : les autres skins sont inchangés.  */
+/* ═══════════════════════════════════════════════════════════════════════════════ */
+
+@keyframes liquid-drift-a {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-4vw, 5vh, 0) scale(1.12); }
+}
+@keyframes liquid-drift-b {
+  0%   { transform: translate3d(0, 0, 0) scale(1.05); }
+  100% { transform: translate3d(5vw, -4vh, 0) scale(0.94); }
+}
+@keyframes liquid-drift-c {
+  0%   { transform: translate3d(0, 0, 0) scale(0.96); }
+  100% { transform: translate3d(3vw, 4vh, 0) scale(1.1); }
+}
+
+/* ── Lumière ambiante douce (orbes flous, dérive lente) ─────────────────────── */
+.liquid-aurora { display: none; }
+
+[data-skin="liquid"] .liquid-aurora {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+[data-skin="liquid"] .liquid-aurora__orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+  will-change: transform;
+  pointer-events: none;
+}
+
+[data-skin="liquid"] .liquid-aurora__orb--one {
+  width: 56vw;
+  height: 56vw;
+  top: -24vw;
+  right: -12vw;
+  background: radial-gradient(circle, var(--liquid-glow-a) 0%, transparent 68%);
+  animation: liquid-drift-a 28s ease-in-out infinite alternate;
+}
+
+[data-skin="liquid"] .liquid-aurora__orb--two {
+  width: 46vw;
+  height: 46vw;
+  bottom: -22vw;
+  left: -14vw;
+  background: radial-gradient(circle, var(--liquid-glow-b) 0%, transparent 70%);
+  animation: liquid-drift-b 24s ease-in-out infinite alternate;
+}
+
+[data-skin="liquid"] .liquid-aurora__orb--three {
+  width: 34vw;
+  height: 34vw;
+  top: 32%;
+  left: 42%;
+  background: radial-gradient(circle, var(--liquid-glow-c) 0%, transparent 72%);
+  animation: liquid-drift-c 32s ease-in-out infinite alternate;
+}
+
+/* ── Chrome de l'application : sidebar + header en verre dépoli ─────────────── */
+html[data-skin="liquid"] .app-sidebar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-surface-container-lowest) 88%, transparent),
+    color-mix(in srgb, var(--color-surface-container-low) 72%, transparent)
+  ) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(170%);
+  backdrop-filter: blur(30px) saturate(170%);
+  border-right-color: color-mix(in srgb, var(--color-primary) 18%, var(--color-outline-variant)) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.05), 24px 0 60px -48px rgba(0, 0, 0, 0.75);
+}
+
+html[data-skin="liquid"] .app-header {
+  background: color-mix(in srgb, var(--color-surface-container-lowest) 64%, transparent) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(26px) saturate(170%);
+  border-bottom-color: color-mix(in srgb, var(--color-primary) 14%, var(--color-outline-variant)) !important;
+  box-shadow: inset 0 1px 0 var(--liquid-highlight);
+}
+
+html[data-skin="liquid"] .page-shell-header {
+  background: color-mix(in srgb, var(--color-surface-container-lowest) 72%, transparent) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border-bottom-color: color-mix(in srgb, var(--color-primary) 14%, var(--color-outline-variant)) !important;
+  box-shadow: inset 0 1px 0 var(--liquid-highlight);
+}
+
+/* ── Cartes, widgets, modales et panneaux : verre + reflet spéculaire doux ──── */
+html[data-skin="liquid"] .bento-card,
+html[data-skin="liquid"] .dashboard-widget,
+html[data-skin="liquid"] .glass-panel,
+html[data-skin="liquid"] .liquid-surface-panel,
+html[data-skin="liquid"] :where(
+  .bg-surface.rounded-2xl.border,
+  .bg-surface-container-lowest.rounded-2xl.border,
+  .bg-surface-container-low.rounded-2xl.border
+) {
+  background-color: color-mix(in srgb, var(--color-surface-container-lowest) 82%, transparent) !important;
+  background-image: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(120, 175, 255, 0.06) 100%
+  );
+  border-color: color-mix(in srgb, var(--color-primary) 12%, var(--color-outline-variant)) !important;
+  box-shadow:
+    inset 0 1px 0 var(--liquid-highlight),
+    0 18px 42px -30px rgba(0, 8, 26, 0.75) !important;
+}
+
+html[data-skin="liquid"] .bento-card,
+html[data-skin="liquid"] .dashboard-widget,
+html[data-skin="liquid"] .glass-panel {
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border-radius: var(--skin-radius-card);
+}
+
+html[data-skin="liquid"] .liquid-surface-panel,
+html[data-skin="liquid"] :where(
+  .bg-surface.rounded-2xl.border,
+  .bg-surface-container-lowest.rounded-2xl.border,
+  .bg-surface-container-low.rounded-2xl.border
+) {
+  -webkit-backdrop-filter: blur(30px) saturate(175%);
+  backdrop-filter: blur(30px) saturate(175%);
+}
+
+/* ── Mobile : tiroir latéral et voile en verre ───────────────────────────────── */
+@media (max-width: 767px) {
+  html[data-skin="liquid"] .app-sidebar.mobile-open {
+    border-radius: 0 24px 24px 0;
+    box-shadow: 0 24px 80px -20px rgba(0, 0, 0, 0.65);
+  }
+  html[data-skin="liquid"] .sidebar-backdrop {
+    background: rgba(3, 8, 20, 0.48);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+}
+
+html[data-skin="liquid"] .bento-card-header {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--color-outline-variant) 70%, transparent);
+}
+
+/* ── Navigation : pastille active en dégradé subtil ─────────────────────────── */
+html[data-skin="liquid"] .sidebar-item {
+  border-radius: 12px;
+}
+
+html[data-skin="liquid"] .sidebar-item.active {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-primary) 24%, transparent),
+    color-mix(in srgb, var(--color-primary) 9%, transparent)
+  );
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* ── Champs arrondis, translucides, halo de focus doux ───────────────────────── */
+html[data-skin="liquid"] :where(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
+  textarea,
+  select
+) {
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--color-surface-container-high) 78%, transparent);
+  border-color: color-mix(in srgb, var(--color-outline-variant) 88%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+html[data-skin="liquid"] :where(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
+  textarea,
+  select
+):focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--color-primary) 72%, transparent);
+  background-color: color-mix(in srgb, var(--color-surface-container-high) 92%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--color-primary) 20%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* ── Repli si backdrop-filter n'est pas supporté : surfaces lisibles ─────────── */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-skin="liquid"] .app-sidebar,
+  html[data-skin="liquid"] .app-header,
+  html[data-skin="liquid"] .page-shell-header,
+  html[data-skin="liquid"] .bento-card,
+  html[data-skin="liquid"] .dashboard-widget,
+  html[data-skin="liquid"] .glass-panel,
+  html[data-skin="liquid"] .liquid-surface-panel,
+  html[data-skin="liquid"] :where(
+    .bg-surface.rounded-2xl.border,
+    .bg-surface-container-lowest.rounded-2xl.border,
+    .bg-surface-container-low.rounded-2xl.border
+  ) {
+    background-color: var(--color-surface-container-lowest) !important;
+  }
+}
+
+/* ── Transitions de page : couche dédiée (Framer Motion pilote transform/flou) ─ */
+.page-transition-layer {
+  backface-visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-skin="liquid"] .liquid-aurora__orb {
+    animation: none !important;
+  }
+  .page-transition-layer {
+    filter: none !important;
+  }
 }

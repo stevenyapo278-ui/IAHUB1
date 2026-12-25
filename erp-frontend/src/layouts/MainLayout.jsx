@@ -57,6 +57,7 @@ import { useAppVersion } from '../hooks/useAppVersion';
 import { resolveAvatarUrl } from '../components/UserAvatar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GlobalSearch from '../components/GlobalSearch';
+import PageTransition from '../components/PageTransition';
 import NotificationPanel from '../components/NotificationPanel';
 import FloatingDock from '../components/FloatingDock';
 import LayoutSettings from '../components/LayoutSettings';
@@ -762,7 +763,7 @@ export default function MainLayout() {
         style={{ marginLeft: sidebarW }}
       >
         <header
-          className="h-14 flex items-center gap-2 sm:gap-3 px-4 sm:px-6 shrink-0 border-b backdrop-blur-xl sticky top-0 z-30 transition-all duration-200"
+          className="app-header h-14 flex items-center gap-2 sm:gap-3 px-4 sm:px-6 shrink-0 border-b backdrop-blur-xl sticky top-0 z-30 transition-all duration-200"
           style={{
             backgroundColor: 'var(--color-surface-container-lowest)',
             borderColor: 'var(--color-outline-variant)',
@@ -886,15 +887,12 @@ export default function MainLayout() {
           className="flex-1 flex flex-col min-h-0 min-w-0 relative bg-inherit"
           style={{ backgroundColor: 'var(--color-background)' }}
         >
-          {/* Pas d'AnimatePresence ici : mode="wait" bloquait le montage
-              de la nouvelle page jusqu'à la fin de l'animation de sortie
-              (0.2s), retardant le useEffect de chargement des données.
-              Comme Katalyst, on utilise Suspense + Suspense directement.
-              Les transitions internes (slides) restent gérées par
-              AnimatePresence dans chaque page si besoin. */}
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          {/* Transition de page globale (style HyperOS : flou + échelle + direction).
+              Le nouveau contenu est monté immédiatement (popLayout), sans attendre
+              la fin de l'animation de sortie, pour ne pas retarder les chargements. */}
+          <PageTransition>
             <Outlet />
-          </div>
+          </PageTransition>
         </main>
       </div>
 
