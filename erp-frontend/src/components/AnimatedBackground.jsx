@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { motion } from 'framer-motion';
 import ChristmasEffects from './ChristmasEffects';
 import { useXmas } from '../hooks/useXmas';
 
@@ -18,6 +17,19 @@ export default function AnimatedBackground() {
     };
   }, [xmas.active, xmas.nightMode, xmas.palette]);
 
+  // Met en pause les dégradés animés quand l'onglet est masqué : zéro travail
+  // GPU en arrière-plan, reprise immédiate au retour.
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => root.classList.toggle('app-hidden', document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      root.classList.remove('app-hidden');
+    };
+  }, []);
+
   return (
     <>
       {/* ── Effets Noël — rendu directement (sans wrapper) pour que les z-index
@@ -32,26 +44,12 @@ export default function AnimatedBackground() {
         />
       )}
 
-      {/* ── Fond animé (dégradés subtils) — reste en arrière-plan ── */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <motion.div
-          animate={{ x: [0, 40, 0], y: [0, -30, 0] }}
-          transition={{ duration: 15, repeat: Infinity, ease: 'linear' }}
-          className="absolute -top-40 -right-40 h-[500px] w-[500px] rounded-full opacity-20"
-          style={{
-            background: 'radial-gradient(circle, var(--color-primary) 0%, transparent 70%)',
-            filter: 'blur(60px)',
-          }}
-        />
-        <motion.div
-          animate={{ x: [0, -50, 0], y: [0, 40, 0] }}
-          transition={{ duration: 12, repeat: Infinity, ease: 'linear' }}
-          className="absolute -bottom-40 -left-40 h-[400px] w-[400px] rounded-full opacity-15"
-          style={{
-            background: 'radial-gradient(circle, var(--color-secondary) 0%, transparent 70%)',
-            filter: 'blur(60px)',
-          }}
-        />
+      {/* ── Fond animé (dégradés subtils) — reste en arrière-plan ──
+           Dégradés radiaux sans `filter: blur()` + animation CSS transform
+           uniquement (composited), au lieu de deux motion.div en boucle. */}
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+        <div className="ambient-blob ambient-blob--one" />
+        <div className="ambient-blob ambient-blob--two" />
         <div
           className="absolute inset-0 opacity-[0.03]"
           style={{
@@ -61,7 +59,7 @@ export default function AnimatedBackground() {
         />
 
         {/* ── Lumière ambiante « Liquid Glass » — visible uniquement avec le skin liquid ── */}
-        <div className="liquid-aurora" aria-hidden="true">
+        <div className="liquid-aurora">
           <span className="liquid-aurora__orb liquid-aurora__orb--one" />
           <span className="liquid-aurora__orb liquid-aurora__orb--two" />
           <span className="liquid-aurora__orb liquid-aurora__orb--three" />

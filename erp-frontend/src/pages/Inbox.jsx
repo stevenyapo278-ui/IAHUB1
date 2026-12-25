@@ -686,10 +686,11 @@ export default function Inbox() {
   useEffect(() => { refreshCounts(); }, [refreshCounts]);
   useEffect(() => { loadCustomFolders(); }, [loadCustomFolders]);
 
-  // Auto-refresh toutes les 15s — uniquement les compteurs (pas la liste complète)
+  // Auto-refresh toutes les 15s — uniquement les compteurs (pas la liste complète),
+  // et seulement quand l'onglet est visible (pas de requêtes en arrière-plan).
   useEffect(() => {
     const id = setInterval(() => {
-      refreshCounts();
+      if (document.visibilityState === 'visible') refreshCounts();
     }, 15000);
     return () => clearInterval(id);
   }, [refreshCounts]);

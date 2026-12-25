@@ -63,6 +63,7 @@ import UndoToast from '../components/UndoToast';
 import { flattenCategoryTree } from '../utils/categoryTree';
 import { stripHtml } from '../utils/sanitize';
 import EmptyState from '../components/EmptyState';
+import { readPageCache, writePageCache } from '../utils/pageCache';
 
 import KanbanBoard from '../components/KanbanBoard';
 import TeamFolderView from '../components/TeamFolderView';
@@ -1213,6 +1214,11 @@ function buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOr
   return params;
 }
 
+// Clé de cache de la liste : utilisateur + paramètres exacts de la requête.
+function ticketsCacheKey(user, params) {
+  return `tickets:${user?.id || 'anon'}:${user?.role || ''}:${new URLSearchParams(params).toString()}`;
+}
+
 // Deux réponses identiques → aucun setState : le polling de 15 s ne re-render
 // le composant que si quelque chose a réellement changé.
 function sameTicketList(a, b) {
@@ -1358,6 +1364,7 @@ export default function Tickets() {
   }
   const [refreshing, setRefreshing] = useState(false);
   const isFirstLoad = useRef(true);
+  const cacheAppliedRef = useRef(new Set());
 
   const { theme } = useTheme();
   const isDark = theme === 'dark';
@@ -1799,23 +1806,56 @@ export default function Tickets() {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    const params = buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOrder, page, pageSize, viewMode });
+    const cacheKey = ticketsCacheKey(user, params);
+    // Cache « stale-while-revalidate » : au premier affichage d'un jeu de
+    // filtres dans cette session, on peint immédiatement la dernière liste
+    // connue puis le réseau la rafraîchit sans spinner. Les rechargements
+    // suivant (après une mutation) gardent l'état courant pour éviter un flash.
+    let usedCache = false;
+    if (!isManualRefresh && !cacheAppliedRef.current.has(cacheKey)) {
+      cacheAppliedRef.current.add(cacheKey);
+      const cached = readPageCache(cacheKey);
+      if (cached) {
+        usedCache = true;
+        isFirstLoad.current = false;
+        setTickets(cached.items || []);
+        setTotalPages(cached.pages ?? 1);
+        setTotalCount(cached.total ?? 0);
+        if (cached.stats) setServerStats(cached.stats);
+        setLoading(false);
+      }
+    }
+
     if (isManualRefresh) {
       setRefreshing(true);
-    } else if (isFirstLoad.current) {
-      setLoading(true);
-    } else {
-      setRefreshing(true);
+    } else if (!usedCache) {
+      if (isFirstLoad.current) setLoading(true);
+      else setRefreshing(true);
     }
-    const params = buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOrder, page, pageSize, viewMode });
     api.get('/tickets', { params, signal: controller.signal })
       .then(({ data }) => {
+        writePageCache(cacheKey, {
+          items: data.items,
+          pages: data.pages,
+          total: data.total,
+          stats: data.stats,
+        });
+        if (usedCache && sameTicketList(ticketsRef.current, data.items)) {
+          // Rien n'a changé depuis le cache : pas de re-render inutile.
+          setSelectedIds((prev) => (prev.length ? [] : prev));
+          setTotalPages(data.pages);
+          setTotalCount(data.total);
+          if (data.stats) setServerStats(data.stats);
+          return;
+        }
         setTickets(data.items);
         setTotalPages(data.pages);
         setTotalCount(data.total);
         if (data.stats) setServerStats(data.stats);
-        setSelectedIds([]);
+        setSelectedIds((prev) => (prev.length ? [] : prev));
         if (isManualRefresh) toast.success('Tickets rafraîchis');
-        if (!isFirstLoad.current && tableContainerRef.current) {
+        if (!usedCache && !isFirstLoad.current && tableContainerRef.current) {
           tableContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
         }
       })
@@ -1828,7 +1868,7 @@ export default function Tickets() {
         setLoading(false);
         setRefreshing(false);
       });
-  }, [page, pageSize, sortBy, sortOrder, filters, debouncedSearch, searchField, viewMode]);
+  }, [page, pageSize, sortBy, sortOrder, filters, debouncedSearch, searchField, viewMode, user?.id, user?.role]);
 
   // Réf de la liste affichée : compare avant de setState pendant le polling
   const ticketsRef = useRef(tickets);
@@ -1866,7 +1906,14 @@ export default function Tickets() {
 
   const refreshTicketsSilently = useCallback(function refreshTicketsSilently() {
     const params = buildListParams({ filters, debouncedSearch, searchField, sortBy, sortOrder, page, pageSize, viewMode });
+    const cacheKey = ticketsCacheKey(user, params);
     api.get('/tickets', { params }).then(({ data }) => {
+      writePageCache(cacheKey, {
+        items: data.items,
+        pages: data.pages,
+        total: data.total,
+        stats: data.stats,
+      });
       // Rien n'a bougé depuis le dernier fetch → pas de re-render
       if (sameTicketList(ticketsRef.current, data.items)) return;
       const flashed = findFlashedTicketIds(ticketsRef.current, data.items);
@@ -1876,7 +1923,7 @@ export default function Tickets() {
       setTotalCount(data.total);
       if (data.stats) setServerStats(data.stats);
     }).catch(() => {});
-  }, [page, pageSize, sortBy, sortOrder, filters, debouncedSearch, searchField, viewMode]);
+  }, [page, pageSize, sortBy, sortOrder, filters, debouncedSearch, searchField, viewMode, user?.id, user?.role]);
 
   useEffect(() => { loadTickets(); }, [filters, page, pageSize, debouncedSearch, searchField, sortBy, sortOrder, showTrash, viewMode]);
 

@@ -3,6 +3,25 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.36.0 — 2026-12-25
+
+**Navigation plus fluide et thème Liquid Glass allégé**
+
+L’ERP gagne en réactivité au quotidien : les pages se préchargent, les retours sur les listes et fiches déjà consultées sont instantanés, les transitions sont plus légères et le thème Liquid Glass réserve ses effets de flou aux surfaces fixes.
+
+### Nouveautés
+
+- Pendant le chargement d’une page, un squelette discret s’affiche dans la zone de contenu : la barre latérale et l’en-tête restent visibles et utilisables.
+
+### Améliorations
+
+- Les pages sont préchargées dès le survol, le focus clavier ou le contact d’un lien de navigation, ainsi qu’en arrière-plan pour les pages les plus consultées : le premier clic s’ouvre sans attendre le téléchargement du code.
+- Revenir sur la liste des tickets, une fiche ticket ou le tableau de bord réaffiche immédiatement le dernier état connu, puis le met à jour en arrière-plan sans écran de chargement.
+- Les transitions de pages sont plus fluides : elles n’utilisent plus que le déplacement et l’opacité, sans flou plein écran, et restent un simple fondu si « Réduire les animations » est activé.
+- Le thème Liquid Glass est allégé : le flou de fond est réservé à la barre latérale, à l’en-tête et aux modales ; les cartes et widgets gardent leur verre teinté et leurs reflets sans ralentir le défilement.
+- Sur les appareils modestes, en mode économie de données ou avec la transparence réduite, les effets lourds sont automatiquement remplacés par des surfaces opaques ; les animations de fond se mettent en pause quand l’onglet est masqué.
+- Les compteurs de la barre latérale regroupent les rafales d’événements temps réel en un seul rafraîchissement et ne sollicitent plus le serveur lorsque l’onglet est caché.
+
 ## 1.35.0 — 2026-12-25
 
 **Transitions de pages fluides et thème Liquid Glass**

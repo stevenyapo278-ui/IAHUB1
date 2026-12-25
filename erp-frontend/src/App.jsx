@@ -5,53 +5,26 @@ import MainLayout from './layouts/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import MarieLoader from './components/MarieLoader';
+import { routeModules } from './routes/preload';
 
 // ─── Code splitting par route ────────────────────────────────────────────────
 // Chaque page est un chunk séparé chargé à la demande : la page de login ne
 // télécharge plus Recharts/Supervision/etc. Le bundle principal passe de
 // ~1,2 Mo à quelques centaines de Ko, ce qui divise le temps de premier
 // affichage, surtout sur mobile et connexions lentes.
-const Login = lazy(() => import('./pages/Login'));
-const Dashboard = lazy(() => import('./dashboard/DashboardPage'));
-const Tickets = lazy(() => import('./pages/Tickets'));
-const TicketDetail = lazy(() => import('./pages/TicketDetail'));
-const Teams = lazy(() => import('./pages/Teams'));
-const Users = lazy(() => import('./pages/Users'));
-const PermissionGroups = lazy(() => import('./pages/PermissionGroups'));
-const Settings = lazy(() => import('./pages/Settings'));
-const KnowledgeBase = lazy(() => import('./pages/KnowledgeBase'));
-const Inbox = lazy(() => import('./pages/Inbox'));
-const AiEmailDrafts = lazy(() => import('./pages/AiEmailDrafts'));
-const ValidationCenter = lazy(() => import('./pages/ValidationCenter'));
-const Prompts = lazy(() => import('./pages/Prompts'));
-const ApprovalPage = lazy(() => import('./pages/ApprovalPage'));
-const ApprovalDecision = lazy(() => import('./pages/ApprovalDecision'));
-const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
-const ResetPassword = lazy(() => import('./pages/ResetPassword'));
-const TechnicianStats = lazy(() => import('./pages/TechnicianStats'));
-const SlaAnalyses = lazy(() => import('./pages/SlaAnalyses'));
-const Documentation = lazy(() => import('./pages/Documentation'));
-const SkillsManagement = lazy(() => import('./pages/SkillsManagement'));
-const ActivityLogs = lazy(() => import('./pages/ActivityLogs'));
-const AuditLogs = lazy(() => import('./pages/AuditLogs'));
-const LogsHub = lazy(() => import('./pages/LogsHub'));
-const AiWeeklyReports = lazy(() => import('./pages/AiWeeklyReports'));
-const Locations = lazy(() => import('./pages/Locations'));
-const Trips = lazy(() => import('./pages/Trips'));
-const Categories = lazy(() => import('./pages/Categories'));
-const Assets = lazy(() => import('./pages/Assets'));
-const Portal = lazy(() => import('./pages/Portal'));
-const TicketEvolution = lazy(() => import('./pages/TicketEvolution'));
-const Problems = lazy(() => import('./pages/Problems'));
-const ProblemDetail = lazy(() => import('./pages/ProblemDetail'));
-const ChatPage = lazy(() => import('./pages/ChatPage'));
-const ChatMonitor = lazy(() => import('./pages/ChatMonitor'));
-const AiMonitor = lazy(() => import('./pages/AiMonitor'));
-const FormRequest = lazy(() => import('./pages/FormRequest'));
-const RequestsHub = lazy(() => import('./pages/RequestsHub'));
-const ManagerApprovals = lazy(() => import('./pages/ManagerApprovals'));
-const ExplorerPage = lazy(() => import('./pages/ExplorerPage'));
-const WhatsNew = lazy(() => import('./pages/WhatsNew'));
+// Les loaders sont centralisés dans `routes/preload.js` afin que la sidebar
+// puisse précharger le chunk d'une page au survol / focus / touch.
+const {
+  Login, Dashboard, Tickets, TicketDetail, Teams, Users, PermissionGroups,
+  Settings, KnowledgeBase, Inbox, ValidationCenter, Prompts, ApprovalPage,
+  ApprovalDecision, ForgotPassword, ResetPassword, TechnicianStats, SlaAnalyses,
+  Documentation, SkillsManagement, LogsHub, AiWeeklyReports, Locations, Trips,
+  Categories, Assets, Portal, TicketEvolution, Problems, ProblemDetail, ChatPage,
+  ChatMonitor, AiMonitor, FormRequest, RequestsHub, ManagerApprovals, ExplorerPage,
+  WhatsNew,
+} = Object.fromEntries(
+  Object.entries(routeModules).map(([name, loader]) => [name, lazy(loader)])
+);
 
 // Écran de chargement plein écran, centré — affiché pendant le chargement d'un chunk
 // (navigation) et le premier montage React. Même visuel que le boot loader d'index.html.

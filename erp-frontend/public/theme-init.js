@@ -28,6 +28,18 @@
   if (!skin || !SKIN_PRIMARY[skin]) skin = 'default';
   document.documentElement.setAttribute('data-skin', skin);
 
+  /* ── Budget d'effets : appareils modestes / économie de données / transparence réduite ──
+     Posé avant le premier paint pour éviter tout flou coûteux sur les surfaces
+     en verre (le CSS bascule alors sur des fonds opaques et coupe les orbes). */
+  try {
+    var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    var lowEffects = (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 4)
+      || (typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2)
+      || (conn && (conn.saveData || /^(slow-2g|2g|3g)$/.test(conn.effectiveType || '')))
+      || (window.matchMedia && window.matchMedia('(prefers-reduced-transparency: reduce)').matches);
+    if (lowEffects) document.documentElement.setAttribute('data-low-effects', 'true');
+  } catch (e) { /* API optionnelles indisponibles */ }
+
   /* Couleurs du boot loader (index.html) dérivées du skin + du thème :
      le loader s'affiche DIRECTEMENT dans la couleur choisie — plus de logo
      bleu qui vire à la couleur du thème après coup. */

@@ -27,6 +27,7 @@ export default function CursorGlow() {
       amber: '#f59e0b',
       coral: '#ff6b5e',
       console: '#15803d',
+      liquid: '#6ab5ff',
     };
     const base = vars[skin] || '#0067ff';
     // Pour le thème clair/sombre, on choisit la couleur la plus lumineuse

@@ -58,6 +58,7 @@ import { resolveAvatarUrl } from '../components/UserAvatar';
 import ConfirmDialog from '../components/ConfirmDialog';
 import GlobalSearch from '../components/GlobalSearch';
 import PageTransition from '../components/PageTransition';
+import { preloadRoute, preloadRoutes, canPrefetchRoutes } from '../routes/preload';
 import NotificationPanel from '../components/NotificationPanel';
 import FloatingDock from '../components/FloatingDock';
 import LayoutSettings from '../components/LayoutSettings';
@@ -216,8 +217,11 @@ export default function MainLayout() {
   const notifBtnRef = useRef(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) return undefined;
+
     function fetchSidebarBadges() {
+      // Onglet masqué : inutile de consommer réseau et CPU pour des compteurs invisibles.
+      if (document.visibilityState === 'hidden') return;
       Promise.all([
         api.get('/tickets?status=NOT_CLOSED&limit=1').catch(() => null),
         api.get('/tickets/pending-approval?limit=1').catch(() => null),
@@ -260,33 +264,73 @@ export default function MainLayout() {
       });
     }
 
+    // Les événements Socket.IO arrivent souvent en rafale (sync GLPI, import) :
+    // un seul rafraîchissement groupé remplace N appels de 6 requêtes chacun.
+    let refreshTimer = null;
+    function scheduleFetchSidebarBadges(delay = 350) {
+      if (document.visibilityState === 'hidden') return;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        fetchSidebarBadges();
+      }, delay);
+    }
+    const onSidebarRefresh = () => scheduleFetchSidebarBadges(200);
+    const onSocketBadgeEvent = () => scheduleFetchSidebarBadges(400);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') scheduleFetchSidebarBadges(50);
+    };
+
     fetchSidebarBadges();
     const interval = setInterval(fetchSidebarBadges, 30000);
-    window.addEventListener('sidebar:refresh-badges', fetchSidebarBadges);
+    window.addEventListener('sidebar:refresh-badges', onSidebarRefresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     if (socket) {
-      socket.on('ticket_created', fetchSidebarBadges);
-      socket.on('ticket_updated', fetchSidebarBadges);
-      socket.on('ticket_reply_suggestion', fetchSidebarBadges);
-      socket.on('email_received', fetchSidebarBadges);
-      socket.on('email_updated', fetchSidebarBadges);
-      // Nouvelle réponse IA en attente de validation → le compteur doit bouger immédiatement
-      socket.on('ai_draft_created', fetchSidebarBadges);
+      socket.on('ticket_created', onSocketBadgeEvent);
+      socket.on('ticket_updated', onSocketBadgeEvent);
+      socket.on('ticket_reply_suggestion', onSocketBadgeEvent);
+      socket.on('email_received', onSocketBadgeEvent);
+      socket.on('email_updated', onSocketBadgeEvent);
+      // Nouvelle réponse IA en attente de validation → le compteur doit bouger rapidement
+      socket.on('ai_draft_created', onSocketBadgeEvent);
     }
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener('sidebar:refresh-badges', fetchSidebarBadges);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      window.removeEventListener('sidebar:refresh-badges', onSidebarRefresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (socket) {
-        socket.off('ticket_created', fetchSidebarBadges);
-        socket.off('ticket_updated', fetchSidebarBadges);
-        socket.off('ticket_reply_suggestion', fetchSidebarBadges);
-        socket.off('email_received', fetchSidebarBadges);
-        socket.off('email_updated', fetchSidebarBadges);
-        socket.off('ai_draft_created', fetchSidebarBadges);
+        socket.off('ticket_created', onSocketBadgeEvent);
+        socket.off('ticket_updated', onSocketBadgeEvent);
+        socket.off('ticket_reply_suggestion', onSocketBadgeEvent);
+        socket.off('email_received', onSocketBadgeEvent);
+        socket.off('email_updated', onSocketBadgeEvent);
+        socket.off('ai_draft_created', onSocketBadgeEvent);
       }
     };
   }, [user, socket]);
+
+  // ── Préchargement opportuniste des pages les plus consultées ──────────────
+  // Après le premier rendu, quand le navigateur est inactif, on télécharge les
+  // chunks des pages chaudes pour que le premier clic soit instantané. Aucun
+  // préchargement sur les connexions bridées / mode économie de données.
+  useEffect(() => {
+    if (!canPrefetchRoutes()) return undefined;
+    const run = () => {
+      const current = window.location.pathname;
+      const hot = ['/tickets', '/inbox', '/email-drafts', '/knowledge-base']
+        .filter((path) => path !== current);
+      preloadRoutes(hot);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(run, { timeout: 3000 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(run, 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const toggleNotifications = useCallback(() => {
     setShowNotifications((prev) => !prev);
@@ -941,6 +985,16 @@ export default function MainLayout() {
   );
 }
 
+// Précharge le chunk de la page cible dès que l'utilisateur manifeste son
+// intention (survol souris, focus clavier, contact tactile).
+function prefetchHandlers(path) {
+  return {
+    onPointerEnter: () => preloadRoute(path),
+    onFocus: () => preloadRoute(path),
+    onTouchStart: () => preloadRoute(path),
+  };
+}
+
 function CompactSectionButton({ items, isActive, currentItem, label, icon: Icon, expanded, onToggle, onClose }) {
   const location = useLocation();
   return (
@@ -967,6 +1021,7 @@ function CompactSectionButton({ items, isActive, currentItem, label, icon: Icon,
                 key={item.to}
                 to={item.to}
                 viewTransition
+                {...prefetchHandlers(item.to)}
                 onClick={onClose}
                 className={`sidebar-dropdown-item flex items-center gap-2 ${isItemActive ? 'active' : ''}`}
               >
@@ -1092,6 +1147,7 @@ function PinnedShortcuts() {
         <button
           key={path}
           onClick={() => navigate(path)}
+          {...prefetchHandlers(path)}
           className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold
             text-on-surface-variant hover:text-primary hover:bg-primary/8
             border border-transparent hover:border-primary/20
@@ -1138,6 +1194,7 @@ function SidebarItem({ item, user, isSidebarExpanded, count, navigationConfig })
       to={item.to}
       end={item.end}
       viewTransition
+      {...prefetchHandlers(item.to)}
       className={({ isActive }) =>
         `sidebar-item ${isActive ? 'active' : ''}`
       }

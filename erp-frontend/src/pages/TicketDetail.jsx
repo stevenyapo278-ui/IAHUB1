@@ -41,6 +41,7 @@ import { FIELD_LABELS, formatLogValue } from '../utils/logFields';
 
 import { sanitizeHtml, richTextIsEmpty } from '../utils/sanitize';
 import { readFollowupDraft, writeFollowupDraft } from '../utils/followupDraft';
+import { readPageCache, patchPageCache } from '../utils/pageCache';
 import RichTextEditor from '../components/RichTextEditor';
 import FollowupTemplateDialog from '../components/FollowupTemplateDialog';
 import AttachmentIndexBadge, { isIndexingBusy, canReindex } from '../components/AttachmentIndexBadge';
@@ -231,6 +232,9 @@ export default function TicketDetail() {
   }, [id]);
   const { autonomousMode, settings: systemSettings } = useSystemSettings();
   const [ticket, setTicket] = useState(null);
+  // Cache détail : au retour sur une fiche déjà vue, on peint le dernier état
+  // connu immédiatement puis le réseau le rafraîchit sans écran vide.
+  const detailCacheAppliedRef = useRef(new Set());
   // Brouillon du suivi en cours de rédaction — `{ key, html, mentions, priv, report }`.
   // `key` = fiche (ticket) sur laquelle il a été saisi ; si `key !== id`, on relit le
   // brouillon persisté (localStorage) de la fiche affichée. La navigation inter-fiches
@@ -638,9 +642,25 @@ export default function TicketDetail() {
 
   const load = useCallback(() => {
     setError('');
+    const cacheKey = `ticket-detail:${user?.id || 'anon'}:${user?.role || ''}:${id}`;
+    if (!detailCacheAppliedRef.current.has(cacheKey)) {
+      detailCacheAppliedRef.current.add(cacheKey);
+      const cached = readPageCache(cacheKey);
+      if (cached) {
+        if (cached.ticket) setTicket(cached.ticket);
+        if (Array.isArray(cached.events)) {
+          setEvents(cached.events);
+          setSyncFailures(cached.events.filter((e) => e.type === 'GLPI_SYNC_FAILED' && !e.mergedFromTicketId));
+        }
+        if (Array.isArray(cached.linkedProblems)) setLinkedProblems(cached.linkedProblems);
+      }
+    }
     api
       .get(`/tickets/${id}`)
-      .then(({ data }) => setTicket(data))
+      .then(({ data }) => {
+        setTicket(data);
+        patchPageCache(cacheKey, { ticket: data });
+      })
       .catch((err) => setError(err.response?.data?.error || 'Erreur de chargement du ticket'));
     api
       .get(`/tickets/${id}/events`)
@@ -649,13 +669,17 @@ export default function TicketDetail() {
         // Les événements issus d'un ticket fusionné ne doivent pas déclencher les
         // alertes propres au ticket cible (sync GLPI de la source par ex.).
         setSyncFailures(data.filter((e) => e.type === 'GLPI_SYNC_FAILED' && !e.mergedFromTicketId));
+        patchPageCache(cacheKey, { events: data });
       })
       .catch(() => {});
     api
       .get(`/problems/by-ticket/${id}`)
-      .then(({ data }) => setLinkedProblems(data))
+      .then(({ data }) => {
+        setLinkedProblems(data);
+        patchPageCache(cacheKey, { linkedProblems: data });
+      })
       .catch(() => {});
-  }, [id]);
+  }, [id, user?.id, user?.role]);
 
   // On conserve le ticket affiché tant que les données du suivant ne sont pas prêtes,
   // pour que l'animation de sortie (AnimatePresence) puisse s'exécuter sur l'ancien contenu
@@ -774,7 +798,10 @@ export default function TicketDetail() {
   }, [id, searchParams]);
 
   useEffect(() => {
-    const intervalId = setInterval(load, 15000);
+    const intervalId = setInterval(() => {
+      // Pas de polling en arrière-plan : on rafraîchit dès que l'onglet redevient visible.
+      if (document.visibilityState === 'visible') load();
+    }, 15000);
     return () => clearInterval(intervalId);
   }, [load]);
 
