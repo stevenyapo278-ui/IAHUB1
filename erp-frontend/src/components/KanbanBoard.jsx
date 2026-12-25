@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ScrollText, GripVertical, User } from 'lucide-react';
 import SlaBadge from './SlaBadge';
+import { useAuth } from '../context/AuthContext';
+import { preloadRoute } from '../routes/preload';
+import { prefetchTicketDetail } from '../utils/ticketDetailCache';
 
 const COLUMNS = [
   { key: 'OPEN', label: 'Ouverts', statuses: ['NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER'], color: { dot: 'bg-blue-500', head: 'text-blue-600 dark:text-blue-400', count: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25' } },
@@ -14,6 +17,7 @@ const STATUS_TO_COL = Object.fromEntries(COLUMNS.flatMap((col) => col.statuses.m
 
 export default function KanbanBoard({ tickets, canAssign, onStatusChange, filterQs }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [dragOverCol, setDragOverCol] = useState(null);
   const [draggingId, setDraggingId] = useState(null);
 
@@ -74,7 +78,11 @@ export default function KanbanBoard({ tickets, canAssign, onStatusChange, filter
                     draggable={canAssign}
                     onDragStart={() => setDraggingId(t.id)}
                     onDragEnd={() => { setDraggingId(null); setDragOverCol(null); }}
-                    onClick={() => navigate(`/tickets/${t.id}${filterQs || ''}`)}
+                    onMouseEnter={() => preloadRoute(`/tickets/${t.id}`)}
+                    onClick={() => {
+                      prefetchTicketDetail(t.id, user);
+                      navigate(`/tickets/${t.id}${filterQs || ''}`);
+                    }}
                     className={`p-2.5 rounded-xl border bg-surface-container-lowest shadow-sm transition-all hover:shadow-md cursor-pointer min-w-0 ${
                       draggingId === t.id ? 'opacity-50 scale-95' : ''
                     } ${canAssign ? 'hover:border-primary/40' : ''}`}

@@ -1,6 +1,26 @@
 {
-  "currentVersion": "1.36.0",
+  "currentVersion": "1.36.1",
   "releases": [
+    {
+      "version": "1.36.1",
+      "date": "2026-12-25",
+      "title": "Ouverture des tickets accélérée",
+      "summary": "L’ouverture d’un ticket depuis la liste est plus rapide : le module de la fiche et ses données sont préchargés dès le clic, et la fiche s’affiche immédiatement quand les données sont déjà prêtes.",
+      "highlights": [
+        {
+          "type": "improve",
+          "text": "Le module de la fiche ticket est téléchargé en arrière-plan dès l’ouverture de la liste des tickets : le premier clic n’attend plus le chargement du code de la page."
+        },
+        {
+          "type": "improve",
+          "text": "Un clic sur un ticket lance immédiatement le chargement de ses informations (détail, historique et problèmes liés) pendant le court délai du double-clic : la fiche s’affiche plus vite, sans attendre le réseau."
+        },
+        {
+          "type": "improve",
+          "text": "Le survol des liens de ticket (numéro, titre, flèche) et des cartes Kanban prépare la page cible ; les requêtes déjà en cours sont partagées pour éviter tout doublon."
+        }
+      ]
+    },
     {
       "version": "1.36.0",
       "date": "2026-12-25",

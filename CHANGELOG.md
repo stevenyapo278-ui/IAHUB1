@@ -3,6 +3,18 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.36.1 — 2026-12-25
+
+**Ouverture des tickets accélérée**
+
+L’ouverture d’un ticket depuis la liste est plus rapide : le module de la fiche et ses données sont préchargés dès le clic, et la fiche s’affiche immédiatement quand les données sont déjà prêtes.
+
+### Améliorations
+
+- Le module de la fiche ticket est téléchargé en arrière-plan dès l’ouverture de la liste des tickets : le premier clic n’attend plus le chargement du code de la page.
+- Un clic sur un ticket lance immédiatement le chargement de ses informations (détail, historique et problèmes liés) pendant le court délai du double-clic : la fiche s’affiche plus vite, sans attendre le réseau.
+- Le survol des liens de ticket (numéro, titre, flèche) et des cartes Kanban prépare la page cible ; les requêtes déjà en cours sont partagées pour éviter tout doublon.
+
 ## 1.36.0 — 2026-12-25
 
 **Navigation plus fluide et thème Liquid Glass allégé**

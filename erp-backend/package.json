@@ -1,6 +1,6 @@
 {
   "name": "erp-backend",
-  "version": "1.36.0",
+  "version": "1.36.1",
   "description": "ERP ITSM backend - Node.js/Express/Prisma/PostgreSQL",
   "main": "src/server.js",
   "type": "commonjs",

@@ -64,6 +64,8 @@ import { flattenCategoryTree } from '../utils/categoryTree';
 import { stripHtml } from '../utils/sanitize';
 import EmptyState from '../components/EmptyState';
 import { readPageCache, writePageCache } from '../utils/pageCache';
+import { preloadRoute } from '../routes/preload';
+import { prefetchTicketDetail } from '../utils/ticketDetailCache';
 
 import KanbanBoard from '../components/KanbanBoard';
 import TeamFolderView from '../components/TeamFolderView';
@@ -195,6 +197,7 @@ function TicketCard({ t, query, onClick, onDoubleClick, onOpenUser, onOpenLocati
       }}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
+      onPointerEnter={() => preloadRoute(`/tickets/${t.id}`)}
       className={`rounded-xl border border-border/25 bg-surface hover:border-primary/30 hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer group relative overflow-hidden p-4 flex flex-col gap-3 ${flash ? 'ticket-card-flash' : ''}`}>
       <div className={`absolute top-0 left-0 right-0 h-0.5 ${
         t.priority === 'P1' ? 'bg-red-500' : t.priority === 'P2' ? 'bg-orange-400' :
@@ -274,6 +277,13 @@ function useIsMobile() {
   return isMobile;
 }
 
+// Prépare la fiche ticket dès l'intention de navigation : chunk + données.
+function warmTicketLink(ticketId, currentUser) {
+  if (!ticketId) return;
+  preloadRoute(`/tickets/${ticketId}`);
+  prefetchTicketDetail(ticketId, currentUser);
+}
+
 // ── AG Grid cell renderers ───────────────────────────────────────────────────
 function PriorityRenderer({ data }) {
   if (!data) return null;
@@ -282,11 +292,15 @@ function PriorityRenderer({ data }) {
 
 function TicketNumberRenderer({ data, context }) {
   if (!data) return null;
-  const { debouncedSearch, filterQs } = context || {};
+  const { debouncedSearch, filterQs, currentUser } = context || {};
   const colorCls = PRIORITY_DOT[data.priority]?.text || 'text-on-surface-variant';
+  const warm = () => warmTicketLink(data.id, currentUser);
   return (
     <Link
       to={`/tickets/${data.id}${filterQs || ''}`}
+      onPointerEnter={() => preloadRoute(`/tickets/${data.id}`)}
+      onFocus={() => preloadRoute(`/tickets/${data.id}`)}
+      onPointerDown={warm}
       onClick={(e) => e.stopPropagation()}
       className={`font-mono text-xs font-extrabold tabular-nums hover:underline ${colorCls}`}
     >
@@ -315,6 +329,9 @@ function TicketInfoRenderer({ data, context }) {
       <div className="flex items-center gap-1.5 min-w-0 w-full overflow-hidden">
         <Link
           to={`/tickets/${data.id}${filterQs || ''}`}
+          onPointerEnter={() => preloadRoute(`/tickets/${data.id}`)}
+          onFocus={() => preloadRoute(`/tickets/${data.id}`)}
+          onPointerDown={() => warmTicketLink(data.id, currentUser)}
           onClick={(e) => e.stopPropagation()}
           className="text-xs font-bold text-on-surface hover:text-primary transition-colors truncate min-w-0 flex-1 overflow-hidden"
         >
@@ -805,7 +822,7 @@ function TicketPreviewTooltip({ ticketId, data, anchorRef }) {
 
 function ActionsRenderer({ data, context }) {
   if (!data) return null;
-  const { canDelete, askDeleteOne, filterQs } = context || {};
+  const { canDelete, askDeleteOne, filterQs, currentUser } = context || {};
   const btnCls = "inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground";
   const [hovered, setHovered] = useState(false);
   const anchorRef = useRef(null);
@@ -826,6 +843,9 @@ function ActionsRenderer({ data, context }) {
           ref={anchorRef}
           to={`/tickets/${data.id}${filterQs || ''}`}
           aria-label="Voir"
+          onPointerEnter={() => preloadRoute(`/tickets/${data.id}`)}
+          onFocus={() => preloadRoute(`/tickets/${data.id}`)}
+          onPointerDown={() => warmTicketLink(data.id, currentUser)}
           className={btnCls}
           onClick={(e) => e.stopPropagation()}
         >
@@ -1268,6 +1288,23 @@ export default function Tickets() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  // Le détail d'un ticket est le principal écran suivant : on télécharge son
+  // chunk en arrière-plan pendant que l'utilisateur parcourt la liste.
+  useEffect(() => {
+    let idleId = null;
+    let timeoutId = null;
+    const run = () => preloadRoute('/tickets/0');
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(run, { timeout: 1800 });
+    } else {
+      timeoutId = setTimeout(run, 900);
+    }
+    return () => {
+      if (idleId !== null) window.cancelIdleCallback?.(idleId);
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, []);
+
   const [tickets, setTickets] = useState([]);
   const [serverStats, setServerStats] = useState({ open: 0, pending: 0, solved: 0, closed: 0, resolved: 0, p1: 0, p2: 0, ai: 0, unassigned: 0 });
   const [globalStats, setGlobalStats] = useState({ open: 0, pending: 0, solved: 0, closed: 0, resolved: 0, p1: 0, p2: 0, ai: 0, unassigned: 0, total: 0 });
@@ -1383,10 +1420,17 @@ export default function Tickets() {
   }
   // Purge du timer de navigation différée si le composant est démonté
   useEffect(() => clearRowClickTimer, []);
+  const warmTicket = useCallback((ticketId) => {
+    if (!ticketId) return;
+    preloadRoute(`/tickets/${ticketId}`);
+    prefetchTicketDetail(ticketId, user);
+  }, [user]);
   // Clic simple : navigation différée (~280 ms) pour laisser la place au
   // double-clic, qui ouvre le volet d'aperçu au lieu de quitter la liste.
+  // Le chunk et les données de la fiche sont préchargés immédiatement.
   function handleRowOpen(id) {
     clearRowClickTimer();
+    warmTicket(id);
     rowClickTimerRef.current = setTimeout(() => {
       rowClickTimerRef.current = null;
       navigate(`/tickets/${id}${buildFilterQueryString()}`);
@@ -1983,12 +2027,13 @@ export default function Tickets() {
       const lastTicket = sessionStorage.getItem('iahub_last_opened_ticket');
       if (!lastTicket) return;
 
+      warmTicket(lastTicket);
       navigate(`/tickets/${lastTicket}${buildFilterQueryString()}`, { replace: true });
     };
 
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [navigate, buildFilterQueryString]);
+  }, [navigate, buildFilterQueryString, warmTicket]);
 
   // ── Compteurs des chips de filtre (« P1 (12) ») ─────────────────────────────
   const [facetsData, setFacetsData] = useState(null);
@@ -2042,6 +2087,7 @@ export default function Tickets() {
       }
       if (e.key === 'Enter' && kbCursor >= 0 && tickets[kbCursor]) {
         e.preventDefault();
+        warmTicket(tickets[kbCursor].id);
         navigate(`/tickets/${tickets[kbCursor].id}${buildFilterQueryString()}`);
         return;
       }
@@ -2049,7 +2095,7 @@ export default function Tickets() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tickets, kbCursor, showTrash]);
+  }, [tickets, kbCursor, showTrash, warmTicket]);
 
   function toggleSelect(id) {
     setSelectedIds((ids) => (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]));
@@ -2872,7 +2918,7 @@ export default function Tickets() {
         sortOptions={TICKET_SORT_OPTIONS}
         currentUser={user ? { id: user.id, role: user.role, teamId: user.teamId } : null}
         facets={facets}
-        onSelectTicket={(id) => navigate(`/tickets/${id}`)}
+        onSelectTicket={(id) => { warmTicket(id); navigate(`/tickets/${id}`); }}
       />
       </div>
 
@@ -3092,7 +3138,7 @@ export default function Tickets() {
                           <RefreshCw className="w-3.5 h-3.5" /> Réactiver
                         </button>
                       )}
-                      <button onClick={() => { setShowRejected(false); navigate(`/tickets/${id}`); }}
+                      <button onClick={() => { setShowRejected(false); warmTicket(id); navigate(`/tickets/${id}`); }}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border/30 text-muted-foreground text-xs font-semibold hover:text-foreground hover:bg-surface-muted transition-colors cursor-pointer">
                         <Eye className="w-3.5 h-3.5" /> Ouvrir
                       </button>
@@ -3111,7 +3157,7 @@ export default function Tickets() {
               sortBy={sortBy}
               sortOrder={sortOrder}
               onSortChange={applySort}
-              onOpen={(id) => navigate(`/tickets/${id}${filterQs}`)}
+              onOpen={(id) => { warmTicket(id); navigate(`/tickets/${id}${filterQs}`); }}
               onExit={() => changeViewMode('table')}
             />
           </motion.div>

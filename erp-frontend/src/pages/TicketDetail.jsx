@@ -41,7 +41,13 @@ import { FIELD_LABELS, formatLogValue } from '../utils/logFields';
 
 import { sanitizeHtml, richTextIsEmpty } from '../utils/sanitize';
 import { readFollowupDraft, writeFollowupDraft } from '../utils/followupDraft';
-import { readPageCache, patchPageCache } from '../utils/pageCache';
+import { readPageCache } from '../utils/pageCache';
+import {
+  ticketDetailCacheKey,
+  fetchTicketDetailTicket,
+  fetchTicketDetailEvents,
+  fetchTicketDetailProblems,
+} from '../utils/ticketDetailCache';
 import RichTextEditor from '../components/RichTextEditor';
 import FollowupTemplateDialog from '../components/FollowupTemplateDialog';
 import AttachmentIndexBadge, { isIndexingBusy, canReindex } from '../components/AttachmentIndexBadge';
@@ -640,9 +646,10 @@ export default function TicketDetail() {
   const followupContainerRef = useRef(null);
   const followupBlobUrlsRef = useRef([]);
 
-  const load = useCallback(() => {
+  const load = useCallback((options = {}) => {
+    const { skipIfFresh = false } = options;
     setError('');
-    const cacheKey = `ticket-detail:${user?.id || 'anon'}:${user?.role || ''}:${id}`;
+    const cacheKey = ticketDetailCacheKey(user, id);
     if (!detailCacheAppliedRef.current.has(cacheKey)) {
       detailCacheAppliedRef.current.add(cacheKey);
       const cached = readPageCache(cacheKey);
@@ -655,36 +662,35 @@ export default function TicketDetail() {
         if (Array.isArray(cached.linkedProblems)) setLinkedProblems(cached.linkedProblems);
       }
     }
-    api
-      .get(`/tickets/${id}`)
-      .then(({ data }) => {
-        setTicket(data);
-        patchPageCache(cacheKey, { ticket: data });
-      })
+    // Au premier montage, si le préchargement déclenché depuis la liste vient
+    // de fournir des données complètes et récentes, on les affiche sans refaire
+    // les trois requêtes immédiatement. Polling et mutations forcent le refresh.
+    if (skipIfFresh) {
+      const fresh = readPageCache(cacheKey, 8000);
+      if (fresh?.ticket && Array.isArray(fresh.events) && Array.isArray(fresh.linkedProblems)) {
+        return;
+      }
+    }
+    fetchTicketDetailTicket(id, user)
+      .then((data) => setTicket(data))
       .catch((err) => setError(err.response?.data?.error || 'Erreur de chargement du ticket'));
-    api
-      .get(`/tickets/${id}/events`)
-      .then(({ data }) => {
+    fetchTicketDetailEvents(id, user)
+      .then((data) => {
         setEvents(data);
         // Les événements issus d'un ticket fusionné ne doivent pas déclencher les
         // alertes propres au ticket cible (sync GLPI de la source par ex.).
         setSyncFailures(data.filter((e) => e.type === 'GLPI_SYNC_FAILED' && !e.mergedFromTicketId));
-        patchPageCache(cacheKey, { events: data });
       })
       .catch(() => {});
-    api
-      .get(`/problems/by-ticket/${id}`)
-      .then(({ data }) => {
-        setLinkedProblems(data);
-        patchPageCache(cacheKey, { linkedProblems: data });
-      })
+    fetchTicketDetailProblems(id, user)
+      .then((data) => setLinkedProblems(data))
       .catch(() => {});
   }, [id, user?.id, user?.role]);
 
   // On conserve le ticket affiché tant que les données du suivant ne sont pas prêtes,
   // pour que l'animation de sortie (AnimatePresence) puisse s'exécuter sur l'ancien contenu
   useEffect(() => {
-    load();
+    load({ skipIfFresh: true });
     indexPollCountRef.current = 0;
     setPreviewTab('file');
     setTimelineOrigin('all');
