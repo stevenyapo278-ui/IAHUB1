@@ -16,14 +16,14 @@ import {
   Sparkles,
   Layers,
   Minus,
-  TreePine,
+  PartyPopper,
   Image as ImageIcon,
   Upload,
   Trash2,
   Loader2,
 } from 'lucide-react';
 
-const VALID_VARIANTS = ['hero', 'minimal', 'particles', 'noel'];
+const VALID_VARIANTS = ['hero', 'minimal', 'particles', 'newyear'];
 
 const VARIANT_META = {
   hero: {
@@ -47,11 +47,11 @@ const VARIANT_META = {
     icon: Atom,
     badge: 'WebGPU',
   },
-  noel: {
-    label: 'Noël',
-    shortLabel: 'Noël',
-    desc: 'Scène canvas : sapin procédural, guirlandes, neige et cadeaux — berceuse optionnelle',
-    icon: TreePine,
+  newyear: {
+    label: 'Nouvel An',
+    shortLabel: 'Nouvel An',
+    desc: 'Ciel étoilé, feux d\'artifice et silhouette de ville — vœux de bonne année',
+    icon: PartyPopper,
     badge: 'Saisonnier',
   },
 };
@@ -115,16 +115,19 @@ export default function AppearanceTab() {
     api
       .get('/advanced-settings')
       .then(({ data }) => {
+        const migrateVariant = (v) => (v === 'noel' ? 'newyear' : v);
         const normalized = {
           loginThemeMode: ['daily_rotation', 'fixed', 'random'].includes(data.loginThemeMode)
             ? data.loginThemeMode
             : 'daily_rotation',
-          loginThemeFixedVariant: VALID_VARIANTS.includes(data.loginThemeFixedVariant)
-            ? data.loginThemeFixedVariant
+          loginThemeFixedVariant: VALID_VARIANTS.includes(migrateVariant(data.loginThemeFixedVariant))
+            ? migrateVariant(data.loginThemeFixedVariant)
             : 'hero',
           loginThemeEnabledVariants: Array.isArray(data.loginThemeEnabledVariants) &&
             data.loginThemeEnabledVariants.length > 0
-            ? [...new Set(data.loginThemeEnabledVariants.filter((v) => VALID_VARIANTS.includes(v)))]
+            ? [...new Set(data.loginThemeEnabledVariants
+              .map(migrateVariant)
+              .filter((v) => VALID_VARIANTS.includes(v)))]
             : [...VALID_VARIANTS],
         };
         if (normalized.loginThemeEnabledVariants.length === 0) normalized.loginThemeEnabledVariants = [...VALID_VARIANTS];

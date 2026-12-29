@@ -790,8 +790,14 @@ router.post('/switch-role', authenticate, async (req, res) => {
 // ── Thème de la page de connexion — public (sans auth) ──────────────────────────
 // Utilisé par Login.jsx pour savoir quelle variante afficher selon la config SUPERADMIN.
 // Réponse mise en cache côté client (60s) pour éviter de spammer la DB à chaque refresh.
-const VALID_LOGIN_VARIANTS = ['hero', 'minimal', 'particles', 'noel'];
+const VALID_LOGIN_VARIANTS = ['hero', 'minimal', 'particles', 'newyear'];
 const VALID_LOGIN_MODES = ['daily_rotation', 'fixed', 'random'];
+
+// Migration douce des réglages enregistrés : l'ancienne variante de Noël est
+// remplacée par la variante de Nouvel An (le décor de Noël n'est plus proposé).
+function migrateLegacyLoginVariant(variant) {
+  return variant === 'noel' ? 'newyear' : variant;
+}
 
 function getLoginDayOfYear(date) {
   const start = new Date(date.getFullYear(), 0, 0);
@@ -800,11 +806,13 @@ function getLoginDayOfYear(date) {
 
 function resolveLoginVariant(settings, now = new Date()) {
   const enabled = Array.isArray(settings.loginThemeEnabledVariants) && settings.loginThemeEnabledVariants.length > 0
-    ? settings.loginThemeEnabledVariants.filter((v) => VALID_LOGIN_VARIANTS.includes(v))
+    ? settings.loginThemeEnabledVariants
+      .map(migrateLegacyLoginVariant)
+      .filter((v) => VALID_LOGIN_VARIANTS.includes(v))
     : [...VALID_LOGIN_VARIANTS];
   const pool = enabled.length > 0 ? enabled : [...VALID_LOGIN_VARIANTS];
   if (settings.loginThemeMode === 'fixed') {
-    const fv = settings.loginThemeFixedVariant;
+    const fv = migrateLegacyLoginVariant(settings.loginThemeFixedVariant);
     if (VALID_LOGIN_VARIANTS.includes(fv)) return fv;
     return pool[0];
   }
@@ -832,9 +840,12 @@ router.get('/login-theme', async (req, res) => {
   }
   // Normalisation défensive (valeurs legacy / null)
   const mode = VALID_LOGIN_MODES.includes(settings.loginThemeMode) ? settings.loginThemeMode : 'daily_rotation';
-  const fixedVariant = VALID_LOGIN_VARIANTS.includes(settings.loginThemeFixedVariant) ? settings.loginThemeFixedVariant : 'hero';
+  const migratedFixed = migrateLegacyLoginVariant(settings.loginThemeFixedVariant);
+  const fixedVariant = VALID_LOGIN_VARIANTS.includes(migratedFixed) ? migratedFixed : 'hero';
   const enabledVariants = Array.isArray(settings.loginThemeEnabledVariants) && settings.loginThemeEnabledVariants.length > 0
-    ? [...new Set(settings.loginThemeEnabledVariants.filter((v) => VALID_LOGIN_VARIANTS.includes(v)))]
+    ? [...new Set(settings.loginThemeEnabledVariants
+      .map(migrateLegacyLoginVariant)
+      .filter((v) => VALID_LOGIN_VARIANTS.includes(v)))]
     : [...VALID_LOGIN_VARIANTS];
   const pool = enabledVariants.length > 0 ? enabledVariants : [...VALID_LOGIN_VARIANTS];
 

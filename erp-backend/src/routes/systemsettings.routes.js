@@ -1010,42 +1010,53 @@ router.get('/solved-auto-close/debug', requirePermission('automation.manage', ['
   }
 });
 
-// ── Thème saisonnier (Noël) ────────────────────────────────────────────────
-// PATCH /api/system-settings/xmas — force ou désactive le thème de Noël pour
-// TOUS les utilisateurs (indépendamment de leurs préférences personnelles).
-// Réservé aux ADMIN et SUPERADMIN.
-router.patch(
-  '/xmas',
-  async (req, res) => {
-    // Réservé aux ADMIN et SUPERADMIN
-    if (!req.user) return res.status(401).json({ error: 'Authentification requise' });
-    if (!['ADMIN', 'SUPERADMIN'].includes(req.user.role)) {
-      return res.status(403).json({ error: 'Réservé aux administrateurs' });
-    }
-    const { xmasForceEnabled } = req.body;
-    if (typeof xmasForceEnabled !== 'boolean') {
-      return res.status(400).json({ error: 'xmasForceEnabled doit être un booléen' });
-    }
-    try {
-      const settings = await prisma.systemSettings.upsert({
-        where: { id: 1 },
-        update: { xmasForceEnabled },
-        create: { id: 1, xmasForceEnabled },
-      });
-      // req.user.sub = ID utilisateur dans le JWT (pas .id)
-      await auditLog({
-        userId: req.user.sub,
-        action: xmasForceEnabled ? 'XMAS_FORCE_ENABLED' : 'XMAS_FORCE_DISABLED',
-        targetType: 'SystemSettings',
-        targetId: '1',
-        details: { xmasForceEnabled },
-      });
-      return res.json({ xmasForceEnabled: settings.xmasForceEnabled });
-    } catch (err) {
-      console.error('[xmas] PATCH /xmas error:', err.message);
-      return res.status(500).json({ error: err.message });
-    }
+// ── Décor saisonnier (Nouvel An) ───────────────────────────────────────────
+// PATCH /api/system-settings/new-year — active, désactive ou laisse au choix
+// de chaque utilisateur le décor de Nouvel An pour TOUS les utilisateurs.
+// Réservé strictement au SUPERADMIN (pas de délégation par groupe de droits).
+// L'ancien chemin `/xmas` reste accepté en alias technique.
+const NEW_YEAR_GLOBAL_MODES = ['auto', 'on', 'off'];
+
+router.patch(['/new-year', '/xmas'], requireSuperAdmin, async (req, res) => {
+  const body = req.body || {};
+  let mode = body.newYearGlobalMode;
+
+  // Compatibilité avec l'ancien booléen de forçage (true = activé pour tous).
+  if (mode === undefined) {
+    const legacyForce = body.newYearForceEnabled !== undefined
+      ? body.newYearForceEnabled
+      : body.xmasForceEnabled;
+    if (typeof legacyForce === 'boolean') mode = legacyForce ? 'on' : 'auto';
   }
-);
+
+  if (!NEW_YEAR_GLOBAL_MODES.includes(mode)) {
+    return res.status(400).json({
+      error: 'newYearGlobalMode doit valoir "auto", "on" ou "off"',
+    });
+  }
+
+  try {
+    const settings = await prisma.systemSettings.upsert({
+      where: { id: 1 },
+      update: { newYearGlobalMode: mode },
+      create: { id: 1, newYearGlobalMode: mode },
+    });
+    // req.user.sub = ID utilisateur dans le JWT (pas .id)
+    await auditLog({
+      userId: req.user.sub,
+      action: 'NEW_YEAR_GLOBAL_MODE_UPDATED',
+      targetType: 'SystemSettings',
+      targetId: '1',
+      details: { newYearGlobalMode: mode },
+    });
+    return res.json({
+      newYearGlobalMode: settings.newYearGlobalMode,
+      newYearForceEnabled: settings.newYearGlobalMode === 'on',
+    });
+  } catch (err) {
+    console.error('[new-year] PATCH /new-year error:', err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
 
 module.exports = router;

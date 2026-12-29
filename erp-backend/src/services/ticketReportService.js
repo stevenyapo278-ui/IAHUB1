@@ -421,6 +421,29 @@ function frLabel(map, value) {
   return map[value] || value;
 }
 
+// Convertit une valeur date Prisma en Date valide, sinon null.
+function toValidDate(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Indique si le SLA de réponse est dépassé pour un ticket.
+// Même logique que le badge SLA de l'interface :
+//   • une première réponse existe : on compare sa date à l'échéance de réponse ;
+//   • sinon, le dépassement est effectif si `slaBreachedAt` est renseigné ou si
+//     l'échéance de réponse est déjà passée.
+function isResponseSlaBreached(ticket, now = new Date()) {
+  if (!ticket) return false;
+  const due = toValidDate(ticket.slaResponseDueAt);
+  const firstResponse = toValidDate(ticket.firstResponseAt);
+  if (firstResponse) {
+    return Boolean(due && firstResponse.getTime() > due.getTime());
+  }
+  if (ticket.slaBreachedAt) return true;
+  return Boolean(due && due.getTime() <= now.getTime());
+}
+
 // ── Catégorie / Sous-catégorie dans les extractions ──────────────────────────
 // Ticket.category stocke le NOM de la catégorie (feuille), pas sa position dans
 // l'arbre : on remonte les parents pour produire deux colonnes exploitables —
@@ -959,6 +982,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
     { header: 'SLA résolution due', key: 'slaResolutionDueAt', width: 18 },
     { header: 'SLA dépassé le', key: 'slaBreachedAt', width: 18 },
     { header: 'Première réponse', key: 'firstResponseAt', width: 18 },
+    { header: 'SLA réponse dépassé', key: 'slaResponseBreached', width: 20 },
     { header: 'IA', key: 'aiProcessed', width: 6 },
     { header: 'Approbation', key: 'approvalStatus', width: 14 },
     { header: "Objet du mail d'origine", key: 'sourceSubject', width: 50 },
@@ -1022,6 +1046,7 @@ async function buildTicketsXlsxBuffer(tickets, { extraColumns = [] } = {}) {
       slaResolutionDueAt: t.slaResolutionDueAt,
       slaBreachedAt: t.slaBreachedAt,
       firstResponseAt: t.firstResponseAt,
+      slaResponseBreached: isResponseSlaBreached(t) ? 'OUI' : 'NON',
       aiProcessed: t.aiProcessed ? 'oui' : 'non',
       approvalStatus: frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
       sourceSubject: t.sourceSubject || '',
@@ -1060,7 +1085,8 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
     'escalade', 'nombre_escalades', 'derniere_escalade_le', 'escalade_par',
     'escalade_de', 'escalade_vers', 'motif_escalade', 'historique_escalades',
     'rapport_intervention', 'rapport_intervention_par', 'date_rapport_intervention',
-    'sla_reponse_due', 'sla_resolution_due', 'sla_depasse_le', 'premiere_reponse', 'ia', 'approbation',
+    'sla_reponse_due', 'sla_resolution_due', 'sla_depasse_le', 'premiere_reponse',
+    'sla_reponse_depasse', 'ia', 'approbation',
     'objet_mail_origine',
     ...extras.map((extra) => extra.csvHeader),
   ];
@@ -1089,7 +1115,8 @@ async function buildTicketsCsv(tickets, { extraColumns = [] } = {}) {
       t.hasInterventionReport ? 'Oui' : 'Non', cell(t.interventionReportAuthors || ''),
       t.interventionReportLastAt ? new Date(t.interventionReportLastAt).toISOString() : '',
       t.slaResponseDueAt?.toISOString() || '', t.slaResolutionDueAt?.toISOString() || '',
-      t.slaBreachedAt?.toISOString() || '', t.firstResponseAt?.toISOString() || '', t.aiProcessed ? 'oui' : 'non',
+      t.slaBreachedAt?.toISOString() || '', t.firstResponseAt?.toISOString() || '',
+      isResponseSlaBreached(t) ? 'OUI' : 'NON', t.aiProcessed ? 'oui' : 'non',
       frLabel(EXPORT_APPROVAL_LABELS, t.approvalStatus),
       cell(t.sourceSubject || ''),
       ...extras.map((extra) => cell(extra.value(t))),
@@ -1260,6 +1287,7 @@ module.exports = {
   shortDescriptionText,
   formatMailCell,
   resolveExtraColumns,
+  isResponseSlaBreached,
   attachReopeningInfo,
   attachInterventionReports,
   computeReopeningInfo,

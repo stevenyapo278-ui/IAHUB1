@@ -23,6 +23,7 @@ const {
   ticketDescriptionText,
   shortDescriptionText,
   formatMailCell,
+  isResponseSlaBreached,
   MAIL_COLUMN_KEYS,
   HISTORY_COLUMN_KEY,
 } = require('../services/ticketReportService');
@@ -644,7 +645,15 @@ router.get('/export', requireApiScope('tickets.export'), async (req, res) => {
     return res.send('\uFEFF' + csv);
   }
 
-  return res.json({ items: tickets, total: tickets.length });
+  // Statut du SLA de réponse exposé aussi en JSON (même calcul que XLSX/CSV).
+  const now = new Date();
+  return res.json({
+    items: tickets.map((t) => ({
+      ...t,
+      slaResponseBreached: isResponseSlaBreached(t, now) ? 'OUI' : 'NON',
+    })),
+    total: tickets.length,
+  });
 });
 
 // Actions groupées : changement de statut/priorité/assignation/équipe sur une sélection de tickets

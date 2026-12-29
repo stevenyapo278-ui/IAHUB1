@@ -284,15 +284,16 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.get('/api/system/circuit-breakers', (req, res) => res.json(allBreakerStatuses()));
 
 // ── Endpoint public (sans auth) — expose uniquement les réglages visibles par tous ──
-// Utilisé au boot du frontend pour savoir si l'admin a forcé le thème de Noël.
+// Utilisé au boot du frontend pour connaître le mode global du décor de Nouvel An
+// ("auto", "on" ou "off").
 app.get('/api/system-settings/public', async (req, res) => {
   try {
     const settings = await prisma.systemSettings.findUnique({ where: { id: 1 } });
     return res.json({
-      xmasForceEnabled: settings?.xmasForceEnabled ?? false,
+      newYearGlobalMode: settings?.newYearGlobalMode ?? 'auto',
     });
   } catch {
-    return res.json({ xmasForceEnabled: false });
+    return res.json({ newYearGlobalMode: 'auto' });
   }
 });
 

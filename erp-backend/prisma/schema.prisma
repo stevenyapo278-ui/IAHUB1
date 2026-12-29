@@ -987,11 +987,16 @@ model SystemSettings {
   // null = favicon par défaut servie par le frontend (index.html : /vite.svg).
   faviconUrl String? @db.Text
 
-  // ── Thème saisonnier ──────────────────────────────────────────────────────
-  // xmasForceEnabled = true → le thème de Noël (animations + neige) est activé
-  // pour TOUS les utilisateurs, indépendamment de leurs préférences personnelles.
-  // Configurable par l'admin via Paramètres > Apparence.
-  xmasForceEnabled Boolean @default(false)
+  // ── Thème saisonnier — décor de Nouvel An ──────────────────────────────────
+  // newYearGlobalMode pilote le décor pour tous les utilisateurs :
+  //   "auto" = chaque utilisateur choisit (préférence locale)
+  //   "on"   = activé pour tous
+  //   "off"  = désactivé pour tous
+  // Modifiable uniquement par un SUPERADMIN (Paramètres > Apparence).
+  newYearGlobalMode String @default("auto")
+  // Ancien réglage du thème de Noël : conservé en base pour compatibilité de
+  // migration mais plus jamais lu (le décor de Noël est désactivé).
+  xmasForceEnabled  Boolean @default(false)
 
   // ── Fond de carte des vues Sorties / Lieux (Paramètres > Autres intégrations) ──
   // "carto" (défaut) et "osm" n'exigent AUCUNE clé : les tuiles OpenStreetMap et

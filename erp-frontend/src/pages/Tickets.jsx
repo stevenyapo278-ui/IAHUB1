@@ -4,7 +4,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { markTicketUpdated, markCreationStarted } from '../utils/recentlyUpdatedTickets';
-import { celebrate } from '../utils/xmasConfetti';
+import { celebrate } from '../utils/newYearConfetti';
 import {
   Ticket,
   Radio,

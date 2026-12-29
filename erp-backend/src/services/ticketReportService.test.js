@@ -42,6 +42,7 @@ const {
   describeFilters,
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
+  isResponseSlaBreached,
   attachReopeningInfo,
   attachExchangeHistory,
   computeReopeningInfo,
@@ -421,6 +422,44 @@ describe("objet du mail d'origine", () => {
     prisma.$queryRaw.mockResolvedValueOnce([{ ticketId: 123, subject: 'Demande initiale par email' }]);
     const csv = await buildTicketsCsv([buildTicket()]);
     expect(csv.split('\n')[1]).toContain('"Demande initiale par email"');
+  });
+});
+
+
+describe('SLA réponse dépassé — colonne d\'export OUI/NON', () => {
+  it('ajoute la colonne dans le XLSX et le CSV avec la bonne valeur', async () => {
+    const lateTicket = buildTicket({
+      id: 201,
+      slaResponseDueAt: new Date(Date.now() - 3600000),
+    });
+    const buffer = await buildTicketsXlsxBuffer([lateTicket]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    expect(headers).toContain('SLA réponse dépassé');
+    const row = sheet.getRow(2).values;
+    expect(row[headers.indexOf('SLA réponse dépassé') + 1]).toBe('OUI');
+
+    const csv = await buildTicketsCsv([lateTicket]);
+    const [header, line] = csv.split('\n');
+    expect(header.split(';')).toContain('sla_reponse_depasse');
+    const values = line.split(';').map((v) => v.replace(/^"|"$/g, ''));
+    expect(values[header.split(';').indexOf('sla_reponse_depasse')]).toBe('OUI');
+  });
+
+  it('renvoie NON quand le SLA est respecté ou sans échéance', () => {
+    const now = new Date();
+    expect(isResponseSlaBreached({})).toBe(false);
+    expect(isResponseSlaBreached({
+      slaResponseDueAt: new Date(now.getTime() - 1000),
+      firstResponseAt: new Date(now.getTime() - 2000),
+    })).toBe(false);
+    expect(isResponseSlaBreached({
+      slaResponseDueAt: new Date(now.getTime() - 2000),
+      firstResponseAt: new Date(now.getTime() - 1000),
+    })).toBe(true);
+    expect(isResponseSlaBreached({ slaBreachedAt: now })).toBe(true);
   });
 });
 

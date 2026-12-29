@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { markTicketUpdated } from '../utils/recentlyUpdatedTickets';
-import { celebrate } from '../utils/xmasConfetti';
+import { celebrate } from '../utils/newYearConfetti';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';

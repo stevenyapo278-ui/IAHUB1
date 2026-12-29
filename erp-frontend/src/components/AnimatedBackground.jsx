@@ -1,21 +1,21 @@
 import { useEffect } from 'react';
-import ChristmasEffects from './ChristmasEffects';
-import { useXmas } from '../hooks/useXmas';
+import NewYearEffects from './NewYearEffects';
+import { useNewYear } from '../hooks/useNewYear';
 
 export default function AnimatedBackground() {
-  const xmas = useXmas();
+  const newYear = useNewYear();
 
   // Classes globales utilisées par le CSS (cadre des cartes, halo sidebar,
   // palette festive). Source unique : ce composant.
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('xmas-on', xmas.active);
-    root.classList.toggle('xmas-night', xmas.active && xmas.nightMode);
-    root.classList.toggle('xmas-palette', xmas.active && xmas.palette);
+    root.classList.toggle('newyear-on', newYear.active);
+    root.classList.toggle('newyear-night', newYear.active && newYear.nightMode);
+    root.classList.toggle('newyear-palette', newYear.active && newYear.palette);
     return () => {
-      root.classList.remove('xmas-on', 'xmas-night', 'xmas-palette');
+      root.classList.remove('newyear-on', 'newyear-night', 'newyear-palette');
     };
-  }, [xmas.active, xmas.nightMode, xmas.palette]);
+  }, [newYear.active, newYear.nightMode, newYear.palette]);
 
   // Met en pause les dégradés animés quand l'onglet est masqué : zéro travail
   // GPU en arrière-plan, reprise immédiate au retour.
@@ -32,15 +32,17 @@ export default function AnimatedBackground() {
 
   return (
     <>
-      {/* ── Effets Noël — rendu directement (sans wrapper) pour que les z-index
-           internes (neige z-35, nuit z-33/34) ne soient pas emprisonnés
-           dans un contexte d'empilement inférieur au header (z-30). */}
-      {xmas.active && (
-        <ChristmasEffects
-          color={xmas.color}
-          speed={xmas.speed}
-          nightMode={xmas.nightMode}
-          snow={xmas.snow}
+      {/* ── Effets Nouvel An — rendu directement (sans wrapper) pour que les
+           z-index internes (feux d'artifice z-36, étoiles z-33/34) ne soient
+           pas emprisonnés dans un contexte d'empilement inférieur au header. */}
+      {newYear.active && (
+        <NewYearEffects
+          color={newYear.color}
+          speed={newYear.speed}
+          nightMode={newYear.nightMode}
+          fireworks={newYear.fireworks}
+          confetti={newYear.confetti}
+          stars={newYear.stars}
         />
       )}
 

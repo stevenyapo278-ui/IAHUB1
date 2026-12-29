@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Palette,
@@ -14,18 +14,15 @@ import {
   Moon,
   Zap,
   CaseSensitive,
-  Snowflake,
   Star,
-  Gift,
-  TreePine,
   Globe,
+  PartyPopper,
 } from 'lucide-react';
 import { useTheme, SKINS, LAYOUT_PRESETS } from '../context/ThemeContext';
 import { useUserPreferences } from '../context/UserPreferencesContext';
 import { FONT_STACKS, getFontFamily } from '../config/fonts';
-import ChristmasEffects from '../components/ChristmasEffects';
-import { useReducedMotion } from '../components/ChristmasEffects';
-import { readXmasPrefs, writeXmasPrefs } from '../hooks/useXmas';
+import { useReducedMotion } from '../components/NewYearEffects';
+import { useNewYear, writeNewYearPrefs } from '../hooks/useNewYear';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 
@@ -428,39 +425,29 @@ function LayoutTab({ layoutSettings, setLayoutSettings, applyLayoutPreset }) {
 }
 
 // ── Effects Tab ─────────────────────────────────────────────────────────────
+const GLOBAL_MODES = [
+  { id: 'auto', label: 'Choix de chacun' },
+  { id: 'on', label: 'Activé pour tous' },
+  { id: 'off', label: 'Désactivé pour tous' },
+];
+
 function EffectsTab({ layoutSettings, setLayoutSettings }) {
-  const [color, setColor] = useState('#0067ff');
-  const [speed, setSpeed] = useState(1);
   const reduced = useReducedMotion();
-
-  // Préférences Noël personnelles (localStorage)
-  // Toutes les options vivent dans `xmas_prefs_v2` (mêmes défauts que useXmas)
-  const [xmasPrefs, setXmasPrefs] = useState(readXmasPrefs);
-
-  // xmasActive est déduit de xmasPrefs directement (source unique de vérité)
-  const xmasActive = !!xmasPrefs?.active;
-
-  // Réglage admin : forcer le thème pour tous les utilisateurs
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPERADMIN';
-  const [adminForced, setAdminForced] = useState(null); // null = chargement
+  const isSuperAdmin = user?.role === 'SUPERADMIN';
+
+  // Préférences Nouvel An personnelles + mode global décidé par le SUPERADMIN
+  const newYear = useNewYear();
+  const { prefs, globalMode, globalModeLoaded, active: newYearActive } = newYear;
   const [adminLoading, setAdminLoading] = useState(false);
 
-  useEffect(() => {
-    api.get('/system-settings/public')
-      .then((res) => setAdminForced(!!res.data.xmasForceEnabled))
-      .catch(() => setAdminForced(false));
-  }, []);
-
-  const toggleAdminForce = async () => {
-    if (!isAdmin || adminLoading) return;
-    const next = !adminForced;
+  const changeGlobalMode = async (mode) => {
+    if (!isSuperAdmin || adminLoading || mode === globalMode) return;
     setAdminLoading(true);
     try {
-      await api.patch('/system-settings/xmas', { xmasForceEnabled: next });
-      setAdminForced(next);
-      // Recharge AnimatedBackground dans cet onglet
-      window.dispatchEvent(new Event('xmas-prefs-changed'));
+      await api.patch('/system-settings/new-year', { newYearGlobalMode: mode });
+      // Recharge useNewYear dans tous les composants abonnés de cet onglet
+      window.dispatchEvent(new Event('newyear-global-changed'));
     } catch {
       /* ignore — l'UI reste inchangée */
     } finally {
@@ -468,11 +455,12 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
     }
   };
 
-  // Fonction centralisée pour toggle Noël personnel
-  const toggleXmas = () => {
-    setXmasPrefs(writeXmasPrefs({ active: !xmasActive }));
+  const toggleNewYear = () => {
+    if (globalMode !== 'auto') return;
+    writeNewYearPrefs({ active: !prefs.active });
   };
 
+  const isGloballyForced = globalMode !== 'auto';
 
   return (
     <div className="space-y-5">
@@ -502,77 +490,91 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
       {/* ── Séparateur ── */}
       <div className="border-t" style={{ borderColor: 'var(--color-outline-variant)' }} />
 
-      {/* ── Section Noël — toujours visible ── */}
+      {/* ── Section Nouvel An — toujours visible ── */}
       <div className="space-y-3">
         <label className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--color-on-surface)' }}>
-          <TreePine className="w-3.5 h-3.5 text-amber-500" />
-          Thème de Noël
+          <PartyPopper className="w-3.5 h-3.5 text-amber-500" />
+          Décor de Nouvel An
         </label>
 
-        {/* ── Bloc admin : forcer pour tous ── visible uniquement ADMIN/SUPERADMIN */}
-        {isAdmin && (
+        {/* ── Bloc global : réservé strictement au SUPERADMIN ── */}
+        {isSuperAdmin && (
           <div
-            className="flex items-center justify-between p-3 rounded-xl border"
+            className="p-3 rounded-xl border space-y-2.5"
             style={{
-              backgroundColor: adminForced ? 'rgba(251,191,36,0.06)' : 'var(--color-surface-container)',
-              borderColor: adminForced ? '#f59e0b' : 'var(--color-outline-variant)',
+              backgroundColor: globalMode !== 'auto' ? 'rgba(251,191,36,0.06)' : 'var(--color-surface-container)',
+              borderColor: globalMode !== 'auto' ? '#f59e0b' : 'var(--color-outline-variant)',
             }}
           >
             <div className="flex items-center gap-2.5">
-              <Globe className="w-4 h-4 flex-shrink-0" style={{ color: adminForced ? '#f59e0b' : 'var(--color-on-surface-variant)' }} />
+              <Globe className="w-4 h-4 flex-shrink-0" style={{ color: globalMode !== 'auto' ? '#f59e0b' : 'var(--color-on-surface-variant)' }} />
               <div>
                 <p className="text-xs font-semibold" style={{ color: 'var(--color-on-surface)' }}>
-                  Forcer pour tous les utilisateurs
+                  Décor pour tous les utilisateurs
                 </p>
                 <p className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-                  {adminForced
-                    ? '🎄 Activé globalement — tous les utilisateurs voient les animations.'
-                    : 'Chaque utilisateur peut activer/désactiver lui-même.'}
+                  Réglage global réservé au super-administrateur.
                 </p>
               </div>
             </div>
-            <button
-              onClick={toggleAdminForce}
-              disabled={adminLoading || adminForced === null}
-              className={`relative w-11 h-6 rounded-full transition-colors duration-300 cursor-pointer disabled:opacity-50 ${adminForced ? 'bg-amber-400' : 'bg-surface-container-high'}`}
-              style={{ boxShadow: adminForced ? '0 0 10px rgba(251,191,36,0.5)' : 'none' }}
-            >
-              <span
-                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform duration-300 ${adminForced ? 'translate-x-5' : 'translate-x-0'}`}
-              />
-            </button>
+            <div className="grid grid-cols-3 gap-1.5">
+              {GLOBAL_MODES.map((m) => {
+                const selected = globalMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => changeGlobalMode(m.id)}
+                    disabled={adminLoading || !globalModeLoaded}
+                    className={`px-2 py-2 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer disabled:opacity-50 ${
+                      selected
+                        ? 'bg-amber-400/20 border-amber-500 text-amber-700 dark:text-amber-300'
+                        : 'border-outline-variant text-on-surface-variant hover:bg-surface-container-high'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
-        {/* Toggle principal */}
+        {/* Toggle principal personnel */}
         <div
           className="flex items-center justify-between p-3 rounded-xl border"
           style={{
             backgroundColor: 'var(--color-surface-container)',
-            borderColor: xmasActive ? '#f59e0b' : 'var(--color-outline-variant)',
+            borderColor: newYearActive ? '#f59e0b' : 'var(--color-outline-variant)',
+            opacity: isGloballyForced ? 0.75 : 1,
           }}
         >
           <div>
             <p className="text-xs font-semibold" style={{ color: 'var(--color-on-surface)' }}>
-              Activer la décoration de Noël
+              Activer le décor de Nouvel An
             </p>
             <p className="text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
-              Guirlandes lumineuses, ciel étoilé et ambiance nocturne.
+              {globalMode === 'on'
+                ? 'Activé pour tous les utilisateurs par le super-administrateur.'
+                : globalMode === 'off'
+                  ? 'Désactivé pour tous les utilisateurs par le super-administrateur.'
+                  : 'Feux d\'artifice, confettis et étoiles scintillantes.'}
             </p>
           </div>
           <button
-            onClick={toggleXmas}
-            className={`relative w-11 h-6 rounded-full transition-colors duration-300 cursor-pointer ${xmasActive ? 'bg-amber-400' : 'bg-surface-container-high'}`}
-            style={{ boxShadow: xmasActive ? '0 0 10px rgba(251,191,36,0.4)' : 'none' }}
+            onClick={toggleNewYear}
+            disabled={isGloballyForced}
+            className={`relative w-11 h-6 rounded-full transition-colors duration-300 ${isGloballyForced ? 'cursor-not-allowed' : 'cursor-pointer'} ${newYearActive ? 'bg-amber-400' : 'bg-surface-container-high'}`}
+            style={{ boxShadow: newYearActive ? '0 0 10px rgba(251,191,36,0.4)' : 'none' }}
           >
             <span
-              className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform duration-300 ${xmasActive ? 'translate-x-5' : 'translate-x-0'}`}
+              className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform duration-300 ${newYearActive ? 'translate-x-5' : 'translate-x-0'}`}
             />
           </button>
         </div>
 
-        {/* Options Noël détaillées — visibles uniquement si actif */}
-        {xmasActive && !reduced && (
+        {/* Options Nouvel An détaillées — visibles uniquement si actif */}
+        {newYearActive && !reduced && (
           <div
             className="rounded-xl border p-4 space-y-4"
             style={{
@@ -586,14 +588,11 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
                 Couleur du thème
               </label>
               <div className="flex gap-2 flex-wrap">
-                {['#0067ff', '#f59e0b', '#dc2626', '#8b5cf6', '#16a34a', '#ec4899'].map((c) => (
+                {['#f59e0b', '#60a5fa', '#a78bfa', '#f472b6', '#34d399', '#fb923c'].map((c) => (
                   <button
                     key={c}
-                    onClick={() => {
-                      setXmasPrefs(writeXmasPrefs({ color: c }));
-                      setColor(c);
-                    }}
-                    className={`w-7 h-7 rounded-full transition-transform hover:scale-110 cursor-pointer ${(xmasPrefs?.color ?? color) === c ? 'ring-2 ring-offset-1 ring-on-surface' : ''}`}
+                    onClick={() => writeNewYearPrefs({ color: c })}
+                    className={`w-7 h-7 rounded-full transition-transform hover:scale-110 cursor-pointer ${(prefs?.color ?? newYear.color) === c ? 'ring-2 ring-offset-1 ring-on-surface' : ''}`}
                     style={{ backgroundColor: c }}
                   />
                 ))}
@@ -610,8 +609,8 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
                 min={0.3}
                 max={3}
                 step={0.1}
-                value={xmasPrefs?.speed ?? 1}
-                onChange={(e) => setXmasPrefs(writeXmasPrefs({ speed: Number(e.target.value) }))}
+                value={prefs?.speed ?? 1}
+                onChange={(e) => writeNewYearPrefs({ speed: Number(e.target.value) })}
                 className="w-full accent-primary"
               />
               <div className="flex justify-between text-[10px]" style={{ color: 'var(--color-on-surface-variant)' }}>
@@ -621,39 +620,46 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
               </div>
             </div>
 
-            {/* Décorations (apports du module NOEL) */}
+            {/* Décorations */}
             <LayoutToggle
-              icon={Snowflake}
-              label="Neige plein écran"
-              description="Flocons en 3 plans de profondeur"
-              value={xmasPrefs?.snow !== false}
-              onChange={(v) => setXmasPrefs(writeXmasPrefs({ snow: v }))}
+              icon={Sparkles}
+              label="Feux d'artifice"
+              description="Bouquets colorés en plein écran"
+              value={prefs?.fireworks !== false}
+              onChange={(v) => writeNewYearPrefs({ fireworks: v })}
+            />
+
+            <LayoutToggle
+              icon={PartyPopper}
+              label="Pluie de confettis"
+              description="Confettis dorés et colorés qui tombent"
+              value={prefs?.confetti !== false}
+              onChange={(v) => writeNewYearPrefs({ confetti: v })}
             />
 
             <LayoutToggle
               icon={Star}
-              label="Bonnet de Père Noël"
-              description="Sur le logo de la barre latérale"
-              value={xmasPrefs?.santaHat !== false}
-              onChange={(v) => setXmasPrefs(writeXmasPrefs({ santaHat: v }))}
+              label="Étoiles scintillantes"
+              description="Ciel étoilé et étoiles animées"
+              value={prefs?.stars !== false}
+              onChange={(v) => writeNewYearPrefs({ stars: v })}
             />
 
             <LayoutToggle
-              icon={Sparkles}
-              label="Confettis à la résolution"
-              description="Une pluie dorée quand un ticket passe à Résolu ou Fermé"
-              value={xmasPrefs?.confetti !== false}
-              onChange={(v) => setXmasPrefs(writeXmasPrefs({ confetti: v }))}
+              icon={Moon}
+              label="Ambiance nocturne"
+              description="Fond bleu nuit et ciel étoilé renforcé"
+              value={!!prefs?.nightMode}
+              onChange={(v) => writeNewYearPrefs({ nightMode: v })}
             />
 
             <LayoutToggle
-              icon={TreePine}
-              label="Palette festive"
-              description="Primaire vert sapin et accents dorés"
-              value={!!xmasPrefs?.palette}
-              onChange={(v) => setXmasPrefs(writeXmasPrefs({ palette: v }))}
+              icon={Palette}
+              label="Palette dorée"
+              description="Accents or et bleu nuit sur l'interface"
+              value={!!prefs?.palette}
+              onChange={(v) => writeNewYearPrefs({ palette: v })}
             />
-
           </div>
         )}
       </div>

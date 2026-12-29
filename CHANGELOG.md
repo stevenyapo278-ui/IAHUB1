@@ -3,6 +3,22 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.37.0 — 2026-12-29
+
+**Décor de Nouvel An et colonne SLA dans les extractions**
+
+Le décor de Noël cède la place à un décor de Nouvel An (feux d'artifice, confettis, étoiles et compte à rebours), dont l'activation globale est réservée au super-administrateur. Les extractions de tickets indiquent désormais clairement si le SLA de réponse est dépassé.
+
+### Nouveautés
+
+- Extraction des tickets : nouvelle colonne « SLA réponse dépassé » avec les valeurs OUI ou NON dans les fichiers Excel et CSV, ainsi que dans l'export JSON.
+- Décor de Nouvel An à la place du décor de Noël : feux d'artifice, pluie de confettis, étoiles scintillantes, ambiance nocturne, palette dorée et compte à rebours avant le 1er janvier.
+- Activation ou désactivation globale du décor réservée au seul rôle SUPERADMIN : choix laissé à chaque utilisateur, activé pour tous ou désactivé pour tous. Les administrateurs et les autres rôles ne peuvent pas modifier ce réglage global.
+
+### Améliorations
+
+- La variante de page de connexion « Noël » est remplacée par une variante « Nouvel An » (ciel étoilé, feux d'artifice et vœux de bonne année).
+
 ## 1.36.1 — 2026-12-25
 
 **Ouverture des tickets accélérée**

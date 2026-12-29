@@ -1,15 +1,15 @@
-// Confettis de célébration de Noël — s'appuie sur `canvas-confetti`, déjà utilisé
-// dans le projet (KnowledgeBase.jsx). Inspiré de NOEL/noel/confetti.js.
+// Confettis de célébration du Nouvel An — s'appuie sur `canvas-confetti`, déjà
+// utilisé dans le projet (KnowledgeBase.jsx).
 
 import confetti from 'canvas-confetti';
-import { readXmasPrefs } from '../hooks/useXmas';
+import { readNewYearPrefs } from '../hooks/useNewYear';
 
-const COLORS = ['#d4af37', '#f5d77a', '#c0392b', '#e74c3c', '#1f8a4c', '#ffffff'];
+const COLORS = ['#fbbf24', '#fde68a', '#ffffff', '#60a5fa', '#a78bfa', '#f472b6'];
 
 /**
  * Célébration « ticket résolu / fermé ».
  *
- * Ne fait rien si le thème de Noël n'est pas effectivement actif, si les
+ * Ne fait rien si le décor de Nouvel An n'est pas effectivement actif, si les
  * confettis sont désactivés ou si le système demande moins d'animations.
  * `origin` accepte l'évènement de clic, un élément DOM, ou rien.
  */
@@ -17,9 +17,9 @@ export function celebrate(origin) {
   if (typeof document === 'undefined') return;
 
   const root = document.documentElement;
-  // Classe posée par AnimatedBackground : tient compte du forçage admin.
-  if (!root.classList.contains('xmas-on')) return;
-  if (readXmasPrefs().confetti === false) return;
+  // Classe posée par AnimatedBackground : tient compte du mode global.
+  if (!root.classList.contains('newyear-on')) return;
+  if (readNewYearPrefs().confetti === false) return;
 
   const width = window.innerWidth || 1;
   const height = window.innerHeight || 1;

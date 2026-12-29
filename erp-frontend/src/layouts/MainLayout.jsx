@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } fro
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import MarieLoader from '../components/MarieLoader';
-import XmasScene from '../components/XmasScene';
 import {
   LayoutDashboard,
   Ticket,
@@ -65,9 +64,8 @@ import LayoutSettings from '../components/LayoutSettings';
 import CustomizerDrawer from '../components/CustomizerDrawer';
 import CursorGlow from '../components/CursorGlow';
 import AnimatedBackground from '../components/AnimatedBackground';
-import SantaHat from '../components/SantaHat';
-import { SidebarSnowfall } from '../components/ChristmasEffects';
-import { useXmas } from '../hooks/useXmas';
+import { SidebarSparkles } from '../components/NewYearEffects';
+import { useNewYear } from '../hooks/useNewYear';
 import Tooltip from '../components/ui/tooltip';
 import { useNotifications } from '../context/NotificationContext';
 import { useUserPreferences } from '../context/UserPreferencesContext';
@@ -182,8 +180,8 @@ export default function MainLayout() {
   // Version publiée de la plateforme (journal des nouveautés)
   const appVersion = useAppVersion();
 
-  // Décoration Noël : source unique (localStorage + forçage admin)
-  const xmas = useXmas();
+  // Décor de Nouvel An : source unique (préférence locale + mode global SUPERADMIN)
+  const newYear = useNewYear();
 
   // Photo de profil : chemin relatif /uploads/… résolu contre l'origine de l'API
   const sidebarAvatarSrc = resolveAvatarUrl(user?.avatarUrl);
@@ -545,18 +543,17 @@ export default function MainLayout() {
           setShowSystemMenu(false);
         }}
       >
-        {/* Flocons dans la barre latérale (thème de Noël) */}
-        {xmas.active && <SidebarSnowfall speed={xmas.speed} />}
+        {/* Étincelles dans la barre latérale (décor de Nouvel An) */}
+        {newYear.active && <SidebarSparkles speed={newYear.speed} />}
 
         {/* Liseré lumineux animé sur le bord droit */}
         <div className="sidebar-beam" aria-hidden="true" />
 
         {/* Logo */}
         <div className="sidebar-logo flex items-center gap-3">
-          {xmas.active && xmas.santaHat && <SantaHat />}
           <div className="sidebar-logo-icon flex items-center justify-center">
-            {xmas.active ? (
-              <span className="text-lg leading-none" title="Noël">{xmas.emoji || '🎄'}</span>
+            {newYear.active ? (
+              <span className="text-lg leading-none" title="Nouvel An">{newYear.emoji || '🎆'}</span>
             ) : (
               <span className="sidebar-logo-m text-base font-bold tracking-wider bg-gradient-to-r from-primary to-info bg-clip-text text-transparent">
                 M
@@ -668,15 +665,6 @@ export default function MainLayout() {
           </>
           )}
         </nav>
-
-        {/* Sapin décoratif (thème de Noël) — scène canvas en mode compact et fond
-            transparent : le sapin, la neige et les guirlandes se posent directement
-            sur le fond de la sidebar, sans ciel nocturne. */}
-        {xmas.active && (
-          <div className="sidebar-tree" aria-hidden="true">
-            <XmasScene compact transparent sparks={false} className="sidebar-tree-canvas" />
-          </div>
-        )}
 
         {/* User profile at bottom */}
         <div
@@ -846,8 +834,8 @@ export default function MainLayout() {
 
           {/* Right: Actions */}
           <div className="flex items-center gap-3 shrink-0">
-            {/* Compte à rebours Noël */}
-            {xmas.active && <XmasCountdown emoji={xmas.emoji} />}
+            {/* Compte à rebours Nouvel An */}
+            {newYear.active && <NewYearCountdown emoji={newYear.emoji} />}
 
             {/* Search trigger */}
             <button
@@ -1036,27 +1024,31 @@ function CompactSectionButton({ items, isActive, currentItem, label, icon: Icon,
   );
 }
 
-// ── Compte à rebours Noël (badge discret dans le header) ─────────────────────
-function XmasCountdown({ emoji = '🎄' }) {
+// ── Compte à rebours Nouvel An (badge discret dans le header) ────────────────
+function NewYearCountdown({ emoji = '🎆' }) {
   const label = useMemo(() => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    let target = new Date(now.getFullYear(), 11, 25);
-    if (today.getTime() > target.getTime()) target = new Date(now.getFullYear() + 1, 11, 25);
+    // Janvier : on célèbre l'année en cours ; sinon cap sur le 1er janvier suivant.
+    const isNewYearDay = now.getMonth() === 0 && now.getDate() === 1;
+    if (isNewYearDay) return 'Bonne année !';
+    let target = new Date(now.getFullYear() + 1, 0, 1);
+    if (today.getTime() < new Date(now.getFullYear(), 0, 1).getTime()) {
+      target = new Date(now.getFullYear(), 0, 1);
+    }
     const days = Math.round((target.getTime() - today.getTime()) / 86400000);
-    if (days === 0) return 'Joyeux Noël !';
-    if (days === 1) return 'Noël demain';
-    if (days <= 10) return `Noël · J-${days}`;
-    return `Noël dans ${days} j`;
+    if (days === 1) return 'Nouvel An demain';
+    if (days <= 10) return `Nouvel An · J-${days}`;
+    return `Nouvel An dans ${days} j`;
   }, []);
 
   return (
     <span
       className="hidden lg:flex items-center gap-1.5 h-9 px-3 rounded-xl border shrink-0"
-      title="Compte à rebours avant Noël"
+      title="Compte à rebours avant le Nouvel An"
       style={{
         borderColor: 'rgba(245,158,11,0.45)',
-        background: 'linear-gradient(135deg, rgba(245,158,11,0.14), rgba(220,38,38,0.10))',
+        background: 'linear-gradient(135deg, rgba(245,158,11,0.14), rgba(96,165,250,0.12))',
         color: 'var(--color-on-surface)',
       }}
     >
