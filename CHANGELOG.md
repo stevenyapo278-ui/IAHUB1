@@ -3,6 +3,19 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.37.1 — 2026-12-30
+
+**Refonte visuelle premium du décor de Nouvel An**
+
+Le décor de Nouvel An adopte une direction artistique « Midnight Gala » : feux d'artifice réalistes avec fusées et traînées soyeuses, palette champagne et or sur bleu nuit, poussière d'or et scène de connexion éditoriale.
+
+### Améliorations
+
+- Nouveaux feux d'artifice réalistes : fusées qui s'élèvent puis éclatent en cinq styles de bouquets (pivoine, chrysanthème, anneau, saule, palmier) avec traînées lumineuses, cœurs incandescents et ondes de choc discrètes.
+- Direction artistique repensée : palette champagne, or et ivoire sur bleu nuit, poussière d'or flottante et fines feuilles d'or à la place des confettis multicolores.
+- Page de connexion Nouvel An entièrement revue : skyline illuminée en deux plans, aurores douces, grand millésime en contour doré et typographie éditoriale.
+- Accents d'interface affinés : liserés lumineux très fins sur les cartes, badge de compte à rebours épuré et logo décoré d'une étoile scintillante à la place de l'emoji.
+
 ## 1.37.0 — 2026-12-29
 
 **Décor de Nouvel An et colonne SLA dans les extractions**

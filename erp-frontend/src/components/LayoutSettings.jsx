@@ -588,7 +588,7 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
                 Couleur du thème
               </label>
               <div className="flex gap-2 flex-wrap">
-                {['#f59e0b', '#60a5fa', '#a78bfa', '#f472b6', '#34d399', '#fb923c'].map((c) => (
+                {['#F2C572', '#E5B266', '#FF9DBE', '#8FB6FF', '#B39DFF', '#7FE0C4'].map((c) => (
                   <button
                     key={c}
                     onClick={() => writeNewYearPrefs({ color: c })}

@@ -553,7 +553,11 @@ export default function MainLayout() {
         <div className="sidebar-logo flex items-center gap-3">
           <div className="sidebar-logo-icon flex items-center justify-center">
             {newYear.active ? (
-              <span className="text-lg leading-none" title="Nouvel An">{newYear.emoji || '🎆'}</span>
+              <Sparkles
+                className="w-[18px] h-[18px]"
+                style={{ color: '#F2C572', filter: 'drop-shadow(0 0 6px rgba(242,197,114,0.55))' }}
+                aria-label="Décor de Nouvel An"
+              />
             ) : (
               <span className="sidebar-logo-m text-base font-bold tracking-wider bg-gradient-to-r from-primary to-info bg-clip-text text-transparent">
                 M
@@ -835,7 +839,7 @@ export default function MainLayout() {
           {/* Right: Actions */}
           <div className="flex items-center gap-3 shrink-0">
             {/* Compte à rebours Nouvel An */}
-            {newYear.active && <NewYearCountdown emoji={newYear.emoji} />}
+            {newYear.active && <NewYearCountdown />}
 
             {/* Search trigger */}
             <button
@@ -1025,35 +1029,36 @@ function CompactSectionButton({ items, isActive, currentItem, label, icon: Icon,
 }
 
 // ── Compte à rebours Nouvel An (badge discret dans le header) ────────────────
-function NewYearCountdown({ emoji = '🎆' }) {
-  const label = useMemo(() => {
+function NewYearCountdown() {
+  const { label, year } = useMemo(() => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    // Janvier : on célèbre l'année en cours ; sinon cap sur le 1er janvier suivant.
     const isNewYearDay = now.getMonth() === 0 && now.getDate() === 1;
-    if (isNewYearDay) return 'Bonne année !';
-    let target = new Date(now.getFullYear() + 1, 0, 1);
-    if (today.getTime() < new Date(now.getFullYear(), 0, 1).getTime()) {
-      target = new Date(now.getFullYear(), 0, 1);
-    }
+    if (isNewYearDay) return { label: 'Bonne année', year: now.getFullYear() };
+    const target = new Date(now.getFullYear() + 1, 0, 1);
     const days = Math.round((target.getTime() - today.getTime()) / 86400000);
-    if (days === 1) return 'Nouvel An demain';
-    if (days <= 10) return `Nouvel An · J-${days}`;
-    return `Nouvel An dans ${days} j`;
+    const targetYear = target.getFullYear();
+    if (days === 1) return { label: 'Nouvel An demain', year: targetYear };
+    if (days <= 10) return { label: `Nouvel An · J-${days}`, year: targetYear };
+    return { label: `Nouvel An dans ${days} j`, year: targetYear };
   }, []);
 
   return (
     <span
-      className="hidden lg:flex items-center gap-1.5 h-9 px-3 rounded-xl border shrink-0"
+      className="hidden lg:flex items-center gap-2 h-9 pl-2.5 pr-3 rounded-xl border shrink-0 backdrop-blur-md"
       title="Compte à rebours avant le Nouvel An"
       style={{
-        borderColor: 'rgba(245,158,11,0.45)',
-        background: 'linear-gradient(135deg, rgba(245,158,11,0.14), rgba(96,165,250,0.12))',
+        borderColor: 'rgba(242,197,114,0.28)',
+        background: 'linear-gradient(135deg, rgba(242,197,114,0.10), rgba(126,157,255,0.08))',
         color: 'var(--color-on-surface)',
+        boxShadow: 'inset 0 1px 0 rgba(255,246,228,0.08)',
       }}
     >
-      <span className="text-sm leading-none" aria-hidden="true">{emoji}</span>
-      <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">{label}</span>
+      <Sparkles className="w-3.5 h-3.5" style={{ color: '#F2C572' }} aria-hidden="true" />
+      <span className="text-[11px] font-medium tracking-wide whitespace-nowrap opacity-85">{label}</span>
+      <span className="text-[11px] font-semibold tabular-nums tracking-wider" style={{ color: '#F2C572' }}>
+        {year}
+      </span>
     </span>
   );
 }

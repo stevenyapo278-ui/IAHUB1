@@ -29,7 +29,7 @@ function envDefaultActive() {
 
 export const DEFAULT_NEWYEAR = {
   active: envDefaultActive(),
-  color: '#f59e0b',
+  color: '#F2C572',
   speed: 1,
   nightMode: false,
   emoji: '🎆',

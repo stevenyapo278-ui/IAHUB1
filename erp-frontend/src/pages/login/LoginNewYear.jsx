@@ -35,7 +35,7 @@ export default function LoginNewYear() {
             subtitle="Connectez-vous pour retrouver vos tickets et votre assistant IA"
             footer={
               <p className="text-[11px] font-medium text-on-surface-variant">
-                Toute l'équipe IT vous souhaite une excellente nouvelle année ✦
+                Toute l'équipe IT vous souhaite une année lumineuse et sereine.
               </p>
             }
           />

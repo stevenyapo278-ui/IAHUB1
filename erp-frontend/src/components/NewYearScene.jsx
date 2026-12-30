@@ -1,28 +1,43 @@
-/**
- * Scène décorative de Nouvel An : ciel étoilé, feux d'artifice et silhouette
- * de ville. Entièrement en CSS (aucun canvas), respecte `prefers-reduced-motion`.
- */
-const FIREWORKS = [
-  { left: '18%', top: '20%', size: 230, color: '#fbbf24', delay: '0s', duration: '3.4s' },
-  { left: '66%', top: '14%', size: 190, color: '#60a5fa', delay: '0.7s', duration: '3.8s' },
-  { left: '44%', top: '34%', size: 170, color: '#f472b6', delay: '1.5s', duration: '4.1s' },
-  { left: '80%', top: '38%', size: 150, color: '#a78bfa', delay: '2.1s', duration: '3.6s' },
-  { left: '8%', top: '46%', size: 130, color: '#34d399', delay: '1.1s', duration: '3.9s' },
-];
+import { useMemo } from 'react';
+import { FireworksField } from './NewYearEffects';
 
-const STARS = Array.from({ length: 55 }, (_, i) => ({
-  left: `${(i * 37.7) % 100}%`,
-  top: `${(i * 53.3) % 72}%`,
-  size: 1 + ((i * 7) % 3),
-  delay: `${(i % 9) * 0.37}s`,
-  opacity: 0.35 + ((i * 13) % 60) / 100,
+/**
+ * Scène éditoriale de Nouvel An « Midnight Gala » :
+ *   • fond bleu nuit profond avec aurores champagne très douces ;
+ *   • feux d'artifice réalistes rendus en canvas (même moteur que le décor global) ;
+ *   • skyline en deux plans avec fenêtres éclairées ;
+ *   • typographie fine : grand millésime en contour doré, titre sérif, sur-titre espacé.
+ */
+
+const STARS = Array.from({ length: 64 }, (_, i) => ({
+  left: `${(i * 37.7 + 11) % 100}%`,
+  top: `${(i * 53.3 + 7) % 68}%`,
+  size: 1 + ((i * 7) % 3) * 0.55,
+  delay: `${((i % 11) * 0.43).toFixed(2)}s`,
+  duration: `${(2.8 + ((i * 5) % 38) / 10).toFixed(1)}s`,
+  opacity: 0.22 + ((i * 17) % 55) / 100,
+  warm: i % 4 === 0,
 }));
 
-const SKYLINE = [34, 52, 28, 68, 44, 80, 38, 58, 30, 74, 48, 64, 36, 82, 42, 56, 32, 70, 46, 60];
+// Hauteurs déterministes (en %) pour un skyline crédible et stable entre rendus.
+const FAR_BUILDINGS = [38, 56, 44, 72, 50, 84, 60, 46, 76, 52, 66, 40, 78, 54, 62, 48, 70, 56, 42, 74, 58, 50, 68, 44];
+const NEAR_BUILDINGS = [30, 48, 24, 62, 36, 74, 28, 54, 20, 66, 40, 58, 26, 70, 34, 50, 22, 64, 38, 56, 30, 60, 42, 52, 28, 68, 36, 46];
 
-export default function NewYearScene({ className = '', title = false }) {
+function getSeasonYear() {
+  const now = new Date();
+  const isJanFirst = now.getMonth() === 0 && now.getDate() === 1;
+  return isJanFirst ? now.getFullYear() : now.getFullYear() + 1;
+}
+
+export default function NewYearScene({ className = '', title = false, color = '#F2C572' }) {
+  const year = useMemo(getSeasonYear, []);
+
   return (
     <div className={`newyear-scene ${className}`.trim()}>
+      {/* Aurores et halos de fond */}
+      <div className="newyear-scene-aurora" aria-hidden="true" />
+
+      {/* Ciel étoilé discret */}
       <div className="newyear-scene-stars" aria-hidden="true">
         {STARS.map((s, i) => (
           <span
@@ -34,39 +49,76 @@ export default function NewYearScene({ className = '', title = false }) {
               height: s.size,
               opacity: s.opacity,
               animationDelay: s.delay,
+              animationDuration: s.duration,
+              background: s.warm ? '#F6D28C' : '#E6F0FF',
+              boxShadow: `0 0 ${s.size * 3}px ${s.warm ? 'rgba(246,210,140,0.7)' : 'rgba(214,232,255,0.6)'}`,
             }}
           />
         ))}
       </div>
 
-      <div className="newyear-scene-fireworks" aria-hidden="true">
-        {FIREWORKS.map((f, i) => (
+      {/* Feux d'artifice en canvas (même moteur que le décor global) */}
+      <FireworksField
+        contained
+        interactive={false}
+        color={color}
+        speed={0.9}
+        density={0.9}
+        fireworks
+        confetti={false}
+        stars={false}
+        ambient={false}
+        className="newyear-scene-canvas"
+      />
+
+      {/* Halos urbains */}
+      <div className="newyear-scene-horizon" aria-hidden="true" />
+
+      {/* Skyline lointain */}
+      <div className="newyear-scene-skyline newyear-scene-skyline--far" aria-hidden="true">
+        {FAR_BUILDINGS.map((h, i) => (
           <span
             key={i}
-            className="newyear-scene-firework"
             style={{
-              left: f.left,
-              top: f.top,
-              width: f.size,
-              height: f.size,
-              color: f.color,
-              animationDelay: f.delay,
-              animationDuration: f.duration,
+              height: `${h}%`,
+              width: `${3.2 + ((i * 7) % 5) * 0.5}%`,
+              animationDelay: `${(i % 6) * 0.7}s`,
             }}
           />
         ))}
       </div>
 
-      <div className="newyear-scene-skyline" aria-hidden="true">
-        {SKYLINE.map((h, i) => (
-          <span key={i} style={{ height: `${h}%`, animationDelay: `${(i % 5) * 0.4}s` }} />
+      {/* Skyline proche */}
+      <div className="newyear-scene-skyline newyear-scene-skyline--near" aria-hidden="true">
+        {NEAR_BUILDINGS.map((h, i) => (
+          <span
+            key={i}
+            style={{
+              height: `${h}%`,
+              width: `${4.4 + ((i * 5) % 4) * 0.6}%`,
+              animationDelay: `${(i % 7) * 0.9}s`,
+            }}
+          />
         ))}
       </div>
 
+      {/* Voile sombre en bas pour asseoir la skyline */}
+      <div className="newyear-scene-vignette" aria-hidden="true" />
+
       {title && (
-        <div className="newyear-scene-caption" aria-hidden="true">
-          <h2 className="newyear-scene-title">Bonne année</h2>
-          <p className="newyear-scene-sub">Happy New Year</p>
+        <div className="newyear-scene-caption">
+          <p className="newyear-scene-eyebrow">
+            <span className="newyear-scene-rule" aria-hidden="true" />
+            Nouvelle année
+            <span className="newyear-scene-rule" aria-hidden="true" />
+          </p>
+          <div className="newyear-scene-title-wrap">
+            <h2 className="newyear-scene-title">Bonne Année</h2>
+          </div>
+          <div className="newyear-scene-year-wrap" aria-hidden="true">
+            <div className="newyear-scene-year">{year}</div>
+          </div>
+          <p className="newyear-scene-sub">Une année de lumière et de promesses</p>
         </div>
       )}
     </div>
