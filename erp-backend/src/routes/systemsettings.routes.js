@@ -1041,14 +1041,15 @@ router.patch(['/new-year', '/xmas'], requireSuperAdmin, async (req, res) => {
       update: { newYearGlobalMode: mode },
       create: { id: 1, newYearGlobalMode: mode },
     });
-    // req.user.sub = ID utilisateur dans le JWT (pas .id)
-    await auditLog({
-      userId: req.user.sub,
-      action: 'NEW_YEAR_GLOBAL_MODE_UPDATED',
+    // Journal d'audit : signature auditLog(action, options). Un échec de log ne
+    // doit jamais faire échouer l'enregistrement du réglage.
+    auditLog('NEW_YEAR_GLOBAL_MODE_UPDATED', {
+      actor: req.user,
       targetType: 'SystemSettings',
       targetId: '1',
-      details: { newYearGlobalMode: mode },
-    });
+      targetLabel: 'Décor de Nouvel An',
+      metadata: { newYearGlobalMode: mode },
+    }).catch(() => {});
     return res.json({
       newYearGlobalMode: settings.newYearGlobalMode,
       newYearForceEnabled: settings.newYearGlobalMode === 'on',

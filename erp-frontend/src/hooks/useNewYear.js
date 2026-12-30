@@ -70,7 +70,9 @@ export function useNewYear() {
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/system-settings/public`)
+      fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:4000/api'}/system-settings/public`, {
+        cache: 'no-store',
+      })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error('non ok'))))
         .then((data) => {
           if (cancelled) return;

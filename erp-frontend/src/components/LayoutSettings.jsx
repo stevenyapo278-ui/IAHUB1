@@ -25,6 +25,7 @@ import { useReducedMotion } from '../components/NewYearEffects';
 import { useNewYear, writeNewYearPrefs } from '../hooks/useNewYear';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
+import { toast } from 'sonner';
 
 const TABS = [
   { id: 'skins', label: 'Skins', icon: Palette },
@@ -448,8 +449,15 @@ function EffectsTab({ layoutSettings, setLayoutSettings }) {
       await api.patch('/system-settings/new-year', { newYearGlobalMode: mode });
       // Recharge useNewYear dans tous les composants abonnés de cet onglet
       window.dispatchEvent(new Event('newyear-global-changed'));
-    } catch {
-      /* ignore — l'UI reste inchangée */
+      toast.success(
+        mode === 'on'
+          ? 'Décor de Nouvel An activé pour tous les utilisateurs'
+          : mode === 'off'
+            ? 'Décor de Nouvel An désactivé pour tous les utilisateurs'
+            : 'Chaque utilisateur choisit son décor de Nouvel An'
+      );
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Impossible de modifier le réglage global du décor');
     } finally {
       setAdminLoading(false);
     }

@@ -3,6 +3,16 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.37.2 — 2026-12-30
+
+**Correctif du réglage global du décor de Nouvel An**
+
+Le SUPERADMIN peut de nouveau activer ou désactiver le décor de Nouvel An pour tous les utilisateurs depuis Paramètres > Effets.
+
+### Corrections
+
+- Réglage global du décor de Nouvel An : correction de l'appel au journal d'audit qui faisait échouer la requête et laissait le bouton sans effet. Un message de confirmation ou d'erreur s'affiche désormais après chaque action.
+
 ## 1.37.1 — 2026-12-30
 
 **Refonte visuelle premium du décor de Nouvel An**

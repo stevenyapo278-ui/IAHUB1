@@ -1,6 +1,18 @@
 {
-  "currentVersion": "1.37.1",
+  "currentVersion": "1.37.2",
   "releases": [
+    {
+      "version": "1.37.2",
+      "date": "2026-12-30",
+      "title": "Correctif du réglage global du décor de Nouvel An",
+      "summary": "Le SUPERADMIN peut de nouveau activer ou désactiver le décor de Nouvel An pour tous les utilisateurs depuis Paramètres > Effets.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Réglage global du décor de Nouvel An : correction de l'appel au journal d'audit qui faisait échouer la requête et laissait le bouton sans effet. Un message de confirmation ou d'erreur s'affiche désormais après chaque action."
+        }
+      ]
+    },
     {
       "version": "1.37.1",
       "date": "2026-12-30",
