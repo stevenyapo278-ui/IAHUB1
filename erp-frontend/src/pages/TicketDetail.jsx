@@ -623,16 +623,19 @@ export default function TicketDetail() {
   const isTechnicianClosedTicket = user?.role === 'TECHNICIAN' && ['SOLVED', 'CLOSED'].includes(ticket?.status);
   const canAssign = canEditTicketsRole && (hasPermission(user, 'tickets.assign') || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
   const canApprove = canEditTicketsRole && (hasPermission(user, 'tickets.approve') || user?.role === 'HOTLINE' || user?.role === 'SUPERADMIN');
-  // Escalade = transfert d'équipe : droit tickets.escalate (permission dédiée, délégable à une
-  // personne précise via les groupes de droits — Administrateurs et Équipe Hotline l'ont par
-  // défaut). Le plafond par rôle est conservé : un TECHNICIAN ne peut jamais escalader, même
-  // avec la permission (miroir du garde-fou serveur forbidTechnicianTicketEdits).
+  // Escalade = transfert d'équipe : droit tickets.escalate (permission dédiée, délégable via
+  // les groupes de droits — Administrateurs, Équipe Hotline et Techniciens l'ont par défaut).
+  // Un TECHNICIAN peut escalader uniquement un ticket de SON ÉQUIPE (miroir du garde-fou
+  // serveur allowTechnicianEscalation) ; les autres rôles autorisés à éditer peuvent escalader.
   // Uniquement sur un ticket ACTIF : sur un ticket résolu/fermé/rejeté il n'y a plus de travail
   // à pousser vers une équipe — le bouton serait une source de misclicks et de notifications
   // parasites (le backend rejette aussi, défense en profondeur). WAITING_FOR_USER reste
   // escaladable : c'est un état actif (demandeur silencieux, relance nécessaire).
   const ESCALATABLE_STATUSES = ['NEW', 'OPEN', 'PLANNED', 'PENDING', 'WAITING_FOR_USER'];
-  const canEscalate = canEditTicketsRole
+  const canEscalateRole = user?.role === 'TECHNICIAN'
+    ? ticket != null && ticket.teamId != null && ticket.teamId === user?.teamId
+    : canEditTicketsRole;
+  const canEscalate = canEscalateRole
     && hasPermission(user, 'tickets.escalate')
     && ESCALATABLE_STATUSES.includes(ticket?.status);
   const canDelete = canEditTicketsRole && hasPermission(user, 'tickets.delete');

@@ -34,7 +34,7 @@ const DEFAULT_GROUPS = [
     name: 'Techniciens',
     description: 'Groupe par défaut pour le rôle Technicien.',
     permissions: [
-      'tickets.view', 'tickets.assign', 'tickets.approve', 'tickets.timesheet',
+      'tickets.view', 'tickets.assign', 'tickets.approve', 'tickets.escalate', 'tickets.timesheet',
       'tickets.manage', 'problems.manage', 'knowledge.manage', 'inbox.sync',
       'emaildrafts.manage', 'locations.manage', 'assets.manage',
     ],

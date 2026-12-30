@@ -3,6 +3,17 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.37.3 — 2026-12-30
+
+**Escalade des tickets rétablie pour les techniciens**
+
+Les techniciens peuvent désormais escalader les tickets actifs de leur équipe vers une autre équipe, depuis la fiche ticket ou l'assistant IA.
+
+### Corrections
+
+- Escalade rétablie pour les techniciens : le bouton « Escalader » est de nouveau visible sur les tickets actifs de leur équipe et la permission tickets.escalate fait partie de leur groupe de droits par défaut.
+- Les techniciens ne peuvent escalader que les tickets de leur propre équipe ; les tickets hors équipe restent en lecture seule, y compris via l'assistant IA.
+
 ## 1.37.2 — 2026-12-30
 
 **Correctif du réglage global du décor de Nouvel An**

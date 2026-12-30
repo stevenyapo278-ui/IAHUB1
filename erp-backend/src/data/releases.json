@@ -1,6 +1,22 @@
 {
-  "currentVersion": "1.37.2",
+  "currentVersion": "1.37.3",
   "releases": [
+    {
+      "version": "1.37.3",
+      "date": "2026-12-30",
+      "title": "Escalade des tickets rétablie pour les techniciens",
+      "summary": "Les techniciens peuvent désormais escalader les tickets actifs de leur équipe vers une autre équipe, depuis la fiche ticket ou l'assistant IA.",
+      "highlights": [
+        {
+          "type": "fix",
+          "text": "Escalade rétablie pour les techniciens : le bouton « Escalader » est de nouveau visible sur les tickets actifs de leur équipe et la permission tickets.escalate fait partie de leur groupe de droits par défaut."
+        },
+        {
+          "type": "fix",
+          "text": "Les techniciens ne peuvent escalader que les tickets de leur propre équipe ; les tickets hors équipe restent en lecture seule, y compris via l'assistant IA."
+        }
+      ]
+    },
     {
       "version": "1.37.2",
       "date": "2026-12-30",

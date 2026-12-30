@@ -175,6 +175,11 @@ async function updateTicket(ticketId, args = {}, user = null) {
 // ── Escalade ────────────────────────────────────────────────────────────────
 async function escalateTicketFromAI(ticketId, args = {}, user = null) {
   const ticket = await findTicketOrThrow(ticketId);
+  // Même plafond que la route manuelle : un TECHNICIAN ne peut escalader que
+  // les tickets de SON ÉQUIPE (l'outil IA ne doit pas contourner le garde-fou).
+  if (user?.role === 'TECHNICIAN' && (!ticket.teamId || ticket.teamId !== user.teamId)) {
+    throw new Error("Vous ne pouvez escalader qu'un ticket de votre équipe.");
+  }
   if (!ESCALATABLE_STATUSES.includes(ticket.status)) {
     throw new Error("Impossible d'escalader un ticket résolu, fermé ou rejeté.");
   }

@@ -174,7 +174,8 @@ function isTechnicianOnly(user) {
 // RÈGLE : un TECHNICIAN n'est jamais admin — il ne peut pas modifier les champs
 // d'un ticket (titre, contenu, priorité, catégorie, lieu, assignation, demandeur,
 // approbation, liens, fusion, suppression...), même si le ticket lui est assigné.
-// Seule exception : le STATUT, et uniquement sur un ticket de SON ÉQUIPE.
+// Seules exceptions sur un ticket ACTIF de SON ÉQUIPE : le STATUT (PATCH) et
+// l'ESCALADE (transfert d'équipe, avec la permission tickets.escalate).
 // Un ticket assigné hors de son équipe reste en lecture seule (suivis et pièces
 // jointes uniquement). Ce garde-fou s'applique par RÔLE, quel que soit le groupe
 // de droits : aucune permission ne peut l'assouplir.
@@ -186,6 +187,30 @@ function forbidTechnicianTicketEdits(req, res, next) {
     return res.status(403).json({ error: TECHNICIAN_EDIT_ERROR });
   }
   next();
+}
+
+// Escalade : un TECHNICIAN peut transférer un ticket ACTIF de SON ÉQUIPE vers
+// une autre équipe. Un ticket hors de son équipe (ou sans équipe) reste en
+// lecture seule. Les autres rôles passent directement ; le statut du ticket et
+// la permission `tickets.escalate` sont vérifiés respectivement par
+// escalationService et requirePermission.
+const TECHNICIAN_ESCALATE_OUT_OF_TEAM = "Vous ne pouvez escalader qu'un ticket de votre équipe.";
+async function allowTechnicianEscalation(req, res, next) {
+  if (!req.user || req.user.role !== 'TECHNICIAN') return next();
+
+  try {
+    const ticket = await prisma.ticket.findUnique({
+      where: { id: Number(req.params.id) },
+      select: { teamId: true, deletedAt: true },
+    });
+    if (!ticket || ticket.deletedAt) return res.status(404).json({ error: 'Ticket introuvable' });
+
+    const isTeamTicket = Boolean(ticket.teamId) && ticket.teamId === req.user.teamId;
+    if (!isTeamTicket) return res.status(403).json({ error: TECHNICIAN_ESCALATE_OUT_OF_TEAM });
+    return next();
+  } catch {
+    return res.status(500).json({ error: 'Erreur lors de la vérification des droits.' });
+  }
 }
 
 // Middleware PATCH : un TECHNICIAN ne peut envoyer que { status }, et seulement
@@ -2965,11 +2990,11 @@ router.patch('/:id/reassign', forbidTechnicianTicketEdits, requirePermission('ti
 // Body optionnel : { reason, targetTeamId, assignedToId }
 // - targetTeamId  : réaffecte le ticket à une autre équipe (le technicien actuel est remplacé)
 // - assignedToId  : technicien choisi dans l'équipe cible (optionnel — sinon ticket d'équipe non assigné)
-// Droit requis : tickets.escalate — permission dédiée, délégable à une personne précise via les
-// groupes de droits (par défaut : Administrateurs + Équipe Hotline). Le garde-fou par RÔLE
-// (forbidTechnicianTicketEdits) est conservé : un technicien ne peut jamais escalader, même avec
-// la permission dans son groupe.
-router.post('/:id/escalate', forbidTechnicianTicketEdits, requirePermission('tickets.escalate'), async (req, res) => {
+// Droit requis : tickets.escalate — permission dédiée, délégable via les groupes
+// de droits (par défaut : Administrateurs, Équipe Hotline et Techniciens). Un
+// TECHNICIAN peut en outre uniquement escalader un ticket de SON ÉQUIPE
+// (allowTechnicianEscalation) ; les tickets hors équipe restent en lecture seule.
+router.post('/:id/escalate', allowTechnicianEscalation, requirePermission('tickets.escalate'), async (req, res) => {
   const id = Number(req.params.id);
   const { reason, targetTeamId, assignedToId } = req.body || {};
   try {

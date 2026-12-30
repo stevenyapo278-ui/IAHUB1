@@ -32,12 +32,13 @@ const ADMIN_DEFAULT_PERMISSIONS = [
   'aiweeklyreports.manage',
 ];
 
-// RÈGLE STRICTE : un technicien consulte les tickets et ajoute des suivis — il ne modifie
-// aucun élément d'un ticket (titre, statut, lieu, assignation, approbation...). Les routes de
-// mutation sont de toute façon verrouillées par RÔLE côté serveur (forbidTechnicianTicketEdits
-// dans ticket.routes.js) : aucune permission ne peut redonner ce droit à un technicien.
+// RÈGLE : un technicien consulte les tickets et ajoute des suivis — il ne modifie pas les
+// champs d'un ticket (titre, priorité, assignation, approbation...). Les routes de mutation
+// restent verrouillées par RÔLE côté serveur (forbidTechnicianTicketEdits dans ticket.routes.js) ;
+// seule exception : le statut et l'escalade d'un ticket de SON ÉQUIPE (allowTechnicianEscalation).
 const TECHNICIAN_DEFAULT_PERMISSIONS = [
   'tickets.view',
+  'tickets.escalate',
   'tickets.timesheet',
 ];
 
