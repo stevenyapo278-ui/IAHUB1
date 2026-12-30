@@ -43,6 +43,7 @@ const {
   buildTicketsXlsxBuffer,
   buildTicketsCsv,
   isResponseSlaBreached,
+  isResolutionSlaRespected,
   attachReopeningInfo,
   attachExchangeHistory,
   computeReopeningInfo,
@@ -463,6 +464,56 @@ describe('SLA réponse dépassé — colonne d\'export OUI/NON', () => {
   });
 });
 
+
+describe('SLA résolution respecté — colonne d\'export OUI/NON', () => {
+  it('ajoute la colonne dans le XLSX et le CSV (OUI si résolu avant échéance, NON sinon)', async () => {
+    const now = Date.now();
+    const onTime = buildTicket({
+      id: 301,
+      solvedAt: new Date(now - 7200000),
+      slaResolutionDueAt: new Date(now - 3600000),
+    });
+    const late = buildTicket({
+      id: 302,
+      solvedAt: new Date(now - 60000),
+      slaResolutionDueAt: new Date(now - 3600000),
+    });
+
+    const buffer = await buildTicketsXlsxBuffer([onTime, late]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const sheet = workbook.getWorksheet('Tickets');
+    const headers = sheet.getRow(1).values.slice(1);
+    expect(headers).toContain('SLA résolution respecté');
+    const col = headers.indexOf('SLA résolution respecté') + 1;
+    expect(sheet.getRow(2).values[col]).toBe('OUI');
+    expect(sheet.getRow(3).values[col]).toBe('NON');
+
+    const csv = await buildTicketsCsv([onTime, late]);
+    const [header, first, second] = csv.split('\n');
+    const keys = header.split(';');
+    expect(keys).toContain('sla_resolution_respecte');
+    const index = keys.indexOf('sla_resolution_respecte');
+    const valuesOf = (line) => line.split(';').map((v) => v.replace(/^"|"$/g, ''));
+    expect(valuesOf(first)[index]).toBe('OUI');
+    expect(valuesOf(second)[index]).toBe('NON');
+  });
+
+  it('respecte les règles : résolu/fermé, actif avant ou après échéance, sans échéance', () => {
+    const now = new Date('2026-12-30T12:00:00.000Z');
+    const due = new Date('2026-12-30T10:00:00.000Z');
+    // Ticket résolu avant l'échéance → respecté
+    expect(isResolutionSlaRespected({ solvedAt: new Date('2026-12-30T09:00:00.000Z'), slaResolutionDueAt: due }, now)).toBe(true);
+    // Ticket fermé sans solvedAt : closedAt fait foi
+    expect(isResolutionSlaRespected({ closedAt: new Date('2026-12-30T11:00:00.000Z'), slaResolutionDueAt: due }, now)).toBe(false);
+    // Ticket actif : respecté tant que l'échéance n'est pas dépassée
+    expect(isResolutionSlaRespected({ slaResolutionDueAt: new Date('2026-12-30T13:00:00.000Z') }, now)).toBe(true);
+    expect(isResolutionSlaRespected({ slaResolutionDueAt: due }, now)).toBe(false);
+    // Sans échéance : pas de dépassement
+    expect(isResolutionSlaRespected({}, now)).toBe(true);
+    expect(isResolutionSlaRespected(null, now)).toBe(false);
+  });
+});
 
 describe('tickets résolus puis rouverts — colonnes d\'export', () => {
   const solvedAt = new Date('2026-10-01T10:00:00.000Z');

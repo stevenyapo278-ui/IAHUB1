@@ -3,6 +3,16 @@
 <!-- Fichier généré par `npm run release:sync` depuis erp-backend/src/data/releases.json.
      Ne pas éditer à la main : modifier le JSON puis relancer la commande. -->
 
+## 1.37.4 — 2026-12-30
+
+**Colonne SLA résolution dans les extractions**
+
+Les extractions de tickets indiquent désormais si le SLA de résolution est respecté, avec une colonne OUI/NON dans les fichiers Excel, CSV et l'export JSON.
+
+### Nouveautés
+
+- Nouvelle colonne « SLA résolution respecté » (OUI/NON) dans les extractions XLSX, CSV et JSON : OUI lorsque le ticket est résolu dans les délais ou encore dans les temps, NON lorsque l'échéance de résolution est dépassée.
+
 ## 1.37.3 — 2026-12-30
 
 **Escalade des tickets rétablie pour les techniciens**
